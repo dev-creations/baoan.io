@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Copy, Download, Eye, EyeOff, History, Plus, RotateCcw, Search, Trash2, Upload } from 'lucide-react'
+import { Check, Copy, Download, Eye, EyeOff, History, KeyRound, Pencil, Plus, RotateCcw, Search, Trash2, Upload, X } from 'lucide-react'
 import { api, Project, SecretItem, SecretVersion } from '../api'
 
 interface Props {
@@ -16,24 +16,25 @@ export function VaultView({ project, onRefreshProjects }: Props) {
   const [error, setError] = useState('')
   const [copiedId, setCopiedId] = useState('')
 
-  // Add / Edit modal
-  const [showAdd, setShowAdd] = useState(false)
+  // Add / Edit drawer
+  const [showEditor, setShowEditor] = useState(false)
+  const [editingKey, setEditingKey] = useState(false)
   const [keyName, setKeyName] = useState('')
   const [val, setVal] = useState('')
   const [folder, setFolder] = useState('/')
   const [desc, setDesc] = useState('')
   const [comment, setComment] = useState('')
 
-  // Import modal
+  // Import drawer
   const [showImport, setShowImport] = useState(false)
   const [importFormat, setImportFormat] = useState('auto')
   const [importContent, setImportContent] = useState('')
 
-  // New env modal
+  // Add env dialog
   const [showAddEnv, setShowAddEnv] = useState(false)
   const [newEnvName, setNewEnvName] = useState('')
 
-  // Versions modal
+  // Versions drawer
   const [versionSecret, setVersionSecret] = useState<SecretItem | null>(null)
   const [versions, setVersions] = useState<SecretVersion[]>([])
 
@@ -60,6 +61,26 @@ export function VaultView({ project, onRefreshProjects }: Props) {
     loadSecrets()
   }, [project.id, envSlug])
 
+  const openNew = () => {
+    setEditingKey(false)
+    setKeyName('')
+    setVal('')
+    setFolder('/')
+    setDesc('')
+    setComment('')
+    setShowEditor(true)
+  }
+
+  const openEdit = (s: SecretItem) => {
+    setEditingKey(true)
+    setKeyName(s.key)
+    setVal(s.value)
+    setFolder(s.folder_path)
+    setDesc(s.description)
+    setComment('')
+    setShowEditor(true)
+  }
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
@@ -72,11 +93,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
         description: desc,
         comment,
       })
-      setShowAdd(false)
-      setKeyName('')
-      setVal('')
-      setDesc('')
-      setComment('')
+      setShowEditor(false)
       await loadSecrets()
       onRefreshProjects()
     } catch (err) {
@@ -84,17 +101,8 @@ export function VaultView({ project, onRefreshProjects }: Props) {
     }
   }
 
-  const openEdit = (s: SecretItem) => {
-    setKeyName(s.key)
-    setVal(s.value)
-    setFolder(s.folder_path)
-    setDesc(s.description)
-    setComment('')
-    setShowAdd(true)
-  }
-
   const handleDelete = async (s: SecretItem) => {
-    if (!confirm(`Delete secret "${s.key}" from ${envSlug}?`)) return
+    if (!confirm(`Delete "${s.key}" from ${envSlug}?`)) return
     await api.deleteSecret(project.id, s.id)
     await loadSecrets()
     onRefreshProjects()
@@ -115,16 +123,21 @@ export function VaultView({ project, onRefreshProjects }: Props) {
 
   const handleImport = async (e: React.FormEvent) => {
     e.preventDefault()
-    await api.importSecrets(project.id, {
-      env: envSlug,
-      folder_path: '/',
-      format: importFormat,
-      content: importContent,
-    })
-    setShowImport(false)
-    setImportContent('')
-    await loadSecrets()
-    onRefreshProjects()
+    setError('')
+    try {
+      await api.importSecrets(project.id, {
+        env: envSlug,
+        folder_path: '/',
+        format: importFormat,
+        content: importContent,
+      })
+      setShowImport(false)
+      setImportContent('')
+      await loadSecrets()
+      onRefreshProjects()
+    } catch (err) {
+      setError((err as Error).message)
+    }
   }
 
   const handleCreateEnv = async (e: React.FormEvent) => {
@@ -136,6 +149,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
     setEnvSlug(created.slug)
   }
 
+  const activeEnv = project.environments?.find((e) => e.slug === envSlug)
   const filtered = secrets.filter(
     (s) =>
       s.key.toLowerCase().includes(search.toLowerCase()) ||
@@ -145,77 +159,75 @@ export function VaultView({ project, onRefreshProjects }: Props) {
 
   return (
     <div>
-      <div className="page-header">
+      <div className="page-head">
         <div>
-          <h1 className="page-title">Encrypted Vault</h1>
-          <div className="page-sub">
-            AES-256-GCM envelope-encrypted secrets for <span className="mono">{project.slug}</span> — automatic version history &amp; instant auto-sync triggers.
-          </div>
+          <h1 className="page-title">Secrets</h1>
+          <p className="page-desc">Manage environment variables and credentials for {project.name}.</p>
         </div>
-        <div className="actions-row">
+        <div className="row">
           <button className="btn" onClick={() => setShowImport(true)}>
-            <Upload size={14} /> Import .env / Infisical
+            <Upload size={14} /> Import
           </button>
           <a
             className="btn"
             href={`/api/v1/projects/${project.id}/secrets/export?env=${encodeURIComponent(envSlug)}&format=dotenv`}
             download={`${project.slug}-${envSlug}.env`}
           >
-            <Download size={14} /> Export .env
+            <Download size={14} /> Export
           </a>
-          <button
-            className="btn btn-primary"
-            onClick={() => {
-              setKeyName('')
-              setVal('')
-              setFolder('/')
-              setDesc('')
-              setComment('')
-              setShowAdd(true)
-            }}
-          >
-            <Plus size={14} /> Add Secret
+          <button className="btn btn-primary" onClick={openNew}>
+            <Plus size={14} /> Add secret
           </button>
         </div>
       </div>
 
-      {error && <div className="banner crimson">{error}</div>}
+      {error && <div className="alert err">{error}</div>}
 
-      <div className="tabs">
-        {(project.environments || []).map((e) => (
-          <button key={e.id} className={`tab-btn ${envSlug === e.slug ? 'active' : ''}`} onClick={() => setEnvSlug(e.slug)}>
-            {e.name} <span style={{ opacity: 0.6 }}>({e.slug})</span>
+      <div className="toolbar">
+        <div className="seg-tabs" style={{ marginBottom: 0 }}>
+          {(project.environments || []).map((e) => (
+            <button key={e.id} className={`seg-tab ${envSlug === e.slug ? 'active' : ''}`} onClick={() => setEnvSlug(e.slug)}>
+              {e.name}
+            </button>
+          ))}
+          <button className="seg-tab" title="Add environment" onClick={() => setShowAddEnv(true)}>
+            <Plus size={13} />
           </button>
-        ))}
-        <button className="tab-btn" onClick={() => setShowAddEnv(true)}>
-          + Environment
-        </button>
-      </div>
-
-      <div className="panel">
-        <div className="panel-header">
-          <div className="panel-title">
-            Secrets in <span className="badge jade">{envSlug}</span>
-            <span className="badge">{filtered.length} keys</span>
-          </div>
-          <div style={{ width: 260, position: 'relative' }}>
-            <Search size={14} style={{ position: 'absolute', left: 10, top: 10, color: 'var(--text-muted)' }} />
-            <input
-              className="input"
-              style={{ paddingLeft: 30 }}
-              placeholder="Filter keys or folders..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
         </div>
 
-        <div className="table-wrap">
+        <div className="search-wrap">
+          <Search size={14} className="search-icon" />
+          <input
+            className="input"
+            style={{ paddingLeft: 32, height: 34 }}
+            placeholder="Search secrets…"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="table-scroll">
           {loading ? (
-            <div className="empty-state mono">Decrypting vault payload...</div>
+            <div className="empty"><span className="hint">Loading secrets…</span></div>
           ) : filtered.length === 0 ? (
-            <div className="empty-state">
-              No secrets in <code>{envSlug}</code> yet. Add one or import a <code>.env</code> / Infisical JSON file.
+            <div className="empty">
+              <div className="empty-icon"><KeyRound size={18} /></div>
+              <div className="empty-title">
+                {search ? 'No matching secrets' : `No secrets in ${activeEnv?.name || envSlug}`}
+              </div>
+              <p className="empty-desc">
+                {search
+                  ? 'Try adjusting your search query.'
+                  : 'Add your first secret or import an existing .env or JSON file.'}
+              </p>
+              {!search && (
+                <div className="row" style={{ marginTop: 6 }}>
+                  <button className="btn" onClick={() => setShowImport(true)}>Import file</button>
+                  <button className="btn btn-primary" onClick={openNew}><Plus size={14} /> Add secret</button>
+                </div>
+              )}
             </div>
           ) : (
             <table>
@@ -223,53 +235,63 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                 <tr>
                   <th>Key</th>
                   <th>Value</th>
-                  <th>Folder</th>
-                  <th>Ver</th>
+                  <th>Version</th>
                   <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {filtered.map((s) => {
                   const isShown = !!revealed[s.id]
+                  const isCopied = copiedId === s.id
                   return (
                     <tr key={s.id}>
                       <td>
-                        <div className="mono" style={{ fontWeight: 600 }}>{s.key}</div>
-                        {s.description && <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{s.description}</div>}
+                        <div className="row" style={{ gap: 8 }}>
+                          <span className="mono" style={{ fontWeight: 500, fontSize: 13 }}>{s.key}</span>
+                          {s.folder_path && s.folder_path !== '/' && (
+                            <span className="tag mono">{s.folder_path}</span>
+                          )}
+                        </div>
+                        {s.description && <div className="hint" style={{ marginTop: 2 }}>{s.description}</div>}
                       </td>
-                      <td style={{ maxWidth: 340 }}>
-                        <code style={{ wordBreak: 'break-all', color: isShown ? '#6ee7b7' : 'var(--text-muted)' }}>
-                          {isShown ? s.value : '••••••••••••••••••••'}
-                        </code>
-                      </td>
-                      <td><span className="badge">{s.folder_path}</span></td>
-                      <td><span className="badge sky">v{s.current_version}</span></td>
                       <td>
-                        <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+                        <div className="secret-cell">
+                          <span className={`secret-value ${isShown ? 'revealed' : ''}`}>
+                            {isShown ? s.value : '••••••••••••••••'}
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <span className="tag mono">v{s.current_version}</span>
+                      </td>
+                      <td>
+                        <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
                           <button
-                            className="btn btn-sm"
-                            title={isShown ? 'Hide' : 'Reveal'}
+                            className="btn btn-ghost btn-icon-sm"
+                            title={isShown ? 'Hide value' : 'Reveal value'}
                             onClick={() => setRevealed((r) => ({ ...r, [s.id]: !r[s.id] }))}
                           >
-                            {isShown ? <EyeOff size={13} /> : <Eye size={13} />}
+                            {isShown ? <EyeOff size={14} /> : <Eye size={14} />}
                           </button>
                           <button
-                            className="btn btn-sm"
+                            className="btn btn-ghost btn-icon-sm"
                             title="Copy value"
                             onClick={() => {
                               navigator.clipboard.writeText(s.value)
                               setCopiedId(s.id)
-                              setTimeout(() => setCopiedId(''), 1200)
+                              setTimeout(() => setCopiedId(''), 1400)
                             }}
                           >
-                            <Copy size={13} /> {copiedId === s.id ? 'Copied' : ''}
+                            {isCopied ? <Check size={14} style={{ color: 'var(--status-ok)' }} /> : <Copy size={14} />}
                           </button>
-                          <button className="btn btn-sm" onClick={() => openEdit(s)}>Edit</button>
-                          <button className="btn btn-sm" title="Version history" onClick={() => openVersions(s)}>
-                            <History size={13} />
+                          <button className="btn btn-ghost btn-icon-sm" title="Version history" onClick={() => openVersions(s)}>
+                            <History size={14} />
                           </button>
-                          <button className="btn btn-sm btn-danger" title="Delete" onClick={() => handleDelete(s)}>
-                            <Trash2 size={13} />
+                          <button className="btn btn-ghost btn-icon-sm" title="Edit" onClick={() => openEdit(s)}>
+                            <Pencil size={14} />
+                          </button>
+                          <button className="btn btn-ghost btn-icon-sm" title="Delete" onClick={() => handleDelete(s)}>
+                            <Trash2 size={14} />
                           </button>
                         </div>
                       </td>
@@ -282,133 +304,158 @@ export function VaultView({ project, onRefreshProjects }: Props) {
         </div>
       </div>
 
-      {showAdd && (
-        <div className="modal-backdrop" onClick={() => setShowAdd(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="panel-header">
-              <div className="panel-title">Save Secret in {envSlug}</div>
+      {/* Add / Edit Secret Drawer */}
+      {showEditor && (
+        <div className="overlay" onClick={() => setShowEditor(false)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-title">{editingKey ? `Edit ${keyName}` : `Add secret to ${activeEnv?.name || envSlug}`}</div>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowEditor(false)}><X size={16} /></button>
             </div>
-            <form className="panel-body form-grid" onSubmit={handleSave}>
-              <div className="form-row">
-                <div>
-                  <label className="field-label">Secret Key</label>
-                  <input className="input mono" required placeholder="OPENAI_API_KEY" value={keyName} onChange={(e) => setKeyName(e.target.value)} />
+            <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleSave}>
+              <div className="drawer-body form-stack">
+                <div className="field">
+                  <label className="label">Key</label>
+                  <input
+                    className="input mono"
+                    required
+                    autoFocus={!editingKey}
+                    disabled={editingKey}
+                    placeholder="DATABASE_URL"
+                    value={keyName}
+                    onChange={(e) => setKeyName(e.target.value)}
+                  />
                 </div>
-                <div>
-                  <label className="field-label">Folder Path</label>
-                  <input className="input mono" placeholder="/" value={folder} onChange={(e) => setFolder(e.target.value)} />
+                <div className="field">
+                  <label className="label">Value</label>
+                  <textarea
+                    className="textarea"
+                    rows={4}
+                    required
+                    autoFocus={editingKey}
+                    placeholder="Enter secret value"
+                    value={val}
+                    onChange={(e) => setVal(e.target.value)}
+                  />
+                </div>
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="label">Folder <span className="hint">(optional)</span></label>
+                    <input className="input mono" placeholder="/" value={folder} onChange={(e) => setFolder(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label className="label">Change note <span className="hint">(optional)</span></label>
+                    <input className="input" placeholder="e.g. Rotated key" value={comment} onChange={(e) => setComment(e.target.value)} />
+                  </div>
+                </div>
+                <div className="field">
+                  <label className="label">Description <span className="hint">(optional)</span></label>
+                  <input className="input" placeholder="What service uses this secret?" value={desc} onChange={(e) => setDesc(e.target.value)} />
                 </div>
               </div>
-              <div>
-                <label className="field-label">Secret Value (AES-256-GCM Encrypted)</label>
-                <textarea className="textarea" rows={3} required placeholder="sk-..." value={val} onChange={(e) => setVal(e.target.value)} />
-              </div>
-              <div className="form-row">
-                <div>
-                  <label className="field-label">Description</label>
-                  <input className="input" placeholder="Optional description" value={desc} onChange={(e) => setDesc(e.target.value)} />
-                </div>
-                <div>
-                  <label className="field-label">Version Comment</label>
-                  <input className="input" placeholder="e.g. Q4 key rotation" value={comment} onChange={(e) => setComment(e.target.value)} />
-                </div>
-              </div>
-              <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
-                <button type="button" className="btn" onClick={() => setShowAdd(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Encrypt &amp; Save</button>
+              <div className="drawer-foot">
+                <button type="button" className="btn" onClick={() => setShowEditor(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">Save secret</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
+      {/* Bulk Import Drawer */}
       {showImport && (
-        <div className="modal-backdrop" onClick={() => setShowImport(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="panel-header">
-              <div className="panel-title">Bulk Import into {envSlug}</div>
+        <div className="overlay" onClick={() => setShowImport(false)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-title">Import into {activeEnv?.name || envSlug}</div>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowImport(false)}><X size={16} /></button>
             </div>
-            <form className="panel-body form-grid" onSubmit={handleImport}>
-              <div>
-                <label className="field-label">Format</label>
-                <select className="select" value={importFormat} onChange={(e) => setImportFormat(e.target.value)}>
-                  <option value="auto">Auto-detect (.env / JSON / Infisical Export)</option>
-                  <option value="dotenv">.env (KEY=VALUE)</option>
-                  <option value="infisical">Infisical JSON Export</option>
-                  <option value="json">Flat JSON Object</option>
-                </select>
+            <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleImport}>
+              <div className="drawer-body form-stack">
+                <div className="field">
+                  <label className="label">Format</label>
+                  <select className="select-clean" value={importFormat} onChange={(e) => setImportFormat(e.target.value)}>
+                    <option value="auto">Auto-detect (.env or JSON)</option>
+                    <option value="dotenv">.env (KEY=VALUE)</option>
+                    <option value="json">JSON object or export</option>
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="label">Paste contents</label>
+                  <textarea
+                    className="textarea"
+                    rows={12}
+                    required
+                    placeholder={'API_KEY=...\nDATABASE_URL=...'}
+                    value={importContent}
+                    onChange={(e) => setImportContent(e.target.value)}
+                  />
+                </div>
               </div>
-              <div>
-                <label className="field-label">Paste Content</label>
-                <textarea
-                  className="textarea"
-                  rows={8}
-                  required
-                  placeholder={'DATABASE_URL=postgres://...\nOPENAI_API_KEY=sk-...'}
-                  value={importContent}
-                  onChange={(e) => setImportContent(e.target.value)}
-                />
-              </div>
-              <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+              <div className="drawer-foot">
                 <button type="button" className="btn" onClick={() => setShowImport(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Import &amp; Encrypt</button>
+                <button type="submit" className="btn btn-primary">Import secrets</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
-      {showAddEnv && (
-        <div className="modal-backdrop" onClick={() => setShowAddEnv(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="panel-header"><div className="panel-title">Create Environment</div></div>
-            <form className="panel-body form-grid" onSubmit={handleCreateEnv}>
-              <div>
-                <label className="field-label">Environment Name</label>
-                <input className="input" required placeholder="e.g. QA / Preview / EU-Prod" value={newEnvName} onChange={(e) => setNewEnvName(e.target.value)} />
-              </div>
-              <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
-                <button type="button" className="btn" onClick={() => setShowAddEnv(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Create</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
+      {/* Version History Drawer */}
       {versionSecret && (
-        <div className="modal-backdrop" onClick={() => setVersionSecret(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="panel-header">
-              <div className="panel-title">Version History — <span className="mono">{versionSecret.key}</span></div>
-              <button className="btn btn-sm" onClick={() => setVersionSecret(null)}>Close</button>
+        <div className="overlay" onClick={() => setVersionSecret(null)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-title mono">{versionSecret.key}</div>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setVersionSecret(null)}><X size={16} /></button>
             </div>
-            <div className="panel-body">
-              <table>
-                <thead>
-                  <tr><th>Version</th><th>Value</th><th>Actor / Comment</th><th></th></tr>
-                </thead>
-                <tbody>
-                  {versions.map((v) => (
-                    <tr key={v.id}>
-                      <td><span className="badge sky">v{v.version}</span></td>
-                      <td><code style={{ wordBreak: 'break-all' }}>{v.value}</code></td>
-                      <td>
-                        <div style={{ fontSize: 12 }}>{v.created_by || 'system'}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{v.comment || new Date(v.created_at).toLocaleString()}</div>
-                      </td>
-                      <td style={{ textAlign: 'right' }}>
-                        {v.version !== versionSecret.current_version && (
-                          <button className="btn btn-sm" onClick={() => handleRollback(v.version)}>
-                            <RotateCcw size={12} /> Rollback
-                          </button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="drawer-body form-stack">
+              {versions.map((v) => (
+                <div key={v.id} className="rule-box">
+                  <div className="row-between">
+                    <div className="row">
+                      <span className={`tag mono ${v.version === versionSecret.current_version ? 'ok' : ''}`}>v{v.version}</span>
+                      <span className="hint">{new Date(v.created_at).toLocaleString()}</span>
+                    </div>
+                    {v.version !== versionSecret.current_version && (
+                      <button className="btn btn-sm" onClick={() => handleRollback(v.version)}>
+                        <RotateCcw size={12} /> Restore
+                      </button>
+                    )}
+                  </div>
+                  <div className="code-box" style={{ padding: '8px 10px' }}>{v.value}</div>
+                  {(v.created_by || v.comment) && (
+                    <div className="hint">
+                      {v.created_by}{v.comment ? ` — ${v.comment}` : ''}
+                    </div>
+                  )}
+                </div>
+              ))}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add Environment Dialog */}
+      {showAddEnv && (
+        <div className="dialog-overlay" onClick={() => setShowAddEnv(false)}>
+          <div className="dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-title">Add environment</div>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowAddEnv(false)}><X size={15} /></button>
+            </div>
+            <form onSubmit={handleCreateEnv}>
+              <div className="card-body form-stack">
+                <div className="field">
+                  <label className="label">Name</label>
+                  <input className="input" required autoFocus placeholder="e.g. Preview" value={newEnvName} onChange={(e) => setNewEnvName(e.target.value)} />
+                </div>
+              </div>
+              <div className="drawer-foot">
+                <button type="button" className="btn" onClick={() => setShowAddEnv(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">Add environment</button>
+              </div>
+            </form>
           </div>
         </div>
       )}

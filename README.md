@@ -1,76 +1,26 @@
-# Baoan (`baoan.io`)
+# Baoan
 
-**Self-hosted, 100% MIT open-source Secret Management, Unlimited Secret Syncs, AI Agent Vault (MITM/MCP Proxy), and Radar Secret Scanning — with zero paywalls and zero sync limits.**
+Self-hosted open-source secret management, secret syncing, AI agent credential proxying, and repository secret scanning — packaged as a single Go binary with PostgreSQL.
 
-Built as a single Go server binary with an embedded React dashboard and PostgreSQL-native job queue (no Redis required).
+## Overview
 
----
+- **Secret Management:** Projects, environments, folders, AES-256-GCM envelope encryption, version history with rollback, and `.env` / JSON / YAML import and export.
+- **Secret Syncs:** Automatic and on-demand delivery with diff previews and run history to GitHub Actions, Cloudflare Workers, Vercel, Kubernetes, HTTP webhooks (HMAC-SHA256), and mounted files.
+- **Agent Vault:** HTTP/HTTPS and MCP credential proxy (`:8443`) that injects secrets onto pinned hosts and paths on the wire, filters MCP `tools/call` requests, blocks private-network SSRF targets, and redacts reflected secrets from responses.
+- **Secret Scanning:** Built-in and custom regex/entropy detection rules across GitHub/GitLab webhooks, repository clones, inline snippets, and CI/local CLI scans.
+- **Access Control & Audit:** Local accounts, optional OIDC SSO, scoped service tokens, and an append-only audit log.
 
-## Features (Phases 1–3 Implemented)
-
-### Phase 1 — Core Secret Vault & Unlimited Sync Engine
-- **Envelope Encryption (`AES-256-GCM`)**: Master key wraps a dedicated 256-bit DEK per project; every secret version is encrypted with a unique random nonce and strict AAD binding (`project_id + env_id + key + version`).
-- **Projects, Environments & Folders**: Unlimited projects, custom environments, nested folders, full secret version history, and 1-click rollback.
-- **Bulk Import & Export**: Import directly from `.env`, flat JSON, or **Infisical JSON exports**; export as `.env`, JSON, or YAML.
-- **Unlimited Secret Syncs (`∞`)**: Zero 10-sync limits. Includes encrypted provider connections, dry-run diffs, automatic background sync on secret changes (Postgres `SKIP LOCKED` queue), and run history for:
-  - **HTTP Webhooks** (HMAC-SHA256 `X-Baoan-Signature`)
-  - **Local / Volume `.env`, JSON, YAML files** (atomic write, `0600`)
-  - **GitHub Actions Secrets** (NaCl SealedBox encryption)
-  - **Cloudflare Workers Secrets**
-  - **Vercel Environment Variables**
-  - **Kubernetes Secrets**
-- **Free Auth & RBAC**: Local Argon2id login, scoped Service Tokens (`bn_live_...`), **free OIDC SSO** (Authentik, Keycloak, GitHub, Google), and immutable Audit Logs.
-
-### Phase 2 — Agent Vault (Zero-Credential MITM & MCP Proxy)
-- **Zero-Credential Footprint**: AI agents (Claude Code, custom harnesses, sandboxes) never see raw API keys. Traffic routes through Baoan's MITM forward proxy on `:8443` with an auto-generated local ECDSA Root CA (`/api/v1/agent/ca.crt`).
-- **Strict Host / Path / Method Pinning**: Secrets are injected (`Bearer`, custom header, Basic auth, or query param) **only** onto explicitly allowed hosts and path prefixes. Unmatched targets are blocked (`403`) by default.
-- **Socket-Level SSRF Protection**: Blocks loopback, RFC1918 private IPs, and cloud metadata endpoints (`169.254.169.254`) after DNS resolution (prevents DNS rebinding).
-- **MCP Tool Firewall**: Inspects JSON-RPC `tools/call` payloads and enforces glob-based `allow_tools` / `deny_tools` rules (returns JSON-RPC error `-32003` when blocked).
-- **Response Redaction**: Automatically strips any active session secret (raw, URL-encoded, or Base64) reflected by upstream endpoints (`[REDACTED_BY_BAOAN]`).
-- **Built-in Live Test Bench & Audit Stream** in the dashboard.
-
-### Phase 3 — Radar (Secret Scanning)
-- **18+ Built-in Detection Rules + Shannon Entropy + Placeholder Filter**: AWS, GitHub, GitLab, OpenAI, Anthropic, Stripe, Google, Slack, PEM Private Keys, DB URIs, JWTs, SendGrid, Twilio, Baoan tokens, plus custom RE2 regex/entropy rules per project.
-- **Multiple Scan Modes**: GitHub & GitLab webhooks, full Git repository & commit history scanning, instant inline scanning in the dashboard, and local/CI scanning via `baoan scan`.
-- **Findings Triage**: Deduplicated by SHA-256 fingerprint, redacted previews only (never stores raw leaked secrets in findings), `open` / `resolved` / `ignored` workflow.
-
----
-
-## Quickstart (Local Testing with Docker Compose)
+## Quick Start (Docker Compose)
 
 ```bash
-docker compose up --build
+docker compose up -d
 ```
 
-- **Dashboard & API:** http://localhost:8080
-- **Agent Vault MITM/MCP Proxy:** `http://localhost:8443`
-- **Local Test Target (`devtarget`):** http://localhost:9090 (pre-configured for testing Webhook Syncs, Agent Vault Injection/Redaction, and MCP Tool Blocking)
-- **Default Dev Admin Credentials** (from `docker-compose.yml`):
-  - Email: `admin@baoan.local`
-  - Password: `changeme-baoan-admin`
+Open `http://localhost:8080`. On first run, create the initial administrator account in the browser (or pre-configure `BAOAN_ADMIN_EMAIL` / `BAOAN_ADMIN_PASSWORD` in `.env`).
 
-### 60-Second End-to-End Local Test Walkthrough
-1. Open http://localhost:8080 and sign in with `admin@baoan.local` / `changeme-baoan-admin`.
-2. Create a project (e.g. `Demo`) and add a secret `OPENAI_API_KEY = sk-proj-supersecret-demo-123456`.
-3. **Test Unlimited Syncs**:
-   - Go to **Syncs → New Connection** → choose **HTTP Webhook**, URL `http://devtarget:9090/webhook`, signing secret `my-hmac-secret`.
-   - Create a Sync and click **Run** (or edit a secret and watch Auto-Sync trigger!). Check received payloads at http://localhost:9090/webhooks/history.
-4. **Test Agent Vault**:
-   - Go to **Agent Vault → New Access Bundle** (default rules already pin `OPENAI_API_KEY` to `devtarget` + `/v1/` and allow `read_*` while denying `delete_*` MCP tools).
-   - Click **Mint Agent Session** — the token auto-fills into the **Live Agent Proxy Test Bench**.
-   - Test all 4 presets:
-     - **Echo + Response Redaction** → upstream receives `Authorization: Bearer ...` and Baoan strips it back into `[REDACTED_BY_BAOAN]`!
-     - **MCP Allowed Tool (`read_issues`)** → `200 OK`
-     - **MCP Blocked Tool (`delete_production_db`)** → `403 Forbidden` (`-32003`)
-     - **Unpinned Host (`example.com`)** → `403 Forbidden`
-5. **Test Radar**:
-   - Go to **Radar → Interactive Quick-Scan** → click **Load Sample Leak** → **Run Radar Scan** → triage findings under **Findings**.
+## Production Deployment
 
----
-
-## Production Deployment (`Dockerfile`)
-
-The default target of `Dockerfile` builds a hardened, non-root `alpine:3.21` production image containing only `baoan-server` (with embedded UI) and `baoan` CLI:
+Build or pull the production image from [Dockerfile](Dockerfile) (non-root `alpine:3.21` image containing `baoan-server` and the `baoan` CLI):
 
 ```bash
 docker build -t baoan:latest .
@@ -79,44 +29,54 @@ docker run -d \
   --name baoan \
   -p 8080:8080 \
   -p 8443:8443 \
-  -e BAOAN_DATABASE_URL="postgres://user:pass@your-postgres:5432/baoan?sslmode=require" \
+  -e BAOAN_DATABASE_URL="postgres://user:pass@postgres:5432/baoan?sslmode=require" \
   -e BAOAN_MASTER_KEY="$(openssl rand -hex 32)" \
   -e BAOAN_COOKIE_SECURE="true" \
-  -e BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM="false" \
   -v baoan_data:/data \
   baoan:latest
 ```
 
----
+### Configuration
 
-## CLI Usage (`baoan`)
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `BAOAN_PORT` | `8080` | HTTP port for the web UI and REST API |
+| `BAOAN_AGENT_PROXY_PORT` | `8443` | Port for the Agent Vault proxy |
+| `BAOAN_DATABASE_URL` | — | PostgreSQL connection string |
+| `BAOAN_MASTER_KEY` | — | 32-byte encryption key (64 hex chars or base64); falls back to `<data>/master.key` |
+| `BAOAN_DATA_DIR` | `./data` | Directory for the Agent Vault CA and local data |
+| `BAOAN_COOKIE_SECURE` | `false` | Set `true` behind HTTPS |
+| `BAOAN_OIDC_ISSUER` | — | Optional OIDC issuer URL for SSO |
+| `BAOAN_OIDC_CLIENT_ID` | — | OIDC client ID |
+| `BAOAN_OIDC_CLIENT_SECRET` | — | OIDC client secret |
+| `BAOAN_OIDC_REDIRECT_URL` | — | OIDC callback URL (`https://<host>/api/v1/auth/oidc/callback`) |
 
-Build locally:
+See [.env.example](.env.example) for a complete template.
+
+## CLI
+
 ```bash
 go build -o bin/baoan ./cmd/cli
 ```
 
-Examples:
 ```bash
-export BAOAN_URL=http://localhost:8080
+export BAOAN_URL=https://secrets.example.com
 export BAOAN_TOKEN=bn_live_...
 
-# Inject secrets into a process without writing .env to disk
-baoan run --project demo --env development -- npm run dev
+# Inject secrets into a command without writing a .env file
+baoan run --project api --env production -- ./server
 
-# Pull / Push secrets
-baoan pull --project demo --env production --format dotenv -o .env
-baoan push --project demo --env development --file .env
+# Export or import secrets
+baoan pull --project api --env staging --format dotenv -o .env
+baoan push --project api --env staging --file .env
 
-# Scan local directory + Git history (ideal for CI & pre-commit hooks)
-baoan scan . --git --fail-on-findings --report --project demo
+# Scan a repository or CI workspace for leaked credentials
+baoan scan . --git --fail-on-findings --report --project api
 
-# Run any AI agent or CLI through Agent Vault Proxy (auto-downloads & trusts CA)
-baoan agent exec --session bn_ag_... -- curl -s https://api.openai.com/v1/models
+# Run an AI agent or CLI routed through Agent Vault
+baoan agent exec --session bn_ag_... -- <command>
 ```
-
----
 
 ## License
 
-MIT License — see [LICENSE](LICENSE).
+MIT — see [LICENSE](LICENSE).

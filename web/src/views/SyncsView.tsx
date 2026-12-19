@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { GitCompare, History, Infinity as InfinityIcon, Play, Plus, Plug, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, GitCompare, History, Play, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { api, Project, SecretSync, SyncConnection, SyncProviderMeta, SyncRun } from '../api'
 
 interface Props {
@@ -15,24 +15,26 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  // Connection modal
-  const [showConn, setShowConn] = useState(false)
-  const [connName, setConnName] = useState('')
-  const [connProvider, setConnProvider] = useState('webhook')
+  // Unified 2-step Sync Wizard Drawer (connection creation is built right into creating a sync!)
+  const [showWizard, setShowWizard] = useState(false)
+  const [step, setStep] = useState<1 | 2>(1)
+  const [selectedProviderId, setSelectedProviderId] = useState('')
+  const [connMode, setConnMode] = useState<'new' | 'existing'>('new')
+  const [existingConnId, setExistingConnId] = useState('')
+  const [newConnName, setNewConnName] = useState('')
   const [connCfg, setConnCfg] = useState<Record<string, string>>({})
-
-  // Sync modal
-  const [showSync, setShowSync] = useState(false)
   const [syncName, setSyncName] = useState('')
   const [syncEnv, setSyncEnv] = useState(project.environments?.[0]?.slug || 'development')
-  const [syncConnId, setSyncConnId] = useState('')
   const [targetCfg, setTargetCfg] = useState<Record<string, string>>({})
   const [autoSync, setAutoSync] = useState(true)
   const [deleteRemoved, setDeleteRemoved] = useState(false)
+  const [runImmediately, setRunImmediately] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [wizardErr, setWizardErr] = useState('')
 
-  // Diff / Runs modal
-  const [diffResult, setDiffResult] = useState<{ name: string; remoteKnown: boolean; diff: { added: string[]; updated: string[]; deleted: string[]; unchanged: string[] } } | null>(null)
-  const [runsModal, setRunsModal] = useState<{ name: string; runs: SyncRun[] } | null>(null)
+  // Diff & Runs Drawers
+  const [diffResult, setDiffResult] = useState<{ name: string; diff: { added: string[]; updated: string[]; deleted: string[]; unchanged: string[] } } | null>(null)
+  const [runsDrawer, setRunsDrawer] = useState<{ name: string; runs: SyncRun[] } | null>(null)
 
   const loadAll = async () => {
     setError('')
@@ -45,7 +47,6 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
       setProviders(provs)
       setConnections(conns)
       setSyncs(sys)
-      if (!syncConnId && conns.length > 0) setSyncConnId(conns[0].id)
     } catch (e) {
       setError((e as Error).message)
     }
@@ -55,46 +56,86 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
     loadAll()
   }, [project.id])
 
-  const selectedConnProviderMeta = providers.find((p) => p.id === connProvider)
-  const selectedSyncConn = connections.find((c) => c.id === syncConnId)
-  const selectedSyncProviderMeta = providers.find((p) => p.id === selectedSyncConn?.provider)
-
-  const handleCreateConn = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setError('')
-    try {
-      await api.createSyncConnection(project.id, { name: connName, provider: connProvider, config: connCfg })
-      setShowConn(false)
-      setConnName('')
-      setConnCfg({})
-      await loadAll()
-      setNotice('Connection saved (credentials encrypted with AES-256-GCM).')
-    } catch (err) {
-      setError((err as Error).message)
-    }
+  const openWizard = () => {
+    setStep(1)
+    setSelectedProviderId('')
+    setWizardErr('')
+    setConnCfg({})
+    setTargetCfg({})
+    setSyncName('')
+    setNewConnName('')
+    setSyncEnv(project.environments?.[0]?.slug || 'development')
+    setAutoSync(true)
+    setDeleteRemoved(false)
+    setRunImmediately(true)
+    setShowWizard(true)
   }
 
-  const handleCreateSync = async (e: React.FormEvent) => {
+  const pickProvider = (prov: SyncProviderMeta) => {
+    setSelectedProviderId(prov.id)
+    setConnCfg({})
+    setTargetCfg({})
+    setWizardErr('')
+    const matchingConns = connections.filter((c) => c.provider === prov.id)
+    if (matchingConns.length > 0) {
+      setConnMode('existing')
+      setExistingConnId(matchingConns[0].id)
+    } else {
+      setConnMode('new')
+      setExistingConnId('')
+      setNewConnName(prov.name)
+    }
+    const envName = project.environments?.find((e) => e.slug === syncEnv)?.name || syncEnv
+    setSyncName(`${envName} → ${prov.name}`)
+    setStep(2)
+  }
+
+  const activeProvider = providers.find((p) => p.id === selectedProviderId)
+  const matchingConns = connections.filter((c) => c.provider === selectedProviderId)
+
+  const handleWizardSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setError('')
+    if (!activeProvider) return
+    setWizardErr('')
+    setSaving(true)
     try {
-      await api.createSync(project.id, {
-        name: syncName,
+      let connectionId = existingConnId
+      if (connMode === 'new' || !connectionId) {
+        const createdConn = await api.createSyncConnection(project.id, {
+          name: newConnName.trim() || activeProvider.name,
+          provider: activeProvider.id,
+          config: connCfg,
+        })
+        connectionId = createdConn.id
+      }
+
+      const createdSync = await api.createSync(project.id, {
+        name: syncName.trim() || `${syncEnv} → ${activeProvider.name}`,
         env: syncEnv,
         folder_path: '*',
-        connection_id: syncConnId,
+        connection_id: connectionId,
         target_config: targetCfg,
         auto_sync: autoSync,
         delete_removed: deleteRemoved,
       })
-      setShowSync(false)
-      setSyncName('')
-      setTargetCfg({})
+
+      setShowWizard(false)
+      if (runImmediately) {
+        try {
+          const run = await api.runSync(project.id, createdSync.id)
+          setNotice(`Sync "${createdSync.name}" created and synced (+${run.added_count} added, ${run.updated_count} updated).`)
+        } catch (runErr) {
+          setError(`Sync "${createdSync.name}" was created, but the initial sync failed: ${(runErr as Error).message}`)
+        }
+      } else {
+        setNotice(`Sync "${createdSync.name}" created.`)
+      }
       await loadAll()
       onRefreshOverview()
-      setNotice('Unlimited secret sync created.')
     } catch (err) {
-      setError((err as Error).message)
+      setWizardErr((err as Error).message)
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -103,7 +144,7 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
     setNotice('')
     try {
       const run = await api.runSync(project.id, sy.id)
-      setNotice(`Sync "${sy.name}" completed: +${run.added_count} added, ~${run.updated_count} updated, -${run.deleted_count} deleted.`)
+      setNotice(`Synced "${sy.name}" (+${run.added_count}, ~${run.updated_count}, -${run.deleted_count}).`)
       await loadAll()
     } catch (err) {
       setError(`Sync "${sy.name}" failed: ${(err as Error).message}`)
@@ -115,7 +156,7 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
     setError('')
     try {
       const res = await api.diffSync(project.id, sy.id)
-      setDiffResult({ name: sy.name, remoteKnown: res.remote_known, diff: res.diff })
+      setDiffResult({ name: sy.name, diff: res.diff })
     } catch (err) {
       setError((err as Error).message)
     }
@@ -123,102 +164,100 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
 
   const handleRuns = async (sy: SecretSync) => {
     const runs = await api.listSyncRuns(project.id, sy.id)
-    setRunsModal({ name: sy.name, runs })
+    setRunsDrawer({ name: sy.name, runs })
   }
+
+  const providerLabel = (id: string) => providers.find((p) => p.id === id)?.name || id
 
   return (
     <div>
-      <div className="page-header">
+      <div className="page-head">
         <div>
-          <h1 className="page-title" style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            Secret Syncs
-            <span className="badge jade"><InfinityIcon size={12} /> {syncs.length} / UNLIMITED</span>
-          </h1>
-          <div className="page-sub">
-            Zero paywalls, zero 10-sync caps. Push secrets automatically to Webhooks, Local/Docker `.env`, GitHub Actions, Cloudflare Workers, Vercel, and Kubernetes.
-          </div>
+          <h1 className="page-title">Syncs</h1>
+          <p className="page-desc">Automatically deliver environment secrets to external platforms and files.</p>
         </div>
-        <div className="actions-row">
-          <button className="btn" onClick={() => { setConnCfg({}); setShowConn(true) }}>
-            <Plug size={14} /> New Connection
-          </button>
-          <button className="btn btn-primary" disabled={connections.length === 0} onClick={() => { setTargetCfg({}); setShowSync(true) }}>
-            <Plus size={14} /> New Sync
-          </button>
-        </div>
+        <button className="btn btn-primary" onClick={openWizard}>
+          <Plus size={14} /> Add sync
+        </button>
       </div>
 
-      {error && <div className="banner crimson">{error}</div>}
-      {notice && <div className="banner jade">{notice}</div>}
+      {error && <div className="alert err">{error}</div>}
+      {notice && <div className="alert ok">{notice}</div>}
 
-      <div className="tabs">
-        <button className={`tab-btn ${tab === 'syncs' ? 'active' : ''}`} onClick={() => setTab('syncs')}>
-          Active Syncs ({syncs.length} / ∞)
+      <div className="seg-tabs">
+        <button className={`seg-tab ${tab === 'syncs' ? 'active' : ''}`} onClick={() => setTab('syncs')}>
+          Syncs <span className="tab-count">{syncs.length}</span>
         </button>
-        <button className={`tab-btn ${tab === 'connections' ? 'active' : ''}`} onClick={() => setTab('connections')}>
-          Provider Connections ({connections.length})
+        <button className={`seg-tab ${tab === 'connections' ? 'active' : ''}`} onClick={() => setTab('connections')}>
+          Saved connections <span className="tab-count">{connections.length}</span>
         </button>
       </div>
 
       {tab === 'syncs' ? (
-        <div className="panel">
-          <div className="table-wrap">
+        <div className="card">
+          <div className="table-scroll">
             {syncs.length === 0 ? (
-              <div className="empty-state">
-                {connections.length === 0
-                  ? 'Step 1: Create a Provider Connection (e.g. Webhook to http://devtarget:9090/webhook or Local .env File).'
-                  : 'Create your first unlimited Secret Sync using the button above.'}
+              <div className="empty">
+                <div className="empty-icon"><RefreshCw size={18} /></div>
+                <div className="empty-title">No syncs configured</div>
+                <p className="empty-desc">
+                  Connect GitHub Actions, Cloudflare Workers, Vercel, Kubernetes, webhooks, or files to keep secrets in sync automatically.
+                </p>
+                <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={openWizard}>
+                  <Plus size={14} /> Add sync
+                </button>
               </div>
             ) : (
               <table>
                 <thead>
                   <tr>
-                    <th>Sync Name</th>
-                    <th>Source Env</th>
+                    <th>Name</th>
+                    <th>Environment</th>
                     <th>Destination</th>
-                    <th>Mode</th>
-                    <th>Last Status</th>
+                    <th>Status</th>
                     <th style={{ textAlign: 'right' }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {syncs.map((sy) => (
                     <tr key={sy.id}>
-                      <td style={{ fontWeight: 600 }}>{sy.name}</td>
-                      <td><span className="badge sky">{sy.environment_slug}</span></td>
                       <td>
-                        <div className="mono" style={{ fontSize: 12 }}>{sy.connection_name}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{sy.provider}</div>
+                        <div style={{ fontWeight: 500 }}>{sy.name}</div>
+                        <div className="hint">{sy.auto_sync ? 'Automatic on secret change' : 'Manual only'}</div>
+                      </td>
+                      <td><span className="tag">{sy.environment_slug}</span></td>
+                      <td>
+                        <div>{providerLabel(sy.provider)}</div>
+                        <div className="hint">{sy.connection_name}</div>
                       </td>
                       <td>
-                        <span className={`badge ${sy.auto_sync ? 'jade' : ''}`}>{sy.auto_sync ? 'Auto-Sync' : 'Manual'}</span>
-                      </td>
-                      <td>
-                        <span className={`badge ${sy.last_status === 'success' ? 'jade' : sy.last_status === 'failed' ? 'crimson' : 'amber'}`}>
-                          {sy.last_status}
+                        <span className={`status-dot ${sy.last_status === 'success' ? 'ok' : sy.last_status === 'failed' ? 'err' : ''}`}>
+                          {sy.last_status === 'never' ? 'Pending' : sy.last_status === 'success' ? 'Synced' : sy.last_status}
                         </span>
-                        {sy.last_error && <div style={{ fontSize: 11, color: '#fca5a5', maxWidth: 220 }}>{sy.last_error}</div>}
+                        {sy.last_error && <div className="hint" style={{ color: 'var(--status-err)', maxWidth: 220 }}>{sy.last_error}</div>}
                       </td>
                       <td>
-                        <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
-                          <button className="btn btn-sm" title="Dry-run diff" onClick={() => handleDiff(sy)}>
-                            <GitCompare size={13} /> Diff
+                        <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
+                          <button className="btn btn-sm" onClick={() => handleRun(sy)}>
+                            <Play size={12} /> Sync
                           </button>
-                          <button className="btn btn-sm btn-primary" onClick={() => handleRun(sy)}>
-                            <Play size={13} /> Run
+                          <button className="btn btn-ghost btn-icon-sm" title="Preview diff" onClick={() => handleDiff(sy)}>
+                            <GitCompare size={14} />
                           </button>
-                          <button className="btn btn-sm" title="Run history" onClick={() => handleRuns(sy)}>
-                            <History size={13} />
+                          <button className="btn btn-ghost btn-icon-sm" title="Run history" onClick={() => handleRuns(sy)}>
+                            <History size={14} />
                           </button>
                           <button
-                            className="btn btn-sm btn-danger"
+                            className="btn btn-ghost btn-icon-sm"
+                            title="Delete sync"
                             onClick={async () => {
+                              if (!confirm(`Delete sync "${sy.name}"?`)) return
                               await api.deleteSync(project.id, sy.id)
                               await loadAll()
                               onRefreshOverview()
                             }}
                           >
-                            <Trash2 size={13} />
+                            <Trash2 size={14} />
                           </button>
                         </div>
                       </td>
@@ -230,30 +269,39 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
           </div>
         </div>
       ) : (
-        <div className="panel">
-          <div className="table-wrap">
+        <div className="card">
+          <div className="table-scroll">
             {connections.length === 0 ? (
-              <div className="empty-state">No provider connections yet. Click "New Connection" to add one.</div>
+              <div className="empty">
+                <div className="empty-title">No saved connections yet</div>
+                <p className="empty-desc">Connections are created automatically when you add a sync and can be reused across multiple syncs.</p>
+                <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={openWizard}>
+                  <Plus size={14} /> Add sync
+                </button>
+              </div>
             ) : (
               <table>
                 <thead>
-                  <tr><th>Name</th><th>Provider</th><th>Config (Redacted)</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
+                  <tr><th>Name</th><th>Provider</th><th>Created</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
                 </thead>
                 <tbody>
                   {connections.map((c) => (
                     <tr key={c.id}>
-                      <td style={{ fontWeight: 600 }}>{c.name}</td>
-                      <td><span className="badge jade">{c.provider}</span></td>
-                      <td><code style={{ fontSize: 11.5 }}>{JSON.stringify(c.config_preview || {})}</code></td>
+                      <td style={{ fontWeight: 500 }}>{c.name}</td>
+                      <td><span className="tag">{providerLabel(c.provider)}</span></td>
+                      <td className="hint">{new Date(c.created_at).toLocaleDateString()}</td>
                       <td style={{ textAlign: 'right' }}>
                         <button
-                          className="btn btn-sm btn-danger"
+                          className="btn btn-ghost btn-icon-sm"
+                          title="Delete connection"
                           onClick={async () => {
+                            if (!confirm(`Delete connection "${c.name}" and any syncs using it?`)) return
                             await api.deleteSyncConnection(project.id, c.id)
                             await loadAll()
+                            onRefreshOverview()
                           }}
                         >
-                          <Trash2 size={13} />
+                          <Trash2 size={14} />
                         </button>
                       </td>
                     </tr>
@@ -265,147 +313,217 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
         </div>
       )}
 
-      {showConn && (
-        <div className="modal-backdrop" onClick={() => setShowConn(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="panel-header"><div className="panel-title">New Sync Connection</div></div>
-            <form className="panel-body form-grid" onSubmit={handleCreateConn}>
-              <div className="form-row">
-                <div>
-                  <label className="field-label">Connection Name</label>
-                  <input className="input" required placeholder="e.g. Local Webhook Target" value={connName} onChange={(e) => setConnName(e.target.value)} />
-                </div>
-                <div>
-                  <label className="field-label">Provider</label>
-                  <select className="select" value={connProvider} onChange={(e) => { setConnProvider(e.target.value); setConnCfg({}) }}>
-                    {providers.map((p) => (
-                      <option key={p.id} value={p.id}>{p.name}</option>
-                    ))}
-                  </select>
+      {/* Unified 2-Step Sync Setup Drawer */}
+      {showWizard && (
+        <div className="overlay" onClick={() => setShowWizard(false)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="row" style={{ gap: 8 }}>
+                {step === 2 && (
+                  <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setStep(1)} title="Change destination">
+                    <ArrowLeft size={15} />
+                  </button>
+                )}
+                <div className="drawer-title">
+                  {step === 1 ? 'Add sync' : `Sync to ${activeProvider?.name}`}
                 </div>
               </div>
-              {selectedConnProviderMeta && (
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{selectedConnProviderMeta.description}</div>
-              )}
-              {(selectedConnProviderMeta?.connection_fields || []).map((f) => (
-                <div key={f.name}>
-                  <label className="field-label">{f.label}{f.required ? ' *' : ''}</label>
-                  <input
-                    className="input mono"
-                    type={f.type === 'password' ? 'password' : 'text'}
-                    required={f.required}
-                    placeholder={f.placeholder || ''}
-                    value={connCfg[f.name] || ''}
-                    onChange={(e) => setConnCfg((prev) => ({ ...prev, [f.name]: e.target.value }))}
-                  />
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowWizard(false)}><X size={16} /></button>
+            </div>
+
+            {step === 1 ? (
+              <div className="drawer-body">
+                <div className="steps-bar">
+                  <span className="step-pill active"><span className="step-num">1</span> Destination</span>
+                  <span>/</span>
+                  <span className="step-pill"><span className="step-num">2</span> Connection &amp; target</span>
                 </div>
-              ))}
-              <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
-                <button type="button" className="btn" onClick={() => setShowConn(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Save Connection</button>
+                <p className="hint" style={{ marginBottom: 14 }}>Choose where to sync secrets from {project.name}.</p>
+                <div className="provider-grid">
+                  {providers.map((p) => (
+                    <button key={p.id} type="button" className="provider-card" onClick={() => pickProvider(p)}>
+                      <div className="row-between" style={{ width: '100%' }}>
+                        <span className="provider-card-title">{p.name}</span>
+                        <ArrowRight size={14} style={{ color: 'var(--text-muted)' }} />
+                      </div>
+                      <span className="provider-card-desc">{p.description}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
-            </form>
+            ) : (
+              <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleWizardSubmit}>
+                <div className="drawer-body form-stack">
+                  <div className="steps-bar" style={{ marginBottom: 4 }}>
+                    <span className="step-pill"><span className="step-num">1</span> Destination</span>
+                    <span>/</span>
+                    <span className="step-pill active"><span className="step-num">2</span> Connection &amp; target</span>
+                  </div>
+
+                  {wizardErr && <div className="alert err" style={{ marginBottom: 0 }}>{wizardErr}</div>}
+
+                  {/* Connection Section — integrated directly into sync setup */}
+                  {matchingConns.length > 0 && (
+                    <div className="seg-tabs" style={{ marginBottom: 0, width: 'fit-content' }}>
+                      <button type="button" className={`seg-tab ${connMode === 'existing' ? 'active' : ''}`} onClick={() => setConnMode('existing')}>
+                        Use saved connection
+                      </button>
+                      <button type="button" className={`seg-tab ${connMode === 'new' ? 'active' : ''}`} onClick={() => setConnMode('new')}>
+                        New connection
+                      </button>
+                    </div>
+                  )}
+
+                  {connMode === 'existing' && matchingConns.length > 0 ? (
+                    <div className="field">
+                      <label className="label">Connection</label>
+                      <select className="select-clean" value={existingConnId} onChange={(e) => setExistingConnId(e.target.value)}>
+                        {matchingConns.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="rule-box">
+                      <div style={{ fontWeight: 500, fontSize: 13 }}>Connection credentials</div>
+                      <div className="field">
+                        <label className="label">Connection label</label>
+                        <input
+                          className="input"
+                          required
+                          placeholder={`${activeProvider?.name} account`}
+                          value={newConnName}
+                          onChange={(e) => setNewConnName(e.target.value)}
+                        />
+                      </div>
+                      {(activeProvider?.connection_fields || []).map((f) => (
+                        <div className="field" key={f.name}>
+                          <label className="label">{f.label}{!f.required && <span className="hint"> (optional)</span>}</label>
+                          <input
+                            className="input mono"
+                            type={f.type === 'password' ? 'password' : 'text'}
+                            required={f.required}
+                            placeholder={f.placeholder || ''}
+                            value={connCfg[f.name] || ''}
+                            onChange={(e) => setConnCfg((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="divider" />
+
+                  <div className="form-grid-2">
+                    <div className="field">
+                      <label className="label">Source environment</label>
+                      <select className="select-clean" value={syncEnv} onChange={(e) => setSyncEnv(e.target.value)}>
+                        {(project.environments || []).map((e) => (
+                          <option key={e.id} value={e.slug}>{e.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field">
+                      <label className="label">Sync name</label>
+                      <input className="input" required value={syncName} onChange={(e) => setSyncName(e.target.value)} />
+                    </div>
+                  </div>
+
+                  {(activeProvider?.target_fields || []).map((f) => (
+                    <div className="field" key={f.name}>
+                      <label className="label">{f.label}{!f.required && <span className="hint"> (optional)</span>}</label>
+                      <input
+                        className="input mono"
+                        required={f.required}
+                        placeholder={f.placeholder || ''}
+                        value={targetCfg[f.name] || ''}
+                        onChange={(e) => setTargetCfg((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                      />
+                    </div>
+                  ))}
+
+                  <div className="form-stack" style={{ gap: 10, paddingTop: 4 }}>
+                    <label className="checkbox-row">
+                      <input type="checkbox" checked={autoSync} onChange={(e) => setAutoSync(e.target.checked)} />
+                      Automatically sync when secrets change
+                    </label>
+                    <label className="checkbox-row">
+                      <input type="checkbox" checked={deleteRemoved} onChange={(e) => setDeleteRemoved(e.target.checked)} />
+                      Remove keys from destination when deleted here
+                    </label>
+                    <label className="checkbox-row">
+                      <input type="checkbox" checked={runImmediately} onChange={(e) => setRunImmediately(e.target.checked)} />
+                      Run initial sync immediately
+                    </label>
+                  </div>
+                </div>
+
+                <div className="drawer-foot">
+                  <button type="button" className="btn" onClick={() => setShowWizard(false)}>Cancel</button>
+                  <button type="submit" className="btn btn-primary" disabled={saving}>
+                    {saving ? 'Saving…' : runImmediately ? 'Create & sync' : 'Create sync'}
+                  </button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
 
-      {showSync && (
-        <div className="modal-backdrop" onClick={() => setShowSync(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="panel-header"><div className="panel-title">Create Unlimited Secret Sync</div></div>
-            <form className="panel-body form-grid" onSubmit={handleCreateSync}>
-              <div>
-                <label className="field-label">Sync Name</label>
-                <input className="input" required placeholder="e.g. Prod -> GitHub Actions" value={syncName} onChange={(e) => setSyncName(e.target.value)} />
-              </div>
-              <div className="form-row">
-                <div>
-                  <label className="field-label">Source Environment</label>
-                  <select className="select" value={syncEnv} onChange={(e) => setSyncEnv(e.target.value)}>
-                    {(project.environments || []).map((e) => (
-                      <option key={e.id} value={e.slug}>{e.name} ({e.slug})</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="field-label">Connection</label>
-                  <select className="select" value={syncConnId} onChange={(e) => { setSyncConnId(e.target.value); setTargetCfg({}) }}>
-                    {connections.map((c) => (
-                      <option key={c.id} value={c.id}>{c.name} ({c.provider})</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-              {(selectedSyncProviderMeta?.target_fields || []).map((f) => (
-                <div key={f.name}>
-                  <label className="field-label">{f.label}{f.required ? ' *' : ''}</label>
-                  <input
-                    className="input mono"
-                    required={f.required}
-                    placeholder={f.placeholder || ''}
-                    value={targetCfg[f.name] || ''}
-                    onChange={(e) => setTargetCfg((prev) => ({ ...prev, [f.name]: e.target.value }))}
-                  />
-                </div>
-              ))}
-              <div className="actions-row">
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <input type="checkbox" checked={autoSync} onChange={(e) => setAutoSync(e.target.checked)} /> Auto-sync on secret change
-                </label>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <input type="checkbox" checked={deleteRemoved} onChange={(e) => setDeleteRemoved(e.target.checked)} /> Delete removed keys remotely
-                </label>
-              </div>
-              <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
-                <button type="button" className="btn" onClick={() => setShowSync(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Create Sync</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
+      {/* Diff Drawer */}
       {diffResult && (
-        <div className="modal-backdrop" onClick={() => setDiffResult(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="panel-header">
-              <div className="panel-title">Dry-Run Diff — {diffResult.name}</div>
-              <button className="btn btn-sm" onClick={() => setDiffResult(null)}>Close</button>
+        <div className="overlay" onClick={() => setDiffResult(null)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-title">Diff preview — {diffResult.name}</div>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setDiffResult(null)}><X size={16} /></button>
             </div>
-            <div className="panel-body form-grid">
-              <div><span className="badge jade">Added ({diffResult.diff.added.length})</span> <code style={{ marginLeft: 8 }}>{diffResult.diff.added.join(', ') || 'none'}</code></div>
-              <div><span className="badge amber">Updated ({diffResult.diff.updated.length})</span> <code style={{ marginLeft: 8 }}>{diffResult.diff.updated.join(', ') || 'none'}</code></div>
-              <div><span className="badge crimson">Deleted ({diffResult.diff.deleted.length})</span> <code style={{ marginLeft: 8 }}>{diffResult.diff.deleted.join(', ') || 'none'}</code></div>
-              <div><span className="badge">Unchanged ({diffResult.diff.unchanged.length})</span> <code style={{ marginLeft: 8 }}>{diffResult.diff.unchanged.join(', ') || 'none'}</code></div>
+            <div className="drawer-body form-stack">
+              <div className="rule-box">
+                <div className="label">Added ({diffResult.diff.added.length})</div>
+                <div className="mono hint">{diffResult.diff.added.join(', ') || 'None'}</div>
+              </div>
+              <div className="rule-box">
+                <div className="label">Updated ({diffResult.diff.updated.length})</div>
+                <div className="mono hint">{diffResult.diff.updated.join(', ') || 'None'}</div>
+              </div>
+              <div className="rule-box">
+                <div className="label">Deleted ({diffResult.diff.deleted.length})</div>
+                <div className="mono hint">{diffResult.diff.deleted.join(', ') || 'None'}</div>
+              </div>
+              <div className="rule-box">
+                <div className="label">Unchanged ({diffResult.diff.unchanged.length})</div>
+                <div className="mono hint">{diffResult.diff.unchanged.join(', ') || 'None'}</div>
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {runsModal && (
-        <div className="modal-backdrop" onClick={() => setRunsModal(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="panel-header">
-              <div className="panel-title">Sync Run History — {runsModal.name}</div>
-              <button className="btn btn-sm" onClick={() => setRunsModal(null)}>Close</button>
+      {/* Runs History Drawer */}
+      {runsDrawer && (
+        <div className="overlay" onClick={() => setRunsDrawer(null)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-title">Sync history — {runsDrawer.name}</div>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setRunsDrawer(null)}><X size={16} /></button>
             </div>
-            <div className="panel-body">
-              {runsModal.runs.length === 0 ? (
-                <div className="empty-state">No runs recorded yet.</div>
+            <div className="drawer-body">
+              {runsDrawer.runs.length === 0 ? (
+                <div className="empty"><span className="hint">No sync runs yet.</span></div>
               ) : (
-                <table>
-                  <thead><tr><th>Status</th><th>Trigger</th><th>Changes</th><th>Time</th></tr></thead>
-                  <tbody>
-                    {runsModal.runs.map((r) => (
-                      <tr key={r.id}>
-                        <td><span className={`badge ${r.status === 'success' ? 'jade' : 'crimson'}`}>{r.status}</span></td>
-                        <td><span className="mono">{r.trigger}</span></td>
-                        <td className="mono">+{r.added_count} / ~{r.updated_count} / -{r.deleted_count}</td>
-                        <td style={{ fontSize: 12, color: 'var(--text-muted)' }}>{new Date(r.started_at).toLocaleString()}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                <div className="form-stack">
+                  {runsDrawer.runs.map((r) => (
+                    <div key={r.id} className="rule-box">
+                      <div className="row-between">
+                        <span className={`status-dot ${r.status === 'success' ? 'ok' : 'err'}`}>{r.status}</span>
+                        <span className="hint">{new Date(r.started_at).toLocaleString()}</span>
+                      </div>
+                      <div className="hint mono">
+                        Trigger: {r.trigger} · +{r.added_count} added · ~{r.updated_count} updated · -{r.deleted_count} deleted
+                      </div>
+                      {r.error_message && <div className="hint" style={{ color: 'var(--status-err)' }}>{r.error_message}</div>}
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
           </div>

@@ -47,15 +47,15 @@ type WebhookProvider struct{}
 func (p *WebhookProvider) Meta() ProviderMeta {
 	return ProviderMeta{
 		ID:          "webhook",
-		Name:        "HTTP Webhook (HMAC-SHA256)",
-		Description: "Push secrets to any custom HTTP endpoint signed with X-Baoan-Signature.",
+		Name:        "HTTP Webhook",
+		Description: "Deliver HMAC-SHA256 signed secret updates to any HTTP endpoint.",
 		ConnectionFields: []FieldSpec{
 			{Name: "url", Label: "Webhook URL", Type: "url", Required: true, Placeholder: "https://deploy.example.com/hooks/secrets"},
 			{Name: "signing_secret", Label: "HMAC Signing Secret", Type: "password", Required: false, Secret: true, Placeholder: "optional-shared-secret"},
 			{Name: "auth_header", Label: "Authorization Header", Type: "password", Required: false, Secret: true, Placeholder: "Bearer ..."},
 		},
 		TargetFields: []FieldSpec{
-			{Name: "path_suffix", Label: "Optional Path Suffix", Type: "text", Required: false, Placeholder: "/prod"},
+			{Name: "path_suffix", Label: "Path Suffix", Type: "text", Required: false, Placeholder: "/prod"},
 		},
 		SupportsFetch: false,
 	}
@@ -125,8 +125,8 @@ type DotenvFileProvider struct{}
 func (p *DotenvFileProvider) Meta() ProviderMeta {
 	return ProviderMeta{
 		ID:          "dotenv_file",
-		Name:        "Local / Volume File (.env / JSON / YAML)",
-		Description: "Atomically sync secrets to a mounted volume or host file with 0600 permissions.",
+		Name:        "File Export",
+		Description: "Write secrets atomically as .env, JSON, or YAML to a local volume.",
 		ConnectionFields: []FieldSpec{
 			{Name: "base_dir", Label: "Base Directory", Type: "text", Required: true, Placeholder: "/data/synced"},
 		},
@@ -238,15 +238,15 @@ type GitHubActionsProvider struct{}
 func (p *GitHubActionsProvider) Meta() ProviderMeta {
 	return ProviderMeta{
 		ID:          "github_actions",
-		Name:        "GitHub Actions Secrets",
-		Description: "Encrypts secrets using NaCl SealedBox and syncs directly to GitHub repository Actions secrets.",
+		Name:        "GitHub Actions",
+		Description: "Sync encrypted repository secrets directly to GitHub Actions.",
 		ConnectionFields: []FieldSpec{
 			{Name: "token", Label: "GitHub PAT (repo/secrets:write)", Type: "password", Required: true, Secret: true, Placeholder: "ghp_... or github_pat_..."},
-			{Name: "api_base", Label: "API Base URL (optional for GHES)", Type: "url", Required: false, Placeholder: "https://api.github.com"},
+			{Name: "api_base", Label: "API Base URL", Type: "url", Required: false, Placeholder: "https://api.github.com (or GHES URL)"},
 		},
 		TargetFields: []FieldSpec{
-			{Name: "owner", Label: "Repository Owner / Org", Type: "text", Required: true, Placeholder: "dev-creations"},
-			{Name: "repo", Label: "Repository Name", Type: "text", Required: true, Placeholder: "baoan.io"},
+			{Name: "owner", Label: "Repository Owner / Org", Type: "text", Required: true, Placeholder: "acme-org"},
+			{Name: "repo", Label: "Repository Name", Type: "text", Required: true, Placeholder: "backend-api"},
 		},
 		SupportsFetch: true,
 	}
@@ -390,7 +390,7 @@ func (p *CloudflareWorkersProvider) Meta() ProviderMeta {
 	return ProviderMeta{
 		ID:          "cloudflare_workers",
 		Name:        "Cloudflare Workers",
-		Description: "Sync secrets to Cloudflare Workers script bindings via Cloudflare REST API.",
+		Description: "Sync secret bindings to a Cloudflare Worker script.",
 		ConnectionFields: []FieldSpec{
 			{Name: "api_token", Label: "Cloudflare API Token", Type: "password", Required: true, Secret: true},
 			{Name: "account_id", Label: "Cloudflare Account ID", Type: "text", Required: true},
@@ -480,11 +480,11 @@ type VercelProvider struct{}
 func (p *VercelProvider) Meta() ProviderMeta {
 	return ProviderMeta{
 		ID:          "vercel",
-		Name:        "Vercel Environment Variables",
-		Description: "Upsert encrypted environment variables into any Vercel project.",
+		Name:        "Vercel",
+		Description: "Sync encrypted environment variables to a Vercel project.",
 		ConnectionFields: []FieldSpec{
 			{Name: "token", Label: "Vercel API Token", Type: "password", Required: true, Secret: true},
-			{Name: "team_id", Label: "Team ID (optional)", Type: "text", Required: false},
+			{Name: "team_id", Label: "Team ID", Type: "text", Required: false},
 		},
 		TargetFields: []FieldSpec{
 			{Name: "project_id", Label: "Vercel Project ID or Name", Type: "text", Required: true},
@@ -549,8 +549,8 @@ type KubernetesProvider struct{}
 func (p *KubernetesProvider) Meta() ProviderMeta {
 	return ProviderMeta{
 		ID:          "kubernetes",
-		Name:        "Kubernetes Secret",
-		Description: "Creates or updates a native Kubernetes Secret in any namespace via the K8s API.",
+		Name:        "Kubernetes",
+		Description: "Create or update a native Kubernetes Secret in any namespace.",
 		ConnectionFields: []FieldSpec{
 			{Name: "api_server", Label: "Kubernetes API Server URL", Type: "url", Required: true, Placeholder: "https://kubernetes.default.svc"},
 			{Name: "bearer_token", Label: "ServiceAccount Token", Type: "password", Required: true, Secret: true},

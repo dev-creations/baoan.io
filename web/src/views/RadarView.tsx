@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { CheckCircle2, EyeOff, Plus, Radar, RefreshCw, SearchCode, Trash2 } from 'lucide-react'
+import { Check, CheckCircle2, Copy, EyeOff, Plus, Radar, RefreshCw, SearchCode, Trash2, X } from 'lucide-react'
 import { api, Project, RadarFinding, RadarRule, RadarSource } from '../api'
 
 interface Props {
@@ -8,21 +8,22 @@ interface Props {
 }
 
 export function RadarView({ project, onRefreshOverview }: Props) {
-  const [tab, setTab] = useState<'findings' | 'scanner' | 'sources' | 'rules'>('findings')
+  const [tab, setTab] = useState<'findings' | 'sources' | 'scanner' | 'rules'>('findings')
   const [findings, setFindings] = useState<RadarFinding[]>([])
   const [sources, setSources] = useState<RadarSource[]>([])
   const [rules, setRules] = useState<RadarRule[]>([])
   const [statusFilter, setStatusFilter] = useState('open')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  const [copiedWh, setCopiedWh] = useState(false)
 
   // Quick scan
-  const [scanFile, setScanFile] = useState('app.env')
+  const [scanFile, setScanFile] = useState('snippet.txt')
   const [scanContent, setScanContent] = useState('')
   const [scanPersist, setScanPersist] = useState(true)
   const [scanMatches, setScanMatches] = useState<RadarFinding[] | null>(null)
 
-  // New source modal
+  // Connect repo drawer
   const [showSource, setShowSource] = useState(false)
   const [srcName, setSrcName] = useState('')
   const [srcProvider, setSrcProvider] = useState('github')
@@ -30,7 +31,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
   const [srcBranch, setSrcBranch] = useState('main')
   const [createdWebhook, setCreatedWebhook] = useState<{ path: string; secret: string } | null>(null)
 
-  // New rule modal
+  // Custom rule drawer
   const [showRule, setShowRule] = useState(false)
   const [ruleId, setRuleId] = useState('')
   const [ruleName, setRuleName] = useState('')
@@ -68,7 +69,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
         persist: scanPersist,
       })
       setScanMatches(res.matches)
-      setNotice(`Scan finished: ${res.findings_count} potential leak(s) detected.`)
+      setNotice(`Scan complete: ${res.findings_count} finding(s) detected.`)
       await loadAll()
       onRefreshOverview()
     } catch (err) {
@@ -90,6 +91,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
       setShowSource(false)
       setSrcName('')
       setSrcRepoURL('')
+      setTab('sources')
       await loadAll()
     } catch (err) {
       setError((err as Error).message)
@@ -117,90 +119,117 @@ export function RadarView({ project, onRefreshOverview }: Props) {
     }
   }
 
-  const sevBadge = (sev: string) => (sev === 'critical' ? 'crimson' : sev === 'high' ? 'amber' : 'sky')
+  const sevTone = (sev: string) => (sev === 'critical' ? 'err' : sev === 'high' ? 'warn' : '')
 
   return (
     <div>
-      <div className="page-header">
+      <div className="page-head">
         <div>
-          <h1 className="page-title">Radar — Secret Scanning</h1>
-          <div className="page-sub">
-            Detect leaked credentials across GitHub/GitLab webhooks, full Git history, CI pipelines (<span className="mono">baoan scan --git</span>), and instant inline scans.
-          </div>
+          <h1 className="page-title">Secret Scanning</h1>
+          <p className="page-desc">Monitor repositories and code snippets for exposed credentials.</p>
         </div>
-        <div className="actions-row">
+        <div className="row">
           <button className="btn" onClick={() => setShowRule(true)}>
-            <Plus size={14} /> Custom Rule
+            <Plus size={14} /> Custom rule
           </button>
           <button className="btn btn-primary" onClick={() => setShowSource(true)}>
-            <Plus size={14} /> Connect Repository
+            <Plus size={14} /> Connect repository
           </button>
         </div>
       </div>
 
-      {error && <div className="banner crimson">{error}</div>}
-      {notice && <div className="banner jade">{notice}</div>}
+      {error && <div className="alert err">{error}</div>}
+      {notice && <div className="alert ok">{notice}</div>}
 
       {createdWebhook && (
-        <div className="banner jade">
-          <div style={{ fontWeight: 600 }}>Radar Webhook Ready — configure in GitHub/GitLab:</div>
-          <div className="code-block">
-            {`Webhook URL: ${window.location.origin}${createdWebhook.path}\nWebhook Token / Secret: ${createdWebhook.secret}`}
+        <div className="alert ok">
+          <div className="row-between">
+            <span style={{ fontWeight: 500 }}>Repository connected — add this webhook in your Git provider:</span>
+            <div className="row">
+              <button
+                className="btn btn-sm"
+                onClick={() => {
+                  navigator.clipboard.writeText(`${window.location.origin}${createdWebhook.path}`)
+                  setCopiedWh(true)
+                  setTimeout(() => setCopiedWh(false), 1500)
+                }}
+              >
+                {copiedWh ? <Check size={12} /> : <Copy size={12} />} Copy URL
+              </button>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setCreatedWebhook(null)}><X size={14} /></button>
+            </div>
+          </div>
+          <div className="code-box">
+            {`URL: ${window.location.origin}${createdWebhook.path}\nSecret: ${createdWebhook.secret}`}
           </div>
         </div>
       )}
 
-      <div className="tabs">
-        <button className={`tab-btn ${tab === 'findings' ? 'active' : ''}`} onClick={() => setTab('findings')}>
-          Findings ({findings.length})
+      <div className="seg-tabs">
+        <button className={`seg-tab ${tab === 'findings' ? 'active' : ''}`} onClick={() => setTab('findings')}>
+          Findings <span className="tab-count">{findings.length}</span>
         </button>
-        <button className={`tab-btn ${tab === 'scanner' ? 'active' : ''}`} onClick={() => setTab('scanner')}>
-          Interactive Quick-Scan
+        <button className={`seg-tab ${tab === 'sources' ? 'active' : ''}`} onClick={() => setTab('sources')}>
+          Repositories <span className="tab-count">{sources.length}</span>
         </button>
-        <button className={`tab-btn ${tab === 'sources' ? 'active' : ''}`} onClick={() => setTab('sources')}>
-          Git Sources ({sources.length})
+        <button className={`seg-tab ${tab === 'scanner' ? 'active' : ''}`} onClick={() => setTab('scanner')}>
+          Scan snippet
         </button>
-        <button className={`tab-btn ${tab === 'rules' ? 'active' : ''}`} onClick={() => setTab('rules')}>
-          Detection Rules ({rules.length})
+        <button className={`seg-tab ${tab === 'rules' ? 'active' : ''}`} onClick={() => setTab('rules')}>
+          Rules <span className="tab-count">{rules.length}</span>
         </button>
       </div>
 
       {tab === 'findings' && (
-        <div className="panel">
-          <div className="panel-header">
-            <div className="panel-title"><Radar size={15} /> Detected Leaks</div>
-            <div className="actions-row">
+        <div className="card">
+          <div className="card-header">
+            <span className="card-title">Detected credentials</span>
+            <div className="row" style={{ gap: 4 }}>
               {['open', 'resolved', 'ignored', 'all'].map((st) => (
-                <button key={st} className={`tab-btn ${statusFilter === st ? 'active' : ''}`} onClick={() => setStatusFilter(st)}>
-                  {st}
+                <button
+                  key={st}
+                  className={`btn btn-sm ${statusFilter === st ? '' : 'btn-ghost'}`}
+                  onClick={() => setStatusFilter(st)}
+                >
+                  {st[0].toUpperCase() + st.slice(1)}
                 </button>
               ))}
             </div>
           </div>
-          <div className="table-wrap">
+          <div className="table-scroll">
             {findings.length === 0 ? (
-              <div className="empty-state">No findings with status "{statusFilter}". Try the Interactive Quick-Scan tab or run <code>baoan scan --report -p {project.slug}</code>.</div>
+              <div className="empty">
+                <div className="empty-icon"><Radar size={18} /></div>
+                <div className="empty-title">No {statusFilter === 'all' ? '' : statusFilter} findings</div>
+                <p className="empty-desc">
+                  Connect a repository or run the CLI scanner in CI to detect accidental credential commits.
+                </p>
+              </div>
             ) : (
               <table>
                 <thead>
-                  <tr><th>Severity</th><th>Rule</th><th>Location</th><th>Redacted Preview</th><th>Status</th><th style={{ textAlign: 'right' }}>Triage</th></tr>
+                  <tr><th>Severity</th><th>Rule</th><th>Location</th><th>Preview</th><th>Status</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
                 </thead>
                 <tbody>
                   {findings.map((f) => (
                     <tr key={f.id}>
-                      <td><span className={`badge ${sevBadge(f.severity)}`}>{f.severity}</span></td>
+                      <td><span className={`tag ${sevTone(f.severity)}`}>{f.severity}</span></td>
                       <td>
-                        <div style={{ fontWeight: 600 }}>{f.rule_name || f.rule_id}</div>
-                        <div className="mono" style={{ fontSize: 11, color: 'var(--text-muted)' }}>{f.rule_id}</div>
+                        <div style={{ fontWeight: 500 }}>{f.rule_name || f.rule_id}</div>
+                        <div className="mono hint">{f.rule_id}</div>
                       </td>
                       <td className="mono" style={{ fontSize: 12 }}>
                         {f.file_path}:{f.line_number}
-                        {f.commit_sha && <div style={{ color: 'var(--text-muted)' }}>{f.commit_sha.slice(0, 8)} {f.author}</div>}
+                        {f.commit_sha && <div className="hint">{f.commit_sha.slice(0, 8)}</div>}
                       </td>
-                      <td><code>{f.match_preview_redacted}</code></td>
-                      <td><span className={`badge ${f.status === 'open' ? 'crimson' : f.status === 'resolved' ? 'jade' : ''}`}>{f.status}</span></td>
+                      <td className="mono hint">{f.match_preview_redacted}</td>
                       <td>
-                        <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+                        <span className={`status-dot ${f.status === 'open' ? 'err' : f.status === 'resolved' ? 'ok' : ''}`}>
+                          {f.status}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
                           {f.status !== 'resolved' && (
                             <button
                               className="btn btn-sm"
@@ -210,19 +239,19 @@ export function RadarView({ project, onRefreshOverview }: Props) {
                                 onRefreshOverview()
                               }}
                             >
-                              <CheckCircle2 size={13} /> Resolve
+                              <CheckCircle2 size={12} /> Resolve
                             </button>
                           )}
                           {f.status !== 'ignored' && (
                             <button
-                              className="btn btn-sm"
+                              className="btn btn-ghost btn-sm"
                               onClick={async () => {
                                 await api.updateRadarFinding(project.id, f.id, 'ignored')
                                 await loadAll()
                                 onRefreshOverview()
                               }}
                             >
-                              <EyeOff size={13} /> Ignore
+                              <EyeOff size={12} /> Ignore
                             </button>
                           )}
                         </div>
@@ -236,81 +265,38 @@ export function RadarView({ project, onRefreshOverview }: Props) {
         </div>
       )}
 
-      {tab === 'scanner' && (
-        <div className="panel">
-          <div className="panel-header">
-            <div className="panel-title"><SearchCode size={15} /> Instant Leak Scanner</div>
-            <button
-              className="btn btn-sm"
-              onClick={() =>
-                setScanContent(
-                  `# Example leak payload\nAWS_ACCESS_KEY_ID=AKIAIOSFODNN7REALKEY\nSTRIPE_KEY=sk_live_51Nx98abCdEfGhIjKlMnOpQr\nDATABASE_URL=postgres://admin:S3cr3tP4ssw0rd!@db.prod.local:5432/app\n`,
-                )
-              }
-            >
-              Load Sample Leak
-            </button>
-          </div>
-          <form className="panel-body form-grid" onSubmit={handleQuickScan}>
-            <div className="form-row">
-              <div>
-                <label className="field-label">Virtual File Path</label>
-                <input className="input mono" value={scanFile} onChange={(e) => setScanFile(e.target.value)} />
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', paddingTop: 20 }}>
-                <label style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <input type="checkbox" checked={scanPersist} onChange={(e) => setScanPersist(e.target.checked)} /> Save matches into Findings table
-                </label>
-              </div>
-            </div>
-            <div>
-              <label className="field-label">Code / Diff / Config Snippet</label>
-              <textarea
-                className="textarea"
-                rows={7}
-                required
-                placeholder="Paste any config, git diff, or source file to test Baoan Radar rules + Shannon entropy detection..."
-                value={scanContent}
-                onChange={(e) => setScanContent(e.target.value)}
-              />
-            </div>
-            <div>
-              <button type="submit" className="btn btn-primary"><Radar size={14} /> Run Radar Scan</button>
-            </div>
-            {scanMatches && (
-              <div className="code-block">
-                {scanMatches.length === 0 ? 'Clean — zero secret leaks detected.' : JSON.stringify(scanMatches, null, 2)}
-              </div>
-            )}
-          </form>
-        </div>
-      )}
-
       {tab === 'sources' && (
-        <div className="panel">
-          <div className="table-wrap">
+        <div className="card">
+          <div className="table-scroll">
             {sources.length === 0 ? (
-              <div className="empty-state">No Git repositories connected yet. Click "Connect Repository" to register a repo &amp; webhook.</div>
+              <div className="empty">
+                <div className="empty-icon"><Radar size={18} /></div>
+                <div className="empty-title">No repositories connected</div>
+                <p className="empty-desc">Connect a Git repository to scan commits on demand or automatically via webhooks.</p>
+                <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={() => setShowSource(true)}>
+                  <Plus size={14} /> Connect repository
+                </button>
+              </div>
             ) : (
               <table>
-                <thead><tr><th>Name</th><th>Provider</th><th>Repository</th><th>Last Scan</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+                <thead><tr><th>Name</th><th>Provider</th><th>Repository</th><th>Last scan</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
                 <tbody>
                   {sources.map((s) => (
                     <tr key={s.id}>
-                      <td style={{ fontWeight: 600 }}>{s.name}</td>
-                      <td><span className="badge sky">{s.provider}</span></td>
-                      <td className="mono" style={{ fontSize: 12 }}>{s.repo_url || 'webhook-only'} ({s.branch})</td>
-                      <td style={{ fontSize: 12, color: 'var(--text-muted)' }}>{s.last_scanned_at ? new Date(s.last_scanned_at).toLocaleString() : 'Never'}</td>
+                      <td style={{ fontWeight: 500 }}>{s.name}</td>
+                      <td><span className="tag">{s.provider}</span></td>
+                      <td className="mono hint">{s.repo_url || 'Webhook only'} ({s.branch})</td>
+                      <td className="hint">{s.last_scanned_at ? new Date(s.last_scanned_at).toLocaleString() : 'Never'}</td>
                       <td>
-                        <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+                        <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
                           {s.repo_url && (
                             <button
-                              className="btn btn-sm btn-primary"
+                              className="btn btn-sm"
                               onClick={async () => {
-                                setNotice('Cloning & scanning repository...')
+                                setNotice('Scanning repository…')
                                 try {
                                   const res = await api.scanRadarSource(project.id, s.id)
-                                  setNotice(`Scanned "${s.name}": ${res.findings_count} finding(s).`)
+                                  setNotice(`Scan finished: ${res.findings_count} finding(s).`)
                                   await loadAll()
                                   onRefreshOverview()
                                 } catch (e) {
@@ -318,11 +304,17 @@ export function RadarView({ project, onRefreshOverview }: Props) {
                                 }
                               }}
                             >
-                              <RefreshCw size={12} /> Scan Now
+                              <RefreshCw size={12} /> Scan
                             </button>
                           )}
-                          <button className="btn btn-sm btn-danger" onClick={async () => { await api.deleteRadarSource(project.id, s.id); await loadAll() }}>
-                            <Trash2 size={13} />
+                          <button
+                            className="btn btn-ghost btn-icon-sm"
+                            onClick={async () => {
+                              await api.deleteRadarSource(project.id, s.id)
+                              await loadAll()
+                            }}
+                          >
+                            <Trash2 size={14} />
                           </button>
                         </div>
                       </td>
@@ -335,23 +327,69 @@ export function RadarView({ project, onRefreshOverview }: Props) {
         </div>
       )}
 
+      {tab === 'scanner' && (
+        <div className="card">
+          <form className="card-body form-stack" onSubmit={handleQuickScan}>
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="label">File name</label>
+                <input className="input mono" value={scanFile} onChange={(e) => setScanFile(e.target.value)} />
+              </div>
+              <div style={{ display: 'flex', alignItems: 'flex-end', paddingBottom: 8 }}>
+                <label className="checkbox-row">
+                  <input type="checkbox" checked={scanPersist} onChange={(e) => setScanPersist(e.target.checked)} />
+                  Record matches in Findings
+                </label>
+              </div>
+            </div>
+            <div className="field">
+              <label className="label">Content to scan</label>
+              <textarea
+                className="textarea"
+                rows={8}
+                required
+                placeholder="Paste a configuration file, diff, or code snippet to check for exposed secrets…"
+                value={scanContent}
+                onChange={(e) => setScanContent(e.target.value)}
+              />
+            </div>
+            <div>
+              <button type="submit" className="btn btn-primary"><SearchCode size={14} /> Scan content</button>
+            </div>
+            {scanMatches && (
+              <div className="code-box">
+                {scanMatches.length === 0 ? 'No exposed secrets detected.' : JSON.stringify(scanMatches, null, 2)}
+              </div>
+            )}
+          </form>
+        </div>
+      )}
+
       {tab === 'rules' && (
-        <div className="panel">
-          <div className="table-wrap">
+        <div className="card">
+          <div className="table-scroll">
             <table>
-              <thead><tr><th>Rule ID</th><th>Name</th><th>Severity</th><th>Entropy</th><th>Type</th><th></th></tr></thead>
+              <thead><tr><th>Rule</th><th>Severity</th><th>Entropy</th><th>Source</th><th></th></tr></thead>
               <tbody>
                 {rules.map((r) => (
                   <tr key={r.id || r.rule_id}>
-                    <td className="mono">{r.rule_id}</td>
-                    <td>{r.name}</td>
-                    <td><span className={`badge ${sevBadge(r.severity)}`}>{r.severity}</span></td>
-                    <td className="mono">{r.entropy_threshold > 0 ? `≥ ${r.entropy_threshold}` : '—'}</td>
-                    <td><span className="badge">{r.builtin ? 'built-in' : 'custom'}</span></td>
+                    <td>
+                      <div style={{ fontWeight: 500 }}>{r.name}</div>
+                      <div className="mono hint">{r.rule_id}</div>
+                    </td>
+                    <td><span className={`tag ${sevTone(r.severity)}`}>{r.severity}</span></td>
+                    <td className="mono hint">{r.entropy_threshold > 0 ? `≥ ${r.entropy_threshold}` : '—'}</td>
+                    <td className="hint">{r.builtin ? 'Built-in' : 'Custom'}</td>
                     <td style={{ textAlign: 'right' }}>
                       {!r.builtin && r.id && (
-                        <button className="btn btn-sm btn-danger" onClick={async () => { await api.deleteRadarRule(project.id, r.id!); await loadAll() }}>
-                          <Trash2 size={13} />
+                        <button
+                          className="btn btn-ghost btn-icon-sm"
+                          onClick={async () => {
+                            await api.deleteRadarRule(project.id, r.id!)
+                            await loadAll()
+                          }}
+                        >
+                          <Trash2 size={14} />
                         </button>
                       )}
                     </td>
@@ -363,81 +401,91 @@ export function RadarView({ project, onRefreshOverview }: Props) {
         </div>
       )}
 
+      {/* Connect Repository Drawer */}
       {showSource && (
-        <div className="modal-backdrop" onClick={() => setShowSource(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="panel-header"><div className="panel-title">Connect Git Source to Radar</div></div>
-            <form className="panel-body form-grid" onSubmit={handleCreateSource}>
-              <div className="form-row">
-                <div>
-                  <label className="field-label">Source Name</label>
-                  <input className="input" required placeholder="backend-monorepo" value={srcName} onChange={(e) => setSrcName(e.target.value)} />
+        <div className="overlay" onClick={() => setShowSource(false)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-title">Connect repository</div>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowSource(false)}><X size={16} /></button>
+            </div>
+            <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleCreateSource}>
+              <div className="drawer-body form-stack">
+                <div className="field">
+                  <label className="label">Name</label>
+                  <input className="input" required autoFocus placeholder="e.g. backend-api" value={srcName} onChange={(e) => setSrcName(e.target.value)} />
                 </div>
-                <div>
-                  <label className="field-label">Provider</label>
-                  <select className="select" value={srcProvider} onChange={(e) => setSrcProvider(e.target.value)}>
-                    <option value="github">GitHub</option>
-                    <option value="gitlab">GitLab</option>
-                    <option value="git_url">Generic Git URL</option>
-                  </select>
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="label">Provider</label>
+                    <select className="select-clean" value={srcProvider} onChange={(e) => setSrcProvider(e.target.value)}>
+                      <option value="github">GitHub</option>
+                      <option value="gitlab">GitLab</option>
+                      <option value="git_url">Generic Git</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="label">Branch</label>
+                    <input className="input mono" value={srcBranch} onChange={(e) => setSrcBranch(e.target.value)} />
+                  </div>
                 </div>
-              </div>
-              <div className="form-row">
-                <div>
-                  <label className="field-label">Git Clone URL (HTTPS)</label>
+                <div className="field">
+                  <label className="label">Repository URL <span className="hint">(optional for webhook-only)</span></label>
                   <input className="input mono" placeholder="https://github.com/org/repo.git" value={srcRepoURL} onChange={(e) => setSrcRepoURL(e.target.value)} />
                 </div>
-                <div>
-                  <label className="field-label">Branch</label>
-                  <input className="input mono" value={srcBranch} onChange={(e) => setSrcBranch(e.target.value)} />
-                </div>
               </div>
-              <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+              <div className="drawer-foot">
                 <button type="button" className="btn" onClick={() => setShowSource(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Connect &amp; Generate Webhook</button>
+                <button type="submit" className="btn btn-primary">Connect</button>
               </div>
             </form>
           </div>
         </div>
       )}
 
+      {/* Custom Rule Drawer */}
       {showRule && (
-        <div className="modal-backdrop" onClick={() => setShowRule(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <div className="panel-header"><div className="panel-title">Add Custom Radar Detection Rule</div></div>
-            <form className="panel-body form-grid" onSubmit={handleCreateRule}>
-              <div className="form-row">
-                <div>
-                  <label className="field-label">Rule ID</label>
-                  <input className="input mono" required placeholder="acme-internal-token" value={ruleId} onChange={(e) => setRuleId(e.target.value)} />
+        <div className="overlay" onClick={() => setShowRule(false)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-title">New detection rule</div>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowRule(false)}><X size={16} /></button>
+            </div>
+            <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleCreateRule}>
+              <div className="drawer-body form-stack">
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="label">Rule ID</label>
+                    <input className="input mono" required autoFocus placeholder="internal-api-key" value={ruleId} onChange={(e) => setRuleId(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label className="label">Display name</label>
+                    <input className="input" required placeholder="Internal API Key" value={ruleName} onChange={(e) => setRuleName(e.target.value)} />
+                  </div>
                 </div>
-                <div>
-                  <label className="field-label">Display Name</label>
-                  <input className="input" required placeholder="ACME Internal API Key" value={ruleName} onChange={(e) => setRuleName(e.target.value)} />
+                <div className="field">
+                  <label className="label">Regular expression (RE2)</label>
+                  <input className="input mono" required placeholder="\b(org_live_[A-Za-z0-9]{24})\b" value={rulePattern} onChange={(e) => setRulePattern(e.target.value)} />
+                </div>
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="label">Severity</label>
+                    <select className="select-clean" value={ruleSeverity} onChange={(e) => setRuleSeverity(e.target.value)}>
+                      <option value="critical">Critical</option>
+                      <option value="high">High</option>
+                      <option value="medium">Medium</option>
+                      <option value="low">Low</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="label">Minimum entropy <span className="hint">(0 = off)</span></label>
+                    <input className="input mono" type="number" step="0.1" min={0} max={6} value={ruleEntropy} onChange={(e) => setRuleEntropy(Number(e.target.value))} />
+                  </div>
                 </div>
               </div>
-              <div>
-                <label className="field-label">Regex Pattern (RE2)</label>
-                <input className="input mono" required placeholder="\b(acme_live_[A-Za-z0-9]{24})\b" value={rulePattern} onChange={(e) => setRulePattern(e.target.value)} />
-              </div>
-              <div className="form-row">
-                <div>
-                  <label className="field-label">Severity</label>
-                  <select className="select" value={ruleSeverity} onChange={(e) => setRuleSeverity(e.target.value)}>
-                    <option value="critical">Critical</option>
-                    <option value="high">High</option>
-                    <option value="medium">Medium</option>
-                    <option value="low">Low</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="field-label">Min Shannon Entropy (0 = off)</label>
-                  <input className="input mono" type="number" step="0.1" min={0} max={6} value={ruleEntropy} onChange={(e) => setRuleEntropy(Number(e.target.value))} />
-                </div>
-              </div>
-              <div className="actions-row" style={{ justifyContent: 'flex-end' }}>
+              <div className="drawer-foot">
                 <button type="button" className="btn" onClick={() => setShowRule(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Save Rule</button>
+                <button type="submit" className="btn btn-primary">Save rule</button>
               </div>
             </form>
           </div>
