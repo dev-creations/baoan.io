@@ -1,0 +1,55 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: baoan
+      POSTGRES_PASSWORD: baoan_dev_password
+      POSTGRES_DB: baoan
+    volumes:
+      - baoan_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U baoan -d baoan"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  baoan:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"   # Control Plane API + Embedded Dashboard UI
+      - "8443:8443"   # Agent Vault MITM / MCP Credential Proxy
+    environment:
+      BAOAN_PORT: "8080"
+      BAOAN_AGENT_PROXY_PORT: "8443"
+      BAOAN_DATABASE_URL: "postgres://baoan:baoan_dev_password@postgres:5432/baoan?sslmode=disable"
+      BAOAN_MASTER_KEY: "${BAOAN_MASTER_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}"
+      BAOAN_ADMIN_EMAIL: "${BAOAN_ADMIN_EMAIL:-admin@baoan.local}"
+      BAOAN_ADMIN_PASSWORD: "${BAOAN_ADMIN_PASSWORD:-changeme-baoan-admin}"
+      BAOAN_DATA_DIR: "/data"
+      # Enabled ONLY in local docker-compose so Agent Vault Test Bench can hit local `devtarget:9090`
+      BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM: "true"
+      BAOAN_COOKIE_SECURE: "false"
+    volumes:
+      - baoan_data:/data
+
+  # Local test target for verifying Webhook Syncs, Agent Vault Injection/Redaction, and MCP Filtering out of the box
+  devtarget:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: devtarget
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+
+volumes:
+  baoan_pgdata:
+  baoan_data:

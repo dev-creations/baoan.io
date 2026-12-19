@@ -1,0 +1,363 @@
+package api
+
+import (
+	"net/http"
+
+	"github.com/dev-creations/baoan.io/internal/auth"
+	"github.com/dev-creations/baoan.io/internal/vault"
+)
+
+func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
+	projects, err := s.vault.ListProjects(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	p := auth.FromContext(r.Context())
+	if p.Type == "service_token" {
+		filtered := projects[:0]
+		for _, pr := range projects {
+			if pr.ID == p.TokenProjectID {
+				filtered = append(filtered, pr)
+			}
+		}
+		projects = filtered
+	}
+	writeJSON(w, http.StatusOK, projects)
+}
+
+func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only user sessions can create projects")
+		return
+	}
+	var req struct {
+		Name        string `json:"name"`
+		Slug        string `json:"slug"`
+		Description string `json:"description"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	proj, err := s.vault.CreateProject(r.Context(), req.Name, req.Slug, req.Description, p.UserID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "project.create", "project", proj.ID, &proj.ID, map[string]any{"slug": proj.Slug}, p.IPAddress)
+	writeJSON(w, http.StatusCreated, proj)
+}
+
+func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, proj)
+}
+
+func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only users can delete projects")
+		return
+	}
+	if err := s.vault.DeleteProject(r.Context(), proj.ID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "project.delete", "project", proj.ID, nil, map[string]any{"slug": proj.Slug}, p.IPAddress)
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+		Slug string `json:"slug"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	env, err := s.vault.CreateEnvironment(r.Context(), proj.ID, req.Name, req.Slug)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "environment.create", "environment", env.ID, &proj.ID, map[string]any{"slug": env.Slug}, p.IPAddress)
+	writeJSON(w, http.StatusCreated, env)
+}
+
+func (s *Server) handleListSecrets(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	envParam := r.URL.Query().Get("env")
+	if envParam == "" {
+		envParam = "development"
+	}
+	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, envParam)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if !p.CanAccessEnv(env.Slug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+		return
+	}
+	folder := r.URL.Query().Get("folder")
+	if folder == "" {
+		folder = "*"
+	}
+	secrets, err := s.vault.ListSecrets(r.Context(), proj.ID, env.ID, folder)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, secrets)
+}
+
+func (s *Server) handleUpsertSecret(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	var req struct {
+		Env         string `json:"env"`
+		FolderPath  string `json:"folder_path"`
+		Key         string `json:"key"`
+		Value       string `json:"value"`
+		Description string `json:"description"`
+		Comment     string `json:"comment"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.Env == "" {
+		req.Env = "development"
+	}
+	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.Env)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if !p.CanAccessEnv(env.Slug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+		return
+	}
+	sec, err := s.vault.UpsertSecret(r.Context(), proj.ID, env.ID, req.FolderPath, req.Key, req.Value, req.Description, req.Comment, p.ActorLabel())
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.upsert", "secret", sec.ID, &proj.ID, map[string]any{
+		"env":     env.Slug,
+		"folder":  sec.FolderPath,
+		"key":     sec.Key,
+		"version": sec.CurrentVersion,
+	}, p.IPAddress)
+	writeJSON(w, http.StatusOK, sec)
+}
+
+func (s *Server) handleDeleteSecret(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	secID := r.PathValue("secretId")
+	if err := s.vault.DeleteSecret(r.Context(), proj.ID, secID); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.delete", "secret", secID, &proj.ID, nil, p.IPAddress)
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleListSecretVersions(w http.ResponseWriter, r *http.Request) {
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	versions, err := s.vault.ListSecretVersions(r.Context(), proj.ID, r.PathValue("secretId"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, versions)
+}
+
+func (s *Server) handleRollbackSecret(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	var req struct {
+		Version int `json:"version"`
+	}
+	if err := decodeJSON(r, &req); err != nil || req.Version <= 0 {
+		writeErr(w, http.StatusBadRequest, "valid version is required")
+		return
+	}
+	sec, err := s.vault.RollbackSecret(r.Context(), proj.ID, r.PathValue("secretId"), req.Version, p.ActorLabel())
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.rollback", "secret", sec.ID, &proj.ID, map[string]any{
+		"key":            sec.Key,
+		"target_version": req.Version,
+		"new_version":    sec.CurrentVersion,
+	}, p.IPAddress)
+	writeJSON(w, http.StatusOK, sec)
+}
+
+func (s *Server) handleImportSecrets(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	var req struct {
+		Env        string `json:"env"`
+		FolderPath string `json:"folder_path"`
+		Format     string `json:"format"` // auto | dotenv | json | infisical
+		Content    string `json:"content"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.Env)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	parsed, err := vault.ParseImport(req.Content, req.Format)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	imported := 0
+	for k, v := range parsed {
+		if _, err := s.vault.UpsertSecret(r.Context(), proj.ID, env.ID, req.FolderPath, k, v, "", "Bulk import", p.ActorLabel()); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		imported++
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.import", "environment", env.ID, &proj.ID, map[string]any{"count": imported, "env": env.Slug}, p.IPAddress)
+	writeJSON(w, http.StatusOK, map[string]int{"imported": imported})
+}
+
+func (s *Server) handleExportSecrets(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	envParam := r.URL.Query().Get("env")
+	if envParam == "" {
+		envParam = "development"
+	}
+	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, envParam)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if !p.CanAccessEnv(env.Slug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+		return
+	}
+	folder := r.URL.Query().Get("folder")
+	if folder == "" {
+		folder = "*"
+	}
+	format := r.URL.Query().Get("format")
+	secrets, err := s.vault.ListSecrets(r.Context(), proj.ID, env.ID, folder)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out, contentType, err := vault.FormatExport(secrets, format)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.export", "environment", env.ID, &proj.ID, map[string]any{"format": format, "count": len(secrets)}, p.IPAddress)
+	w.Header().Set("Content-Type", contentType)
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte(out))
+}
+
+func (s *Server) handleListServiceTokens(w http.ResponseWriter, r *http.Request) {
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "*")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	tokens, err := s.auth.ListServiceTokens(r.Context(), proj.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, tokens)
+}
+
+func (s *Server) handleCreateServiceToken(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	var req struct {
+		Name             string   `json:"name"`
+		Scopes           []string `json:"scopes"`
+		EnvironmentSlugs []string `json:"environment_slugs"`
+		TTLDays          int      `json:"ttl_days"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	tok, plain, err := s.auth.CreateServiceToken(r.Context(), proj.ID, req.Name, req.Scopes, req.EnvironmentSlugs, req.TTLDays, p.UserID)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "token.create", "service_token", tok.ID, &proj.ID, map[string]any{"name": tok.Name, "scopes": tok.Scopes}, p.IPAddress)
+	writeJSON(w, http.StatusCreated, map[string]any{"token_meta": tok, "plaintext_token": plain})
+}
+
+func (s *Server) handleRevokeServiceToken(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	tokenID := r.PathValue("tokenId")
+	if err := s.auth.RevokeServiceToken(r.Context(), proj.ID, tokenID); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "token.revoke", "service_token", tokenID, &proj.ID, nil, p.IPAddress)
+	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
+}

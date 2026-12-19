@@ -1,0 +1,292 @@
+package radar
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"regexp"
+	"strings"
+
+	"github.com/dev-creations/baoan.io/internal/crypto"
+	"github.com/dev-creations/baoan.io/internal/store"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+type Service struct {
+	store *store.Store
+}
+
+func NewService(st *store.Store) *Service {
+	return &Service{store: st}
+}
+
+func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, repoURL, branch string) (*store.RadarSource, string, error) {
+	if strings.TrimSpace(name) == "" {
+		return nil, "", errors.New("source name is required")
+	}
+	if provider == "" {
+		provider = "github"
+	}
+	if branch == "" {
+		branch = "main"
+	}
+	webhookSecret, _, whHash, err := crypto.GeneratePrefixedToken("bn_wh_")
+	if err != nil {
+		return nil, "", err
+	}
+	src := &store.RadarSource{
+		ID:        uuid.NewString(),
+		ProjectID: projectID,
+		Name:      strings.TrimSpace(name),
+		Provider:  provider,
+		RepoURL:   strings.TrimSpace(repoURL),
+		Branch:    strings.TrimSpace(branch),
+		Enabled:   true,
+	}
+	err = s.store.Pool.QueryRow(ctx, `
+		INSERT INTO radar_sources(id, project_id, name, provider, repo_url, branch, webhook_secret_hash, enabled)
+		VALUES($1,$2,$3,$4,$5,$6,$7,TRUE)
+		RETURNING created_at
+	`, src.ID, src.ProjectID, src.Name, src.Provider, src.RepoURL, src.Branch, whHash).Scan(&src.CreatedAt)
+	if err != nil {
+		return nil, "", err
+	}
+	return src, webhookSecret, nil
+}
+
+func (s *Service) ListSources(ctx context.Context, projectID string) ([]store.RadarSource, error) {
+	rows, err := s.store.Pool.Query(ctx, `
+		SELECT id, project_id, name, provider, repo_url, branch, enabled, last_scanned_at, created_at
+		FROM radar_sources WHERE project_id = $1 ORDER BY created_at DESC
+	`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []store.RadarSource{}
+	for rows.Next() {
+		var src store.RadarSource
+		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Name, &src.Provider, &src.RepoURL, &src.Branch, &src.Enabled, &src.LastScannedAt, &src.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, src)
+	}
+	return out, nil
+}
+
+func (s *Service) DeleteSource(ctx context.Context, projectID, sourceID string) error {
+	_, err := s.store.Pool.Exec(ctx, `DELETE FROM radar_sources WHERE id = $1 AND project_id = $2`, sourceID, projectID)
+	return err
+}
+
+func (s *Service) GetSource(ctx context.Context, sourceID string) (*store.RadarSource, string, error) {
+	var src store.RadarSource
+	var whHash string
+	err := s.store.Pool.QueryRow(ctx, `
+		SELECT id, project_id, name, provider, repo_url, branch, enabled, last_scanned_at, created_at, webhook_secret_hash
+		FROM radar_sources WHERE id = $1
+	`, sourceID).Scan(&src.ID, &src.ProjectID, &src.Name, &src.Provider, &src.RepoURL, &src.Branch, &src.Enabled, &src.LastScannedAt, &src.CreatedAt, &whHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, "", errors.New("radar source not found")
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	return &src, whHash, nil
+}
+
+func (s *Service) ListRules(ctx context.Context, projectID string) ([]store.RadarRule, error) {
+	out := BuiltinRules()
+	rows, err := s.store.Pool.Query(ctx, `
+		SELECT id, project_id, rule_id, name, pattern, entropy_threshold, severity, enabled, created_at
+		FROM radar_rules WHERE project_id = $1 ORDER BY created_at DESC
+	`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var r store.RadarRule
+		if err := rows.Scan(&r.ID, &r.ProjectID, &r.RuleID, &r.Name, &r.Pattern, &r.EntropyThreshold, &r.Severity, &r.Enabled, &r.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (s *Service) CreateCustomRule(ctx context.Context, projectID, ruleID, name, pattern, severity string, entropy float64) (*store.RadarRule, error) {
+	if strings.TrimSpace(ruleID) == "" || strings.TrimSpace(pattern) == "" {
+		return nil, errors.New("rule_id and pattern are required")
+	}
+	if _, err := regexp.Compile(pattern); err != nil {
+		return nil, errors.New("invalid regex pattern: " + err.Error())
+	}
+	if severity == "" {
+		severity = "high"
+	}
+	r := &store.RadarRule{
+		ID:               uuid.NewString(),
+		ProjectID:        &projectID,
+		RuleID:           strings.TrimSpace(ruleID),
+		Name:             strings.TrimSpace(name),
+		Pattern:          pattern,
+		EntropyThreshold: entropy,
+		Severity:         severity,
+		Enabled:          true,
+	}
+	err := s.store.Pool.QueryRow(ctx, `
+		INSERT INTO radar_rules(id, project_id, rule_id, name, pattern, entropy_threshold, severity, enabled)
+		VALUES($1,$2,$3,$4,$5,$6,$7,TRUE)
+		RETURNING created_at
+	`, r.ID, r.ProjectID, r.RuleID, r.Name, r.Pattern, r.EntropyThreshold, r.Severity).Scan(&r.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func (s *Service) DeleteCustomRule(ctx context.Context, projectID, id string) error {
+	_, err := s.store.Pool.Exec(ctx, `DELETE FROM radar_rules WHERE id = $1 AND project_id = $2`, id, projectID)
+	return err
+}
+
+func (s *Service) EngineForProject(ctx context.Context, projectID string) (*Engine, error) {
+	rows, err := s.store.Pool.Query(ctx, `
+		SELECT rule_id, name, pattern, entropy_threshold, severity, enabled
+		FROM radar_rules WHERE project_id = $1 AND enabled = TRUE
+	`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var custom []store.RadarRule
+	for rows.Next() {
+		var r store.RadarRule
+		if err := rows.Scan(&r.RuleID, &r.Name, &r.Pattern, &r.EntropyThreshold, &r.Severity, &r.Enabled); err != nil {
+			return nil, err
+		}
+		custom = append(custom, r)
+	}
+	return NewEngine(custom), nil
+}
+
+// ScanContent scans pasted text, code, or git diffs immediately and persists any findings.
+func (s *Service) ScanContent(ctx context.Context, projectID string, sourceID *string, content, filePath, commitSHA, author string, persist bool) ([]Match, error) {
+	eng, err := s.EngineForProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if filePath == "" {
+		filePath = "inline-scan.txt"
+	}
+	matches := eng.ScanText(content, filePath, commitSHA, author)
+	if persist && len(matches) > 0 {
+		if err := s.RecordFindings(ctx, projectID, sourceID, matches); err != nil {
+			return matches, err
+		}
+	}
+	return matches, nil
+}
+
+// ScanSource clones and scans a configured Git repository source.
+func (s *Service) ScanSource(ctx context.Context, sourceID string) ([]Match, error) {
+	src, _, err := s.GetSource(ctx, sourceID)
+	if err != nil {
+		return nil, err
+	}
+	if src.RepoURL == "" {
+		return nil, errors.New("source has no repo_url configured")
+	}
+	eng, err := s.EngineForProject(ctx, src.ProjectID)
+	if err != nil {
+		return nil, err
+	}
+	matches, err := eng.ScanRemoteRepo(ctx, src.RepoURL, src.Branch)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.RecordFindings(ctx, src.ProjectID, &src.ID, matches); err != nil {
+		return matches, err
+	}
+	_, _ = s.store.Pool.Exec(ctx, `UPDATE radar_sources SET last_scanned_at = NOW() WHERE id = $1`, src.ID)
+	return matches, nil
+}
+
+func (s *Service) RecordFindings(ctx context.Context, projectID string, sourceID *string, matches []Match) error {
+	for _, m := range matches {
+		_, err := s.store.Pool.Exec(ctx, `
+			INSERT INTO radar_findings(
+				id, source_id, project_id, rule_id, rule_name, severity, file_path, line_number,
+				commit_sha, author, fingerprint, match_preview_redacted, status
+			)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'open')
+			ON CONFLICT (project_id, fingerprint) DO UPDATE
+			SET updated_at = NOW(), line_number = EXCLUDED.line_number, commit_sha = COALESCE(NULLIF(EXCLUDED.commit_sha, ''), radar_findings.commit_sha)
+		`, uuid.NewString(), sourceID, projectID, m.RuleID, m.RuleName, m.Severity, m.FilePath, m.LineNumber, m.CommitSHA, m.Author, m.Fingerprint, m.MatchPreviewRedacted)
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) ListFindings(ctx context.Context, projectID, status string) ([]store.RadarFinding, error) {
+	query := `
+		SELECT id, source_id, project_id, rule_id, rule_name, severity, file_path, line_number,
+		       commit_sha, author, fingerprint, match_preview_redacted, status, resolved_by, created_at, updated_at
+		FROM radar_findings
+		WHERE project_id = $1
+	`
+	args := []any{projectID}
+	if status != "" && status != "all" {
+		query += ` AND status = $2`
+		args = append(args, status)
+	}
+	query += ` ORDER BY created_at DESC LIMIT 200`
+
+	rows, err := s.store.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []store.RadarFinding{}
+	for rows.Next() {
+		var f store.RadarFinding
+		if err := rows.Scan(
+			&f.ID, &f.SourceID, &f.ProjectID, &f.RuleID, &f.RuleName, &f.Severity, &f.FilePath, &f.LineNumber,
+			&f.CommitSHA, &f.Author, &f.Fingerprint, &f.MatchPreviewRedacted, &f.Status, &f.ResolvedBy, &f.CreatedAt, &f.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
+
+func (s *Service) UpdateFindingStatus(ctx context.Context, projectID, findingID, status, actor string) error {
+	if status != "open" && status != "ignored" && status != "resolved" {
+		return errors.New("status must be open, ignored, or resolved")
+	}
+	_, err := s.store.Pool.Exec(ctx, `
+		UPDATE radar_findings
+		SET status = $3, resolved_by = $4, updated_at = NOW()
+		WHERE id = $1 AND project_id = $2
+	`, findingID, projectID, status, actor)
+	return err
+}
+
+// VerifyGitHubSignature validates X-Hub-Signature-256 against the raw webhook secret.
+func VerifyGitHubSignature(secret string, payload []byte, sigHeader string) bool {
+	if secret == "" || sigHeader == "" {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(payload)
+	expected := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	return hmac.Equal([]byte(expected), []byte(sigHeader))
+}

@@ -1,0 +1,33 @@
+# Binaries
+/bin/
+*.exe
+*.dll
+*.so
+*.dylib
+baoan-server
+baoan
+
+# Test & coverage
+*.test
+*.out
+coverage.html
+
+# Env & local secrets
+.env
+.env.local
+*.pem
+*.key
+/data/
+/synced/
+
+# Frontend
+web/node_modules/
+web/dist/
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,334 @@
+export interface OverviewStats {
+  projects: number
+  secrets: number
+  syncs: number
+  agent_bundles: number
+  active_agent_sessions: number
+  open_findings: number
+  encryption_algo: string
+  agent_proxy_port: string
+  sync_limit: string
+}
+
+export interface Environment {
+  id: string
+  project_id: string
+  slug: string
+  name: string
+  position: number
+}
+
+export interface Project {
+  id: string
+  slug: string
+  name: string
+  description: string
+  key_version: number
+  environments: Environment[]
+  secret_count: number
+  sync_count: number
+  open_finding_count: number
+  created_at: string
+}
+
+export interface SecretItem {
+  id: string
+  project_id: string
+  environment_id: string
+  folder_path: string
+  key: string
+  value: string
+  description: string
+  current_version: number
+  updated_at: string
+}
+
+export interface SecretVersion {
+  id: string
+  version: number
+  value: string
+  comment: string
+  created_by: string
+  created_at: string
+}
+
+export interface SyncProviderMeta {
+  id: string
+  name: string
+  description: string
+  connection_fields: { name: string; label: string; type: string; required: boolean; placeholder?: string; secret?: boolean }[]
+  target_fields: { name: string; label: string; type: string; required: boolean; placeholder?: string }[]
+  supports_fetch: boolean
+}
+
+export interface SyncConnection {
+  id: string
+  name: string
+  provider: string
+  config_preview?: Record<string, unknown>
+  created_at: string
+}
+
+export interface SecretSync {
+  id: string
+  name: string
+  environment_id: string
+  environment_slug: string
+  folder_path: string
+  connection_id: string
+  connection_name: string
+  provider: string
+  target_config: Record<string, unknown>
+  auto_sync: boolean
+  delete_removed: boolean
+  enabled: boolean
+  last_synced_at?: string
+  last_status: string
+  last_error: string
+}
+
+export interface SyncRun {
+  id: string
+  trigger: string
+  status: string
+  added_count: number
+  updated_count: number
+  deleted_count: number
+  error_message: string
+  started_at: string
+  finished_at?: string
+}
+
+export interface AgentInjectionRule {
+  secret_key: string
+  allowed_hosts: string[]
+  allowed_path_prefixes?: string[]
+  allowed_methods?: string[]
+  inject_as: string
+  header_name?: string
+  header_prefix?: string
+  query_param?: string
+  basic_username?: string
+}
+
+export interface MCPPolicy {
+  enabled: boolean
+  allow_tools?: string[]
+  deny_tools?: string[]
+}
+
+export interface AgentBundle {
+  id: string
+  name: string
+  description: string
+  environment_slug: string
+  folder_path: string
+  default_action: string
+  rules: AgentInjectionRule[]
+  mcp_policy: MCPPolicy
+}
+
+export interface AgentSession {
+  id: string
+  bundle_id: string
+  bundle_name: string
+  label: string
+  token_prefix: string
+  expires_at: string
+  revoked_at?: string
+  created_at: string
+}
+
+export interface AgentAuditEvent {
+  id: string
+  protocol: string
+  method: string
+  target_host: string
+  target_path: string
+  mcp_tool: string
+  decision: string
+  status_code: number
+  injected_secrets: string[]
+  redacted_response_count: number
+  latency_ms: number
+  created_at: string
+}
+
+export interface RadarSource {
+  id: string
+  name: string
+  provider: string
+  repo_url: string
+  branch: string
+  enabled: boolean
+  last_scanned_at?: string
+}
+
+export interface RadarRule {
+  id?: string
+  rule_id: string
+  name: string
+  pattern: string
+  entropy_threshold: number
+  severity: string
+  enabled: boolean
+  builtin: boolean
+}
+
+export interface RadarFinding {
+  id: string
+  rule_id: string
+  rule_name: string
+  severity: string
+  file_path: string
+  line_number: number
+  commit_sha: string
+  author: string
+  match_preview_redacted: string
+  status: string
+  resolved_by: string
+  created_at: string
+}
+
+export interface ServiceToken {
+  id: string
+  name: string
+  token_prefix: string
+  scopes: string[]
+  environment_slugs: string[]
+  expires_at?: string
+  revoked_at?: string
+  last_used_at?: string
+  created_at: string
+}
+
+export interface AuditLog {
+  id: string
+  actor_type: string
+  actor_label: string
+  action: string
+  resource_type: string
+  resource_id: string
+  metadata: Record<string, unknown>
+  ip_address: string
+  created_at: string
+}
+
+async function req<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    credentials: 'include',
+    headers: {
+      ...(init?.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init?.headers || {}),
+    },
+    ...init,
+  })
+  const text = await res.text()
+  let data: unknown = null
+  if (text) {
+    try {
+      data = JSON.parse(text)
+    } catch {
+      data = text
+    }
+  }
+  if (!res.ok) {
+    const msg = typeof data === 'object' && data && 'error' in data ? String((data as { error: unknown }).error) : `HTTP ${res.status}`
+    throw new Error(msg)
+  }
+  return data as T
+}
+
+export const api = {
+  authStatus: () => req<{ needs_setup: boolean; authenticated: boolean; oidc_enabled: boolean }>('/api/v1/auth/status'),
+  setup: (body: { email: string; name: string; password: string }) =>
+    req<{ user: { email: string; name: string } }>('/api/v1/auth/setup', { method: 'POST', body: JSON.stringify(body) }),
+  login: (body: { email: string; password: string }) =>
+    req<{ user: { email: string; name: string } }>('/api/v1/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+  logout: () => req('/api/v1/auth/logout', { method: 'POST' }),
+  me: () => req<{ Email: string; Name: string; Role: string }>('/api/v1/auth/me'),
+  overview: () => req<OverviewStats>('/api/v1/overview'),
+
+  listProjects: () => req<Project[]>('/api/v1/projects'),
+  createProject: (body: { name: string; slug?: string; description?: string }) =>
+    req<Project>('/api/v1/projects', { method: 'POST', body: JSON.stringify(body) }),
+  deleteProject: (id: string) => req(`/api/v1/projects/${id}`, { method: 'DELETE' }),
+  createEnvironment: (projectId: string, body: { name: string; slug?: string }) =>
+    req<Environment>(`/api/v1/projects/${projectId}/environments`, { method: 'POST', body: JSON.stringify(body) }),
+
+  listSecrets: (projectId: string, env: string, folder = '*') =>
+    req<SecretItem[]>(`/api/v1/projects/${projectId}/secrets?env=${encodeURIComponent(env)}&folder=${encodeURIComponent(folder)}`),
+  upsertSecret: (projectId: string, body: { env: string; folder_path: string; key: string; value: string; description?: string; comment?: string }) =>
+    req<SecretItem>(`/api/v1/projects/${projectId}/secrets`, { method: 'POST', body: JSON.stringify(body) }),
+  deleteSecret: (projectId: string, secretId: string) =>
+    req(`/api/v1/projects/${projectId}/secrets/${secretId}`, { method: 'DELETE' }),
+  listSecretVersions: (projectId: string, secretId: string) =>
+    req<SecretVersion[]>(`/api/v1/projects/${projectId}/secrets/${secretId}/versions`),
+  rollbackSecret: (projectId: string, secretId: string, version: number) =>
+    req<SecretItem>(`/api/v1/projects/${projectId}/secrets/${secretId}/rollback`, { method: 'POST', body: JSON.stringify({ version }) }),
+  importSecrets: (projectId: string, body: { env: string; folder_path: string; format: string; content: string }) =>
+    req<{ imported: number }>(`/api/v1/projects/${projectId}/secrets/import`, { method: 'POST', body: JSON.stringify(body) }),
+
+  listSyncProviders: () => req<SyncProviderMeta[]>('/api/v1/sync/providers'),
+  listSyncConnections: (projectId: string) => req<SyncConnection[]>(`/api/v1/projects/${projectId}/sync/connections`),
+  createSyncConnection: (projectId: string, body: { name: string; provider: string; config: Record<string, unknown> }) =>
+    req<SyncConnection>(`/api/v1/projects/${projectId}/sync/connections`, { method: 'POST', body: JSON.stringify(body) }),
+  deleteSyncConnection: (projectId: string, connId: string) =>
+    req(`/api/v1/projects/${projectId}/sync/connections/${connId}`, { method: 'DELETE' }),
+  listSyncs: (projectId: string) => req<SecretSync[]>(`/api/v1/projects/${projectId}/syncs`),
+  createSync: (projectId: string, body: Record<string, unknown>) =>
+    req<SecretSync>(`/api/v1/projects/${projectId}/syncs`, { method: 'POST', body: JSON.stringify(body) }),
+  deleteSync: (projectId: string, syncId: string) =>
+    req(`/api/v1/projects/${projectId}/syncs/${syncId}`, { method: 'DELETE' }),
+  diffSync: (projectId: string, syncId: string) =>
+    req<{ diff: { added: string[]; updated: string[]; deleted: string[]; unchanged: string[] }; remote_known: boolean }>(`/api/v1/projects/${projectId}/syncs/${syncId}/diff`),
+  runSync: (projectId: string, syncId: string) =>
+    req<SyncRun>(`/api/v1/projects/${projectId}/syncs/${syncId}/run`, { method: 'POST' }),
+  listSyncRuns: (projectId: string, syncId: string) =>
+    req<SyncRun[]>(`/api/v1/projects/${projectId}/syncs/${syncId}/runs`),
+
+  listAgentBundles: (projectId: string) => req<AgentBundle[]>(`/api/v1/projects/${projectId}/agent/bundles`),
+  createAgentBundle: (projectId: string, body: Record<string, unknown>) =>
+    req<AgentBundle>(`/api/v1/projects/${projectId}/agent/bundles`, { method: 'POST', body: JSON.stringify(body) }),
+  deleteAgentBundle: (projectId: string, bundleId: string) =>
+    req(`/api/v1/projects/${projectId}/agent/bundles/${bundleId}`, { method: 'DELETE' }),
+  listAgentSessions: (projectId: string) => req<AgentSession[]>(`/api/v1/projects/${projectId}/agent/sessions`),
+  createAgentSession: (projectId: string, body: { bundle_id: string; label: string; ttl_minutes: number }) =>
+    req<{ session: AgentSession; session_token: string; proxy_url: string }>(`/api/v1/projects/${projectId}/agent/sessions`, { method: 'POST', body: JSON.stringify(body) }),
+  revokeAgentSession: (projectId: string, sessionId: string) =>
+    req(`/api/v1/projects/${projectId}/agent/sessions/${sessionId}`, { method: 'DELETE' }),
+  listAgentEvents: (projectId: string) => req<AgentAuditEvent[]>(`/api/v1/projects/${projectId}/agent/events`),
+  testAgentProxy: (projectId: string, body: { session_token: string; method: string; target_url: string; body?: string }) =>
+    req<{ ok: boolean; status_code?: number; redacted_count?: string; body?: string; error?: string; latency_ms: number }>(
+      `/api/v1/projects/${projectId}/agent/test`,
+      { method: 'POST', body: JSON.stringify(body) },
+    ),
+
+  listRadarSources: (projectId: string) => req<RadarSource[]>(`/api/v1/projects/${projectId}/radar/sources`),
+  createRadarSource: (projectId: string, body: { name: string; provider: string; repo_url: string; branch: string }) =>
+    req<{ source: RadarSource; webhook_secret: string; webhook_path: string }>(`/api/v1/projects/${projectId}/radar/sources`, { method: 'POST', body: JSON.stringify(body) }),
+  deleteRadarSource: (projectId: string, sourceId: string) =>
+    req(`/api/v1/projects/${projectId}/radar/sources/${sourceId}`, { method: 'DELETE' }),
+  scanRadarSource: (projectId: string, sourceId: string) =>
+    req<{ findings_count: number }>(`/api/v1/projects/${projectId}/radar/sources/${sourceId}/scan`, { method: 'POST' }),
+  listRadarRules: (projectId: string) => req<RadarRule[]>(`/api/v1/projects/${projectId}/radar/rules`),
+  createRadarRule: (projectId: string, body: { rule_id: string; name: string; pattern: string; severity: string; entropy_threshold: number }) =>
+    req<RadarRule>(`/api/v1/projects/${projectId}/radar/rules`, { method: 'POST', body: JSON.stringify(body) }),
+  deleteRadarRule: (projectId: string, ruleId: string) =>
+    req(`/api/v1/projects/${projectId}/radar/rules/${ruleId}`, { method: 'DELETE' }),
+  inlineRadarScan: (projectId: string, body: { content: string; file_path: string; persist: boolean }) =>
+    req<{ findings_count: number; matches: RadarFinding[] }>(`/api/v1/projects/${projectId}/radar/scan`, { method: 'POST', body: JSON.stringify(body) }),
+  listRadarFindings: (projectId: string, status = 'all') =>
+    req<RadarFinding[]>(`/api/v1/projects/${projectId}/radar/findings?status=${encodeURIComponent(status)}`),
+  updateRadarFinding: (projectId: string, findingId: string, status: string) =>
+    req(`/api/v1/projects/${projectId}/radar/findings/${findingId}`, { method: 'PATCH', body: JSON.stringify({ status }) }),
+
+  listServiceTokens: (projectId: string) => req<ServiceToken[]>(`/api/v1/projects/${projectId}/tokens`),
+  createServiceToken: (projectId: string, body: { name: string; scopes: string[]; environment_slugs: string[]; ttl_days: number }) =>
+    req<{ token_meta: ServiceToken; plaintext_token: string }>(`/api/v1/projects/${projectId}/tokens`, { method: 'POST', body: JSON.stringify(body) }),
+  revokeServiceToken: (projectId: string, tokenId: string) =>
+    req(`/api/v1/projects/${projectId}/tokens/${tokenId}`, { method: 'DELETE' }),
+
+  listAuditLogs: (projectId?: string) =>
+    req<AuditLog[]>(`/api/v1/audit${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`),
+}

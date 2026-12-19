@@ -1,0 +1,11 @@
+.git
+.gitignore
+bin/
+data/
+synced/
+web/node_modules
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+*.exe
+*.out
+.env

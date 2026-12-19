@@ -1,0 +1,363 @@
+package sync
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/dev-creations/baoan.io/internal/crypto"
+	"github.com/dev-creations/baoan.io/internal/store"
+	"github.com/dev-creations/baoan.io/internal/vault"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+type Service struct {
+	store     *store.Store
+	cipher    *crypto.Cipher
+	vault     *vault.Service
+	providers map[string]Provider
+}
+
+func NewService(st *store.Store, c *crypto.Cipher, v *vault.Service) *Service {
+	return &Service{
+		store:     st,
+		cipher:    c,
+		vault:     v,
+		providers: DefaultRegistry(),
+	}
+}
+
+func (s *Service) ListProviders() []ProviderMeta {
+	out := make([]ProviderMeta, 0, len(s.providers))
+	for _, p := range s.providers {
+		out = append(out, p.Meta())
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out
+}
+
+func (s *Service) CreateConnection(ctx context.Context, projectID, name, providerID string, cfg map[string]any) (*store.SyncConnection, error) {
+	prov, ok := s.providers[providerID]
+	if !ok {
+		return nil, fmt.Errorf("unknown sync provider %q", providerID)
+	}
+	if strings.TrimSpace(name) == "" {
+		return nil, errors.New("connection name is required")
+	}
+	if err := prov.ValidateConnection(ctx, cfg); err != nil {
+		return nil, err
+	}
+
+	connID := uuid.NewString()
+	rawCfg, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
+	encCfg, nonce, err := s.cipher.EncryptWithMaster(rawCfg, crypto.SyncConfigAAD(projectID, connID))
+	if err != nil {
+		return nil, err
+	}
+
+	conn := &store.SyncConnection{
+		ID:            connID,
+		ProjectID:     projectID,
+		Name:          strings.TrimSpace(name),
+		Provider:      providerID,
+		ConfigPreview: s.redactConfig(prov.Meta(), cfg),
+	}
+	err = s.store.Pool.QueryRow(ctx, `
+		INSERT INTO sync_connections(id, project_id, name, provider, encrypted_config, config_nonce)
+		VALUES($1,$2,$3,$4,$5,$6)
+		RETURNING created_at, updated_at
+	`, conn.ID, conn.ProjectID, conn.Name, conn.Provider, encCfg, nonce).Scan(&conn.CreatedAt, &conn.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
+}
+
+func (s *Service) ListConnections(ctx context.Context, projectID string) ([]store.SyncConnection, error) {
+	rows, err := s.store.Pool.Query(ctx, `
+		SELECT id, project_id, name, provider, encrypted_config, config_nonce, created_at, updated_at
+		FROM sync_connections WHERE project_id = $1 ORDER BY created_at DESC
+	`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []store.SyncConnection{}
+	for rows.Next() {
+		var c store.SyncConnection
+		if err := rows.Scan(&c.ID, &c.ProjectID, &c.Name, &c.Provider, &c.EncryptedConfig, &c.ConfigNonce, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			return nil, err
+		}
+		if pt, err := s.cipher.DecryptWithMaster(c.EncryptedConfig, c.ConfigNonce, crypto.SyncConfigAAD(c.ProjectID, c.ID)); err == nil {
+			var cfg map[string]any
+			if json.Unmarshal(pt, &cfg) == nil {
+				if prov, ok := s.providers[c.Provider]; ok {
+					c.ConfigPreview = s.redactConfig(prov.Meta(), cfg)
+				}
+			}
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (s *Service) DeleteConnection(ctx context.Context, projectID, connID string) error {
+	_, err := s.store.Pool.Exec(ctx, `DELETE FROM sync_connections WHERE id = $1 AND project_id = $2`, connID, projectID)
+	return err
+}
+
+func (s *Service) redactConfig(meta ProviderMeta, cfg map[string]any) map[string]any {
+	secretFields := map[string]bool{}
+	for _, f := range meta.ConnectionFields {
+		if f.Secret {
+			secretFields[f.Name] = true
+		}
+	}
+	out := make(map[string]any, len(cfg))
+	for k, v := range cfg {
+		if secretFields[k] {
+			if str, ok := v.(string); ok && str != "" {
+				out[k] = crypto.RedactPreview(str)
+			}
+		} else {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// CreateSync creates an unlimited secret sync configuration (zero paywall caps).
+func (s *Service) CreateSync(ctx context.Context, projectID, envID, folderPath, connectionID, name string, targetCfg map[string]any, autoSync, deleteRemoved bool) (*store.SecretSync, error) {
+	if strings.TrimSpace(name) == "" {
+		return nil, errors.New("sync name is required")
+	}
+	if folderPath != "*" {
+		folderPath = vault.NormalizeFolder(folderPath)
+	}
+	if targetCfg == nil {
+		targetCfg = map[string]any{}
+	}
+	targetJSON, _ := json.Marshal(targetCfg)
+
+	sy := &store.SecretSync{
+		ID:            uuid.NewString(),
+		ProjectID:     projectID,
+		EnvironmentID: envID,
+		FolderPath:    folderPath,
+		ConnectionID:  connectionID,
+		Name:          strings.TrimSpace(name),
+		TargetConfig:  targetCfg,
+		AutoSync:      autoSync,
+		DeleteRemoved: deleteRemoved,
+		Enabled:       true,
+		LastStatus:    "never",
+	}
+	err := s.store.Pool.QueryRow(ctx, `
+		INSERT INTO secret_syncs(id, project_id, environment_id, folder_path, connection_id, name, target_config, auto_sync, delete_removed, enabled)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		RETURNING created_at, updated_at
+	`, sy.ID, sy.ProjectID, sy.EnvironmentID, sy.FolderPath, sy.ConnectionID, sy.Name, targetJSON, sy.AutoSync, sy.DeleteRemoved, sy.Enabled).Scan(&sy.CreatedAt, &sy.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return sy, nil
+}
+
+func (s *Service) ListSyncs(ctx context.Context, projectID string) ([]store.SecretSync, error) {
+	rows, err := s.store.Pool.Query(ctx, `
+		SELECT sy.id, sy.project_id, sy.environment_id, e.slug, sy.folder_path,
+		       sy.connection_id, sc.name, sc.provider, sy.name, sy.target_config,
+		       sy.auto_sync, sy.delete_removed, sy.enabled, sy.last_synced_at, sy.last_status, sy.last_error,
+		       sy.created_at, sy.updated_at
+		FROM secret_syncs sy
+		JOIN environments e ON e.id = sy.environment_id
+		JOIN sync_connections sc ON sc.id = sy.connection_id
+		WHERE sy.project_id = $1
+		ORDER BY sy.created_at DESC
+	`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []store.SecretSync{}
+	for rows.Next() {
+		var sy store.SecretSync
+		var targetB []byte
+		if err := rows.Scan(
+			&sy.ID, &sy.ProjectID, &sy.EnvironmentID, &sy.EnvironmentSlug, &sy.FolderPath,
+			&sy.ConnectionID, &sy.ConnectionName, &sy.Provider, &sy.Name, &targetB,
+			&sy.AutoSync, &sy.DeleteRemoved, &sy.Enabled, &sy.LastSyncedAt, &sy.LastStatus, &sy.LastError,
+			&sy.CreatedAt, &sy.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(targetB, &sy.TargetConfig)
+		out = append(out, sy)
+	}
+	return out, nil
+}
+
+func (s *Service) DeleteSync(ctx context.Context, projectID, syncID string) error {
+	_, err := s.store.Pool.Exec(ctx, `DELETE FROM secret_syncs WHERE id = $1 AND project_id = $2`, syncID, projectID)
+	return err
+}
+
+func (s *Service) ListSyncRuns(ctx context.Context, syncID string, limit int) ([]store.SyncRun, error) {
+	if limit <= 0 || limit > 100 {
+		limit = 25
+	}
+	rows, err := s.store.Pool.Query(ctx, `
+		SELECT id, sync_id, trigger, status, added_count, updated_count, deleted_count, diff_summary, error_message, started_at, finished_at
+		FROM sync_runs WHERE sync_id = $1 ORDER BY started_at DESC LIMIT $2
+	`, syncID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []store.SyncRun{}
+	for rows.Next() {
+		var r store.SyncRun
+		var diffB []byte
+		if err := rows.Scan(&r.ID, &r.SyncID, &r.Trigger, &r.Status, &r.AddedCount, &r.UpdatedCount, &r.DeletedCount, &diffB, &r.ErrorMessage, &r.StartedAt, &r.FinishedAt); err != nil {
+			return nil, err
+		}
+		_ = json.Unmarshal(diffB, &r.DiffSummary)
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (s *Service) loadSyncAndConnection(ctx context.Context, syncID string) (*store.SecretSync, Provider, map[string]any, error) {
+	var sy store.SecretSync
+	var targetB, encCfg, nonce []byte
+	var providerID string
+	err := s.store.Pool.QueryRow(ctx, `
+		SELECT sy.id, sy.project_id, sy.environment_id, sy.folder_path, sy.connection_id,
+		       sy.name, sy.target_config, sy.auto_sync, sy.delete_removed, sy.enabled,
+		       sc.provider, sc.encrypted_config, sc.config_nonce
+		FROM secret_syncs sy
+		JOIN sync_connections sc ON sc.id = sy.connection_id
+		WHERE sy.id = $1
+	`, syncID).Scan(
+		&sy.ID, &sy.ProjectID, &sy.EnvironmentID, &sy.FolderPath, &sy.ConnectionID,
+		&sy.Name, &targetB, &sy.AutoSync, &sy.DeleteRemoved, &sy.Enabled,
+		&providerID, &encCfg, &nonce,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil, errors.New("sync not found")
+	}
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	_ = json.Unmarshal(targetB, &sy.TargetConfig)
+
+	prov, ok := s.providers[providerID]
+	if !ok {
+		return nil, nil, nil, fmt.Errorf("provider %q not registered", providerID)
+	}
+	rawCfg, err := s.cipher.DecryptWithMaster(encCfg, nonce, crypto.SyncConfigAAD(sy.ProjectID, sy.ConnectionID))
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("decrypt sync connection config: %w", err)
+	}
+	var connCfg map[string]any
+	if err := json.Unmarshal(rawCfg, &connCfg); err != nil {
+		return nil, nil, nil, err
+	}
+	return &sy, prov, connCfg, nil
+}
+
+// DiffSync performs a dry-run comparison between Baoan secrets and the remote target.
+func (s *Service) DiffSync(ctx context.Context, syncID string) (SecretDiff, bool, error) {
+	sy, prov, connCfg, err := s.loadSyncAndConnection(ctx, syncID)
+	if err != nil {
+		return SecretDiff{}, false, err
+	}
+	source, err := s.vault.GetSecretsMap(ctx, sy.ProjectID, sy.EnvironmentID, sy.FolderPath)
+	if err != nil {
+		return SecretDiff{}, false, err
+	}
+	remote, known, err := prov.FetchRemote(ctx, connCfg, sy.TargetConfig)
+	if err != nil {
+		return SecretDiff{}, false, err
+	}
+	return ComputeDiff(source, remote, sy.DeleteRemoved, known), known, nil
+}
+
+// RunSync executes a sync immediately and records a full SyncRun audit entry.
+func (s *Service) RunSync(ctx context.Context, syncID, trigger string) (*store.SyncRun, error) {
+	sy, prov, connCfg, err := s.loadSyncAndConnection(ctx, syncID)
+	if err != nil {
+		return nil, err
+	}
+	if trigger == "" {
+		trigger = "manual"
+	}
+
+	run := &store.SyncRun{
+		ID:        uuid.NewString(),
+		SyncID:    sy.ID,
+		Trigger:   trigger,
+		Status:    "running",
+		StartedAt: time.Now().UTC(),
+	}
+	_, _ = s.store.Pool.Exec(ctx, `INSERT INTO sync_runs(id, sync_id, trigger, status) VALUES($1,$2,$3,'running')`, run.ID, run.SyncID, run.Trigger)
+	_, _ = s.store.Pool.Exec(ctx, `UPDATE secret_syncs SET last_status = 'running', updated_at = NOW() WHERE id = $1`, sy.ID)
+
+	source, err := s.vault.GetSecretsMap(ctx, sy.ProjectID, sy.EnvironmentID, sy.FolderPath)
+	if err != nil {
+		return s.finishRun(ctx, sy.ID, run, SecretDiff{}, err)
+	}
+	remote, known, fetchErr := prov.FetchRemote(ctx, connCfg, sy.TargetConfig)
+	if fetchErr != nil {
+		// If remote fetch isn't possible, fail fast so user sees exact auth/network error
+		return s.finishRun(ctx, sy.ID, run, SecretDiff{}, fetchErr)
+	}
+	diff := ComputeDiff(source, remote, sy.DeleteRemoved, known)
+	pushErr := prov.Push(ctx, connCfg, sy.TargetConfig, source, diff, sy.DeleteRemoved)
+	return s.finishRun(ctx, sy.ID, run, diff, pushErr)
+}
+
+func (s *Service) finishRun(ctx context.Context, syncID string, run *store.SyncRun, diff SecretDiff, runErr error) (*store.SyncRun, error) {
+	now := time.Now().UTC()
+	run.FinishedAt = &now
+	run.AddedCount = len(diff.Added)
+	run.UpdatedCount = len(diff.Updated)
+	run.DeletedCount = len(diff.Deleted)
+	run.DiffSummary = map[string]any{
+		"added":     diff.Added,
+		"updated":   diff.Updated,
+		"deleted":   diff.Deleted,
+		"unchanged": diff.Unchanged,
+	}
+	if runErr != nil {
+		run.Status = "failed"
+		run.ErrorMessage = runErr.Error()
+	} else {
+		run.Status = "success"
+	}
+	diffB, _ := json.Marshal(run.DiffSummary)
+	_, _ = s.store.Pool.Exec(ctx, `
+		UPDATE sync_runs
+		SET status = $2, added_count = $3, updated_count = $4, deleted_count = $5, diff_summary = $6, error_message = $7, finished_at = $8
+		WHERE id = $1
+	`, run.ID, run.Status, run.AddedCount, run.UpdatedCount, run.DeletedCount, diffB, run.ErrorMessage, now)
+
+	_, _ = s.store.Pool.Exec(ctx, `
+		UPDATE secret_syncs
+		SET last_synced_at = $2, last_status = $3, last_error = $4, updated_at = NOW()
+		WHERE id = $1
+	`, syncID, now, run.Status, run.ErrorMessage)
+
+	return run, runErr
+}

@@ -1,0 +1,256 @@
+package store
+
+import (
+	"encoding/json"
+	"time"
+)
+
+type User struct {
+	ID           string    `json:"id"`
+	Email        string    `json:"email"`
+	Name         string    `json:"name"`
+	PasswordHash string    `json:"-"`
+	Role         string    `json:"role"`
+	OIDCSub      *string   `json:"oidc_sub,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+type Project struct {
+	ID           string        `json:"id"`
+	Slug         string        `json:"slug"`
+	Name         string        `json:"name"`
+	Description  string        `json:"description"`
+	EncryptedDEK []byte        `json:"-"`
+	DEKNonce     []byte        `json:"-"`
+	KeyVersion   int           `json:"key_version"`
+	CreatedAt    time.Time     `json:"created_at"`
+	UpdatedAt    time.Time     `json:"updated_at"`
+	Environments []Environment `json:"environments,omitempty"`
+	SecretCount  int           `json:"secret_count,omitempty"`
+	SyncCount    int           `json:"sync_count,omitempty"`
+	FindingCount int           `json:"open_finding_count,omitempty"`
+}
+
+type Environment struct {
+	ID        string    `json:"id"`
+	ProjectID string    `json:"project_id"`
+	Slug      string    `json:"slug"`
+	Name      string    `json:"name"`
+	Position  int       `json:"position"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type Secret struct {
+	ID             string    `json:"id"`
+	ProjectID      string    `json:"project_id"`
+	EnvironmentID  string    `json:"environment_id"`
+	FolderPath     string    `json:"folder_path"`
+	Key            string    `json:"key"`
+	Value          string    `json:"value,omitempty"`
+	Description    string    `json:"description"`
+	CurrentVersion int       `json:"current_version"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+type SecretVersion struct {
+	ID         string    `json:"id"`
+	SecretID   string    `json:"secret_id"`
+	Version    int       `json:"version"`
+	Value      string    `json:"value,omitempty"`
+	KeyVersion int       `json:"key_version"`
+	Comment    string    `json:"comment"`
+	CreatedBy  string    `json:"created_by"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+type ServiceToken struct {
+	ID               string     `json:"id"`
+	ProjectID        string     `json:"project_id"`
+	Name             string     `json:"name"`
+	TokenPrefix      string     `json:"token_prefix"`
+	Scopes           []string   `json:"scopes"`
+	EnvironmentSlugs []string   `json:"environment_slugs"`
+	ExpiresAt        *time.Time `json:"expires_at,omitempty"`
+	RevokedAt        *time.Time `json:"revoked_at,omitempty"`
+	LastUsedAt       *time.Time `json:"last_used_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
+}
+
+type AuditLog struct {
+	ID           string         `json:"id"`
+	ActorType    string         `json:"actor_type"`
+	ActorID      string         `json:"actor_id"`
+	ActorLabel   string         `json:"actor_label"`
+	Action       string         `json:"action"`
+	ResourceType string         `json:"resource_type"`
+	ResourceID   string         `json:"resource_id"`
+	ProjectID    *string        `json:"project_id,omitempty"`
+	Metadata     map[string]any `json:"metadata"`
+	IPAddress    string         `json:"ip_address"`
+	CreatedAt    time.Time      `json:"created_at"`
+}
+
+type SyncConnection struct {
+	ID              string         `json:"id"`
+	ProjectID       string         `json:"project_id"`
+	Name            string         `json:"name"`
+	Provider        string         `json:"provider"`
+	EncryptedConfig []byte         `json:"-"`
+	ConfigNonce     []byte         `json:"-"`
+	ConfigPreview   map[string]any `json:"config_preview,omitempty"`
+	CreatedAt       time.Time      `json:"created_at"`
+	UpdatedAt       time.Time      `json:"updated_at"`
+}
+
+type SecretSync struct {
+	ID              string         `json:"id"`
+	ProjectID       string         `json:"project_id"`
+	EnvironmentID   string         `json:"environment_id"`
+	EnvironmentSlug string         `json:"environment_slug,omitempty"`
+	FolderPath      string         `json:"folder_path"`
+	ConnectionID    string         `json:"connection_id"`
+	ConnectionName  string         `json:"connection_name,omitempty"`
+	Provider        string         `json:"provider,omitempty"`
+	Name            string         `json:"name"`
+	TargetConfig    map[string]any `json:"target_config"`
+	AutoSync        bool           `json:"auto_sync"`
+	DeleteRemoved   bool           `json:"delete_removed"`
+	Enabled         bool           `json:"enabled"`
+	LastSyncedAt    *time.Time     `json:"last_synced_at,omitempty"`
+	LastStatus      string         `json:"last_status"`
+	LastError       string         `json:"last_error"`
+	CreatedAt       time.Time      `json:"created_at"`
+	UpdatedAt       time.Time      `json:"updated_at"`
+}
+
+type SyncRun struct {
+	ID           string         `json:"id"`
+	SyncID       string         `json:"sync_id"`
+	Trigger      string         `json:"trigger"`
+	Status       string         `json:"status"`
+	AddedCount   int            `json:"added_count"`
+	UpdatedCount int            `json:"updated_count"`
+	DeletedCount int            `json:"deleted_count"`
+	DiffSummary  map[string]any `json:"diff_summary"`
+	ErrorMessage string         `json:"error_message"`
+	StartedAt    time.Time      `json:"started_at"`
+	FinishedAt   *time.Time     `json:"finished_at,omitempty"`
+}
+
+// Agent Vault models
+type AgentInjectionRule struct {
+	SecretKey           string   `json:"secret_key"`
+	AllowedHosts        []string `json:"allowed_hosts"`
+	AllowedPathPrefixes []string `json:"allowed_path_prefixes,omitempty"`
+	AllowedMethods      []string `json:"allowed_methods,omitempty"`
+	InjectAs            string   `json:"inject_as"` // bearer | header | basic | query
+	HeaderName          string   `json:"header_name,omitempty"`
+	HeaderPrefix        string   `json:"header_prefix,omitempty"`
+	QueryParam          string   `json:"query_param,omitempty"`
+	BasicUsername       string   `json:"basic_username,omitempty"`
+}
+
+type MCPPolicy struct {
+	Enabled    bool     `json:"enabled"`
+	AllowTools []string `json:"allow_tools,omitempty"` // glob patterns e.g. "read_*", "github.get_*"
+	DenyTools  []string `json:"deny_tools,omitempty"`  // glob patterns e.g. "delete_*", "*_drop"
+}
+
+type AgentBundle struct {
+	ID              string               `json:"id"`
+	ProjectID       string               `json:"project_id"`
+	EnvironmentID   string               `json:"environment_id"`
+	EnvironmentSlug string               `json:"environment_slug,omitempty"`
+	FolderPath      string               `json:"folder_path"`
+	Name            string               `json:"name"`
+	Description     string               `json:"description"`
+	DefaultAction   string               `json:"default_action"` // deny | passthrough
+	Rules           []AgentInjectionRule `json:"rules"`
+	MCPPolicy       MCPPolicy            `json:"mcp_policy"`
+	CreatedAt       time.Time            `json:"created_at"`
+	UpdatedAt       time.Time            `json:"updated_at"`
+}
+
+type AgentSession struct {
+	ID          string     `json:"id"`
+	BundleID    string     `json:"bundle_id"`
+	BundleName  string     `json:"bundle_name,omitempty"`
+	Label       string     `json:"label"`
+	TokenPrefix string     `json:"token_prefix"`
+	ExpiresAt   time.Time  `json:"expires_at"`
+	RevokedAt   *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+}
+
+type AgentAuditEvent struct {
+	ID                    string    `json:"id"`
+	SessionID             *string   `json:"session_id,omitempty"`
+	BundleID              string    `json:"bundle_id"`
+	Protocol              string    `json:"protocol"`
+	Method                string    `json:"method"`
+	TargetHost            string    `json:"target_host"`
+	TargetPath            string    `json:"target_path"`
+	MCPTool               string    `json:"mcp_tool"`
+	Decision              string    `json:"decision"`
+	StatusCode            int       `json:"status_code"`
+	InjectedSecrets       []string  `json:"injected_secrets"`
+	RedactedResponseCount int       `json:"redacted_response_count"`
+	LatencyMs             int       `json:"latency_ms"`
+	CreatedAt             time.Time `json:"created_at"`
+}
+
+// Radar models
+type RadarSource struct {
+	ID            string     `json:"id"`
+	ProjectID     string     `json:"project_id"`
+	Name          string     `json:"name"`
+	Provider      string     `json:"provider"`
+	RepoURL       string     `json:"repo_url"`
+	Branch        string     `json:"branch"`
+	Enabled       bool       `json:"enabled"`
+	LastScannedAt *time.Time `json:"last_scanned_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
+type RadarRule struct {
+	ID               string    `json:"id"`
+	ProjectID        *string   `json:"project_id,omitempty"`
+	RuleID           string    `json:"rule_id"`
+	Name             string    `json:"name"`
+	Pattern          string    `json:"pattern"`
+	EntropyThreshold float64   `json:"entropy_threshold"`
+	Severity         string    `json:"severity"`
+	Enabled          bool      `json:"enabled"`
+	Builtin          bool      `json:"builtin"`
+	CreatedAt        time.Time `json:"created_at,omitempty"`
+}
+
+type RadarFinding struct {
+	ID                   string    `json:"id"`
+	SourceID             *string   `json:"source_id,omitempty"`
+	ProjectID            string    `json:"project_id"`
+	RuleID               string    `json:"rule_id"`
+	RuleName             string    `json:"rule_name"`
+	Severity             string    `json:"severity"`
+	FilePath             string    `json:"file_path"`
+	LineNumber           int       `json:"line_number"`
+	CommitSHA            string    `json:"commit_sha"`
+	Author               string    `json:"author"`
+	Fingerprint          string    `json:"fingerprint"`
+	MatchPreviewRedacted string    `json:"match_preview_redacted"`
+	Status               string    `json:"status"`
+	ResolvedBy           string    `json:"resolved_by"`
+	CreatedAt            time.Time `json:"created_at"`
+	UpdatedAt            time.Time `json:"updated_at"`
+}
+
+type Job struct {
+	ID          int64           `json:"id"`
+	Kind        string          `json:"kind"`
+	Payload     json.RawMessage `json:"payload"`
+	Status      string          `json:"status"`
+	Attempts    int             `json:"attempts"`
+	MaxAttempts int             `json:"max_attempts"`
+	LastError   string          `json:"last_error"`
+}
