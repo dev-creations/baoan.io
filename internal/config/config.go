@@ -62,7 +62,7 @@ func Load() (*Config, error) {
 		SandboxSidecarURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("BAOAN_SANDBOX_SIDECAR_URL")), "/"),
 		SandboxSidecarToken:       strings.TrimSpace(os.Getenv("BAOAN_SANDBOX_SIDECAR_TOKEN")),
 		SandboxK8sNamespace:       getEnv("BAOAN_SANDBOX_K8S_NAMESPACE", "baoan-sandboxes"),
-		SandboxK8sImage:           getEnv("BAOAN_SANDBOX_K8S_IMAGE", "baoan-scanner:latest"),
+		SandboxK8sImage:           getEnv("BAOAN_SANDBOX_K8S_IMAGE", "devcreations/baoan-scanner:latest"),
 		SandboxK8sRuntimeClass:    strings.TrimSpace(os.Getenv("BAOAN_SANDBOX_K8S_RUNTIME_CLASS")),
 		SandboxK8sAPIServer:       strings.TrimRight(strings.TrimSpace(os.Getenv("BAOAN_SANDBOX_K8S_API_SERVER")), "/"),
 		SandboxK8sTokenFile:       getEnv("BAOAN_SANDBOX_K8S_TOKEN_FILE", "/var/run/secrets/kubernetes.io/serviceaccount/token"),

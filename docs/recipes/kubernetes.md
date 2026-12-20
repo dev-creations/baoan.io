@@ -42,8 +42,8 @@ kubectl -n baoan create secret generic baoan-bootstrap \
 
 Update the image names in [`deploy/kubernetes/baoan-deployment.yaml`](../../deploy/kubernetes/baoan-deployment.yaml) (or override them in your own Kustomize overlay):
 
-- Server image: `<dockerhub-namespace>/baoan:0.5.0` (or `:latest`)
-- Scanner Job image (`BAOAN_SANDBOX_K8S_IMAGE`): `<dockerhub-namespace>/baoan-scanner:0.5.0` (or `:latest`)
+- Server image: `devcreations/baoan:0.5.0` (or `:latest`)
+- Scanner Job image (`BAOAN_SANDBOX_K8S_IMAGE`): `devcreations/baoan-scanner:0.5.0` (or `:latest`)
 
 *(Optional)* If your cluster has gVisor or Kata Containers installed, set:
 
@@ -146,5 +146,5 @@ Because `deploy/kubernetes/baoan-sandbox-networkpolicies.yaml` blocks all other 
    ```bash
    kubectl -n baoan-sandboxes get jobs,pods
    ```
-   The Job runs `<dockerhub-namespace>/baoan-scanner` with `automountServiceAccountToken: false`, `readOnlyRootFilesystem: true`, and zero Baoan secrets, and is deleted automatically upon completion.
+   The Job runs `devcreations/baoan-scanner` with `automountServiceAccountToken: false`, `readOnlyRootFilesystem: true`, and zero Baoan secrets, and is deleted automatically upon completion.
 2. **Verify `NetworkPolicy` enforcement:** Confirm a scanner pod cannot reach PostgreSQL (`baoan-postgres.baoan.svc.cluster.local:5432`) or cloud metadata (`169.254.169.254`).

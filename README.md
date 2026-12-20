@@ -28,8 +28,11 @@ Open `http://localhost:8080` to create the initial administrator account.
 - [Sandboxes (VPS / Docker / gVisor & Kubernetes)](docs/sandboxes.md)
 - [Secret Scanning & CI Integration](docs/secret-scanning.md)
 - [Security Architecture & RBAC](docs/security.md)
+- [Security Policy & Vulnerability Reporting](SECURITY.md)
 
 ## CLI
+
+Download pre-built binaries for Linux, macOS, and Windows (plus `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/dev-creations/baoan.io/releases), or build from source:
 
 ```bash
 go build -o bin/baoan ./cmd/cli

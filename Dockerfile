@@ -63,7 +63,7 @@ EXPOSE 9090
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/baoan-devtarget"]
 
-# 7. Dedicated Isolated Radar Scanner Image (published as <namespace>/baoan-scanner)
+# 7. Dedicated Isolated Radar Scanner Image (published as devcreations/baoan-scanner)
 # Minimal Alpine runtime with ONLY ca-certificates, git, and baoan-scanner (no wget, no tzdata, no secrets).
 FROM alpine:3.25 AS scanner
 LABEL org.opencontainers.image.title="Baoan Radar Scanner" \
@@ -85,7 +85,7 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
 
 ENTRYPOINT ["/usr/local/bin/baoan-scanner"]
 
-# 8. Hardened Distroless Production Server Image (published as <namespace>/baoan)
+# 8. Hardened Distroless Production Server Image (published as devcreations/baoan)
 # Contains ONLY /usr/local/bin/baoan-server + CA certs + tzdata (zero shell, zero git, zero package manager).
 FROM gcr.io/distroless/static-debian12:nonroot AS production
 LABEL org.opencontainers.image.title="Baoan" \

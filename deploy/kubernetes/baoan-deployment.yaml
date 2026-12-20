@@ -39,7 +39,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: baoan
-          image: <dockerhub-namespace>/baoan:latest # Distroless production server image
+          image: devcreations/baoan:latest # Distroless production server image
           ports:
             - name: http
               containerPort: 8080
@@ -64,7 +64,7 @@ spec:
             - name: BAOAN_SANDBOX_K8S_NAMESPACE
               value: "baoan-sandboxes"
             - name: BAOAN_SANDBOX_K8S_IMAGE
-              value: "<dockerhub-namespace>/baoan-scanner:latest"
+              value: "devcreations/baoan-scanner:latest"
             # Optional: set to "gvisor" or "kata" when RuntimeClass is installed on your cluster
             - name: BAOAN_SANDBOX_K8S_RUNTIME_CLASS
               value: ""
