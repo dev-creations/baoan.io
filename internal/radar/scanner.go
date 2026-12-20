@@ -220,6 +220,10 @@ func (e *Engine) ScanRemoteRepo(ctx context.Context, repoURL, branch string, all
 		return nil, err
 	}
 
+	if _, err := exec.LookPath("git"); err != nil {
+		return nil, errors.New("git is not installed in this container; configure BAOAN_SANDBOX_DRIVER=sidecar (with baoan-scanner) or BAOAN_SANDBOX_DRIVER=kubernetes to scan remote repositories")
+	}
+
 	tmpDir, err := os.MkdirTemp("", "baoan-radar-*")
 	if err != nil {
 		return nil, err
