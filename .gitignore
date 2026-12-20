@@ -31,3 +31,5 @@ internal/webui/dist/*
 .idea/
 .DS_Store
 Thumbs.db
+
+.auon/

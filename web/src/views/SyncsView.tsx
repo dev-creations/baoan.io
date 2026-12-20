@@ -73,8 +73,16 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
 
   const pickProvider = (prov: SyncProviderMeta) => {
     setSelectedProviderId(prov.id)
-    setConnCfg({})
-    setTargetCfg({})
+    const connDefaults: Record<string, string> = {}
+    for (const f of prov.connection_fields || []) {
+      if (f.default) connDefaults[f.name] = f.default
+    }
+    const targetDefaults: Record<string, string> = {}
+    for (const f of prov.target_fields || []) {
+      if (f.default) targetDefaults[f.name] = f.default
+    }
+    setConnCfg(connDefaults)
+    setTargetCfg(targetDefaults)
     setWizardErr('')
     const matchingConns = connections.filter((c) => c.provider === prov.id)
     if (matchingConns.length > 0) {
@@ -397,14 +405,26 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
                       {(activeProvider?.connection_fields || []).map((f) => (
                         <div className="field" key={f.name}>
                           <label className="label">{f.label}{!f.required && <span className="hint"> (optional)</span>}</label>
-                          <input
-                            className="input mono"
-                            type={f.type === 'password' ? 'password' : 'text'}
-                            required={f.required}
-                            placeholder={f.placeholder || ''}
-                            value={connCfg[f.name] || ''}
-                            onChange={(e) => setConnCfg((prev) => ({ ...prev, [f.name]: e.target.value }))}
-                          />
+                          {f.type === 'select' && f.options?.length ? (
+                            <select
+                              className="select-clean"
+                              value={connCfg[f.name] ?? f.default ?? f.options[0].value}
+                              onChange={(e) => setConnCfg((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                            >
+                              {f.options.map((opt) => (
+                                <option key={opt.value} value={opt.value}>{opt.label}</option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              className="input mono"
+                              type={f.type === 'password' ? 'password' : 'text'}
+                              required={f.required}
+                              placeholder={f.placeholder || ''}
+                              value={connCfg[f.name] || ''}
+                              onChange={(e) => setConnCfg((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                            />
+                          )}
                         </div>
                       ))}
                     </div>
@@ -430,13 +450,25 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
                   {(activeProvider?.target_fields || []).map((f) => (
                     <div className="field" key={f.name}>
                       <label className="label">{f.label}{!f.required && <span className="hint"> (optional)</span>}</label>
-                      <input
-                        className="input mono"
-                        required={f.required}
-                        placeholder={f.placeholder || ''}
-                        value={targetCfg[f.name] || ''}
-                        onChange={(e) => setTargetCfg((prev) => ({ ...prev, [f.name]: e.target.value }))}
-                      />
+                      {f.type === 'select' && f.options?.length ? (
+                        <select
+                          className="select-clean"
+                          value={targetCfg[f.name] ?? f.default ?? f.options[0].value}
+                          onChange={(e) => setTargetCfg((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                        >
+                          {f.options.map((opt) => (
+                            <option key={opt.value} value={opt.value}>{opt.label}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          className="input mono"
+                          required={f.required}
+                          placeholder={f.placeholder || ''}
+                          value={targetCfg[f.name] || ''}
+                          onChange={(e) => setTargetCfg((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                        />
+                      )}
                     </div>
                   ))}
 

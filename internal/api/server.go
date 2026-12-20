@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dev-creations/baoan.io/internal/agentvault"
 	"github.com/dev-creations/baoan.io/internal/auth"
@@ -25,9 +26,10 @@ type Server struct {
 	auth       *auth.Service
 	vault      *vault.Service
 	sync       *bsync.Service
-	agentVault *agentvault.Service
-	radar      *radar.Service
-	mux        *http.ServeMux
+	agentVault      *agentvault.Service
+	radar           *radar.Service
+	authRateLimiter *ipRateLimiter
+	mux             *http.ServeMux
 }
 
 func NewServer(
@@ -40,29 +42,30 @@ func NewServer(
 	rd *radar.Service,
 ) *Server {
 	s := &Server{
-		cfg:        cfg,
-		store:      st,
-		auth:       au,
-		vault:      va,
-		sync:       sy,
-		agentVault: av,
-		radar:      rd,
-		mux:        http.NewServeMux(),
+		cfg:             cfg,
+		store:           st,
+		auth:            au,
+		vault:           va,
+		sync:            sy,
+		agentVault:      av,
+		radar:           rd,
+		authRateLimiter: newIPRateLimiter(10, 5*time.Minute),
+		mux:             http.NewServeMux(),
 	}
 	s.routes()
 	return s
 }
 
 func (s *Server) Handler() http.Handler {
-	return s.corsMiddleware(s.mux)
+	return s.securityHeadersMiddleware(s.corsMiddleware(s.mux))
 }
 
 func (s *Server) routes() {
 	// Health & Public System Status
 	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
 	s.mux.HandleFunc("GET /api/v1/auth/status", s.handleAuthStatus)
-	s.mux.HandleFunc("POST /api/v1/auth/setup", s.handleSetup)
-	s.mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	s.mux.HandleFunc("POST /api/v1/auth/setup", s.authRateLimiter.Middleware(s.handleSetup))
+	s.mux.HandleFunc("POST /api/v1/auth/login", s.authRateLimiter.Middleware(s.handleLogin))
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /api/v1/auth/oidc/login", s.handleOIDCLogin)
 	s.mux.HandleFunc("GET /api/v1/auth/oidc/callback", s.handleOIDCCallback)
@@ -70,22 +73,32 @@ func (s *Server) routes() {
 	// Public Agent Vault Root CA download (needed by agent sandboxes to trust MITM proxy)
 	s.mux.HandleFunc("GET /api/v1/agent/ca.crt", s.handleAgentCACert)
 
-	// Public Radar Webhook Receivers (authenticated via HMAC / provider token)
+	// Public Radar Webhook Receivers (strictly verified via HMAC-SHA256 / provider token)
 	s.mux.HandleFunc("POST /api/v1/radar/webhooks/github/{sourceId}", s.handleGitHubWebhook)
 	s.mux.HandleFunc("POST /api/v1/radar/webhooks/gitlab/{sourceId}", s.handleGitLabWebhook)
 
 	// Authenticated API
 	authed := http.NewServeMux()
 	authed.HandleFunc("GET /api/v1/auth/me", s.handleMe)
+	authed.HandleFunc("POST /api/v1/auth/change-password", s.handleChangePassword)
 	authed.HandleFunc("GET /api/v1/overview", s.handleOverview)
 	authed.HandleFunc("GET /api/v1/audit", s.handleListAuditLogs)
 
-	// Projects & Environments
+	// Organization Users (Account & Team Management)
+	authed.HandleFunc("GET /api/v1/users", s.handleListUsers)
+	authed.HandleFunc("POST /api/v1/users", s.handleCreateUser)
+	authed.HandleFunc("PATCH /api/v1/users/{userId}", s.handleUpdateUser)
+	authed.HandleFunc("DELETE /api/v1/users/{userId}", s.handleDeleteUser)
+
+	// Projects, Environments & Project Members (RBAC)
 	authed.HandleFunc("GET /api/v1/projects", s.handleListProjects)
 	authed.HandleFunc("POST /api/v1/projects", s.handleCreateProject)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}", s.handleGetProject)
 	authed.HandleFunc("DELETE /api/v1/projects/{projectId}", s.handleDeleteProject)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/environments", s.handleCreateEnvironment)
+	authed.HandleFunc("GET /api/v1/projects/{projectId}/members", s.handleListProjectMembers)
+	authed.HandleFunc("POST /api/v1/projects/{projectId}/members", s.handleUpsertProjectMember)
+	authed.HandleFunc("DELETE /api/v1/projects/{projectId}/members/{userId}", s.handleRemoveProjectMember)
 
 	// Secrets (CRUD, Versions, Rollback, Bulk Import/Export)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/secrets", s.handleListSecrets)
@@ -142,15 +155,47 @@ func (s *Server) routes() {
 	s.mux.Handle("/", webui.Handler())
 }
 
+func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) isOriginAllowed(origin string) bool {
+	origin = strings.TrimRight(strings.TrimSpace(origin), "/")
+	if origin == "" {
+		return false
+	}
+	for _, allowed := range s.cfg.AllowedOrigins {
+		if strings.EqualFold(allowed, origin) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if origin := r.Header.Get("Origin"); origin != "" {
-			w.Header().Set("Access-Control-Allow-Origin", origin)
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
-			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		origin := r.Header.Get("Origin")
+		if origin != "" {
+			w.Header().Add("Vary", "Origin")
+			if s.isOriginAllowed(origin) {
+				w.Header().Set("Access-Control-Allow-Origin", origin)
+				w.Header().Set("Access-Control-Allow-Credentials", "true")
+				w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+			}
 		}
 		if r.Method == http.MethodOptions {
+			if origin != "" && !s.isOriginAllowed(origin) {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
@@ -344,6 +389,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
 	limit := 100
 	if l := r.URL.Query().Get("limit"); l != "" {
 		if v, err := strconv.Atoi(l); err == nil && v > 0 && v <= 500 {
@@ -351,6 +397,23 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+
+	if projectID != "" {
+		if p.Type == "service_token" && !p.CanAccessProject(projectID) {
+			writeErr(w, http.StatusForbidden, "token not authorized for project")
+			return
+		}
+		if p.Type == "user" {
+			role, err := s.auth.GetProjectRole(r.Context(), projectID, p.UserID, p.Role)
+			if err != nil || !auth.RoleSatisfies(role, "viewer") {
+				writeErr(w, http.StatusForbidden, "project access required")
+				return
+			}
+		}
+	} else if p.Type != "user" || p.Role != "admin" {
+		writeErr(w, http.StatusForbidden, "organization admin role required for global audit logs")
+		return
+	}
 
 	query := `
 		SELECT id, actor_type, actor_id, actor_label, action, resource_type, resource_id, project_id, metadata, ip_address, created_at
@@ -386,7 +449,7 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-func (s *Server) resolveProjectAccess(ctx context.Context, r *http.Request, scope string) (*store.Project, *auth.Principal, int, error) {
+func (s *Server) resolveProjectAccess(ctx context.Context, r *http.Request, scope, requiredRole string) (*store.Project, *auth.Principal, int, error) {
 	p := auth.FromContext(ctx)
 	if !p.HasScope(scope) {
 		return nil, p, http.StatusForbidden, fmt.Errorf("missing required scope: %s", scope)
@@ -397,6 +460,16 @@ func (s *Server) resolveProjectAccess(ctx context.Context, r *http.Request, scop
 	}
 	if !p.CanAccessProject(proj.ID) {
 		return nil, p, http.StatusForbidden, fmt.Errorf("token not authorized for project %s", proj.Slug)
+	}
+	if p.Type == "user" {
+		role, err := s.auth.GetProjectRole(ctx, proj.ID, p.UserID, p.Role)
+		if err != nil {
+			return nil, p, http.StatusInternalServerError, err
+		}
+		if !auth.RoleSatisfies(role, requiredRole) {
+			return nil, p, http.StatusForbidden, fmt.Errorf("insufficient project permissions (requires %s role)", requiredRole)
+		}
+		proj.ProjectRole = role
 	}
 	return proj, p, http.StatusOK, nil
 }

@@ -22,6 +22,7 @@ type Config struct {
 	AdminPassword             string
 	CookieSecure              bool
 	AgentAllowPrivateUpstream bool
+	AllowedOrigins            []string
 
 	// Optional OIDC SSO (always free, zero paywall)
 	OIDCIssuer       string
@@ -40,6 +41,7 @@ func Load() (*Config, error) {
 		AdminPassword:             os.Getenv("BAOAN_ADMIN_PASSWORD"),
 		CookieSecure:              getEnvBool("BAOAN_COOKIE_SECURE", false),
 		AgentAllowPrivateUpstream: getEnvBool("BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM", false),
+		AllowedOrigins:            parseCSV(os.Getenv("BAOAN_ALLOWED_ORIGINS")),
 		OIDCIssuer:                strings.TrimSpace(os.Getenv("BAOAN_OIDC_ISSUER")),
 		OIDCClientID:              strings.TrimSpace(os.Getenv("BAOAN_OIDC_CLIENT_ID")),
 		OIDCClientSecret:          strings.TrimSpace(os.Getenv("BAOAN_OIDC_CLIENT_SECRET")),
@@ -138,4 +140,14 @@ func getEnvBool(key string, fallback bool) bool {
 		return fallback
 	}
 	return b
+}
+
+func parseCSV(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if s := strings.TrimRight(strings.TrimSpace(part), "/"); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
 }

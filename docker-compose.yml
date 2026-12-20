@@ -36,6 +36,7 @@ services:
       BAOAN_DATA_DIR: "/data"
       BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM: "${BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM:-false}"
       BAOAN_COOKIE_SECURE: "${BAOAN_COOKIE_SECURE:-false}"
+      BAOAN_ALLOWED_ORIGINS: "${BAOAN_ALLOWED_ORIGINS:-}"
     volumes:
       - baoan_data:/data
 

@@ -21,7 +21,7 @@ func (s *Server) handleAgentCACert(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListAgentBundles(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -35,7 +35,7 @@ func (s *Server) handleListAgentBundles(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleCreateAgentBundle(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -71,7 +71,7 @@ func (s *Server) handleCreateAgentBundle(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleDeleteAgentBundle(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -86,7 +86,7 @@ func (s *Server) handleDeleteAgentBundle(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleListAgentSessions(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -100,7 +100,7 @@ func (s *Server) handleListAgentSessions(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -128,7 +128,7 @@ func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleRevokeAgentSession(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -143,7 +143,7 @@ func (s *Server) handleRevokeAgentSession(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleListAgentEvents(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -159,7 +159,7 @@ func (s *Server) handleListAgentEvents(w http.ResponseWriter, r *http.Request) {
 // handleTestAgentProxy executes a live request through the running Baoan Agent Vault MITM proxy
 // so users can verify secret injection, host-blocking, MCP filtering, and response redaction directly in the UI.
 func (s *Server) handleTestAgentProxy(w http.ResponseWriter, r *http.Request) {
-	_, _, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage")
+	_, _, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return

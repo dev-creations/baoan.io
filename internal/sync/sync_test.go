@@ -83,3 +83,75 @@ func TestWebhookAndDotenvFileProviders(t *testing.T) {
 		t.Fatalf("unexpected fetch remote: %v %v %v", fetched, known, err)
 	}
 }
+
+func TestCoolifyProviderLifecycle(t *testing.T) {
+	var bulkCalled, deleteCalled, restartCalled bool
+	var gotAuth string
+	var gotMultiline bool
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/applications/app-123/envs", func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[
+			{"uuid":"env-1","key":"OLD_KEY","value":"stale","is_preview":false},
+			{"uuid":"env-2","key":"DATABASE_URL","value":"old-db","is_preview":false},
+			{"uuid":"env-3","key":"PREVIEW_ONLY","value":"p","is_preview":true}
+		]`))
+	})
+	mux.HandleFunc("PATCH /api/v1/applications/app-123/envs/bulk", func(w http.ResponseWriter, r *http.Request) {
+		bulkCalled = true
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), `"is_multiline":true`) {
+			gotMultiline = true
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"message":"ok"}`))
+	})
+	mux.HandleFunc("DELETE /api/v1/applications/app-123/envs/env-1", func(w http.ResponseWriter, r *http.Request) {
+		deleteCalled = true
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("POST /api/v1/applications/app-123/restart", func(w http.ResponseWriter, r *http.Request) {
+		restartCalled = true
+		w.WriteHeader(http.StatusOK)
+	})
+
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	cp := &CoolifyProvider{}
+	connCfg := map[string]any{"base_url": srv.URL, "api_token": "coolify-secret-tok"}
+	targetCfg := map[string]any{
+		"resource_type":      "application",
+		"resource_uuid":      "app-123",
+		"is_preview":         "false",
+		"restart_after_sync": "true",
+	}
+
+	remote, known, err := cp.FetchRemote(context.Background(), connCfg, targetCfg)
+	if err != nil || !known {
+		t.Fatalf("fetch remote failed: %v", err)
+	}
+	if gotAuth != "Bearer coolify-secret-tok" {
+		t.Fatalf("unexpected auth header: %s", gotAuth)
+	}
+	if _, hasPreview := remote["PREVIEW_ONLY"]; hasPreview {
+		t.Fatal("preview env should be filtered out when is_preview=false")
+	}
+	if remote["OLD_KEY"] != "stale" {
+		t.Fatalf("expected OLD_KEY in remote map, got %v", remote)
+	}
+
+	source := map[string]string{
+		"DATABASE_URL": "postgres://new",
+		"PRIVATE_KEY":  "line1\nline2",
+	}
+	diff := ComputeDiff(source, remote, true, known)
+	if err := cp.Push(context.Background(), connCfg, targetCfg, source, diff, true); err != nil {
+		t.Fatalf("coolify push failed: %v", err)
+	}
+	if !bulkCalled || !deleteCalled || !restartCalled || !gotMultiline {
+		t.Fatalf("expected bulk=%v delete=%v restart=%v multiline=%v to all be true", bulkCalled, deleteCalled, restartCalled, gotMultiline)
+	}
+}

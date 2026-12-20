@@ -125,6 +125,11 @@ func SyncConfigAAD(projectID, connectionID string) []byte {
 	return []byte(fmt.Sprintf("baoan:sync-conn:%s:%s", projectID, connectionID))
 }
 
+// RadarWebhookAAD binds an encrypted Radar webhook secret to its project and source ID.
+func RadarWebhookAAD(projectID, sourceID string) []byte {
+	return []byte(fmt.Sprintf("baoan:radar-webhook:%s:%s", projectID, sourceID))
+}
+
 // HashPassword hashes a user password with Argon2id (64 MiB, 3 iterations, 1 thread).
 func HashPassword(password string) (string, error) {
 	if len(password) < 8 {

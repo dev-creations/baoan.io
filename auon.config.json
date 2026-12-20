@@ -1,0 +1,69 @@
+{
+  "schema_version": 2,
+  "storage": {
+    "dir": ".auon",
+    "auto_gitignore": true,
+    "logs_enabled": true,
+    "logs_dir": null
+  },
+  "plugins": {
+    "runtime": {
+      "adapter": "auto",
+      "modules": {}
+    },
+    "engines": [
+      {
+        "id": "auon-core",
+        "name": "Auon Core",
+        "kind": "auon-core",
+        "enabled": true
+      },
+      {
+        "id": "http-api",
+        "name": "HTTP / API Engine",
+        "kind": "http-api",
+        "enabled": true,
+        "mode": "live_http",
+        "base_url": "http://localhost:8080"
+      },
+      {
+        "id": "browser-e2e",
+        "name": "Browser Engine (Playwright)",
+        "kind": "browser",
+        "enabled": true,
+        "mode": "headless",
+        "browsers": ["chromium"],
+        "base_url": "http://localhost:8080",
+        "scope": "all_pages",
+        "include_stories": true,
+        "concurrency": 2
+      }
+    ],
+    "auth": {
+      "plugin": "custom-cookie",
+      "enabled": true,
+      "base_url": "http://localhost:8080",
+      "sign_in_path": "/api/v1/auth/login",
+      "session_path": "/api/v1/auth/me",
+      "sign_out_path": "/api/v1/auth/logout"
+    }
+  },
+  "accounts": [
+    {
+      "id": "guest",
+      "label": "Guest (Anonymous)",
+      "role": "guest",
+      "auth": "none",
+      "enabled": true
+    },
+    {
+      "id": "admin",
+      "label": "Baoan Admin",
+      "role": "admin",
+      "auth": "env",
+      "email_env": "BAOAN_ADMIN_EMAIL",
+      "password_env": "BAOAN_ADMIN_PASSWORD",
+      "enabled": true
+    }
+  ]
+}

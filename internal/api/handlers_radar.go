@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/subtle"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,7 +11,7 @@ import (
 )
 
 func (s *Server) handleListRadarSources(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -24,7 +25,7 @@ func (s *Server) handleListRadarSources(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleCreateRadarSource(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -53,7 +54,7 @@ func (s *Server) handleCreateRadarSource(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleDeleteRadarSource(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -68,7 +69,7 @@ func (s *Server) handleDeleteRadarSource(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleTriggerSourceScan(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -84,7 +85,7 @@ func (s *Server) handleTriggerSourceScan(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleListRadarRules(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -98,7 +99,7 @@ func (s *Server) handleListRadarRules(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateRadarRule(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -124,7 +125,7 @@ func (s *Server) handleCreateRadarRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteRadarRule(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -137,7 +138,7 @@ func (s *Server) handleDeleteRadarRule(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleInlineRadarScan(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -160,7 +161,7 @@ func (s *Server) handleInlineRadarScan(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleReportCLIFindings(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -181,7 +182,7 @@ func (s *Server) handleReportCLIFindings(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleListRadarFindings(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -195,7 +196,7 @@ func (s *Server) handleListRadarFindings(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleUpdateRadarFinding(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -218,14 +219,23 @@ func (s *Server) handleUpdateRadarFinding(w http.ResponseWriter, r *http.Request
 
 func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	srcID := r.PathValue("sourceId")
-	src, whHash, err := s.radar.GetSource(r.Context(), srcID)
+	src, whHash, rawSecret, err := s.radar.GetSource(r.Context(), srcID)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "source not found")
 		return
 	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 5<<20))
-	if tok := r.Header.Get("X-Baoan-Webhook-Token"); tok != "" && crypto.HashToken(tok) != whHash {
-		writeErr(w, http.StatusUnauthorized, "invalid webhook token")
+
+	sig := r.Header.Get("X-Hub-Signature-256")
+	tok := r.Header.Get("X-Baoan-Webhook-Token")
+	verified := false
+	if rawSecret != "" && sig != "" && radar.VerifyGitHubSignature(rawSecret, body, sig) {
+		verified = true
+	} else if tok != "" && subtle.ConstantTimeCompare([]byte(crypto.HashToken(tok)), []byte(whHash)) == 1 {
+		verified = true
+	}
+	if !verified {
+		writeErr(w, http.StatusUnauthorized, "missing or invalid GitHub webhook signature")
 		return
 	}
 
@@ -251,13 +261,22 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleGitLabWebhook(w http.ResponseWriter, r *http.Request) {
 	srcID := r.PathValue("sourceId")
-	src, whHash, err := s.radar.GetSource(r.Context(), srcID)
+	src, whHash, rawSecret, err := s.radar.GetSource(r.Context(), srcID)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, "source not found")
 		return
 	}
-	if tok := r.Header.Get("X-Gitlab-Token"); tok != "" && crypto.HashToken(tok) != whHash {
-		writeErr(w, http.StatusUnauthorized, "invalid gitlab webhook token")
+	tok := r.Header.Get("X-Gitlab-Token")
+	verified := false
+	if tok != "" {
+		if rawSecret != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(rawSecret)) == 1 {
+			verified = true
+		} else if subtle.ConstantTimeCompare([]byte(crypto.HashToken(tok)), []byte(whHash)) == 1 {
+			verified = true
+		}
+	}
+	if !verified {
+		writeErr(w, http.StatusUnauthorized, "missing or invalid GitLab webhook token")
 		return
 	}
 	if src.RepoURL != "" {

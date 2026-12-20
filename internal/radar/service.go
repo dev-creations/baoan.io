@@ -16,11 +16,12 @@ import (
 )
 
 type Service struct {
-	store *store.Store
+	store  *store.Store
+	cipher *crypto.Cipher
 }
 
-func NewService(st *store.Store) *Service {
-	return &Service{store: st}
+func NewService(st *store.Store, c *crypto.Cipher) *Service {
+	return &Service{store: st, cipher: c}
 }
 
 func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, repoURL, branch string) (*store.RadarSource, string, error) {
@@ -46,11 +47,18 @@ func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, r
 		Branch:    strings.TrimSpace(branch),
 		Enabled:   true,
 	}
+	var encSecret, nonce []byte
+	if s.cipher != nil {
+		encSecret, nonce, err = s.cipher.EncryptWithMaster([]byte(webhookSecret), crypto.RadarWebhookAAD(projectID, src.ID))
+		if err != nil {
+			return nil, "", err
+		}
+	}
 	err = s.store.Pool.QueryRow(ctx, `
-		INSERT INTO radar_sources(id, project_id, name, provider, repo_url, branch, webhook_secret_hash, enabled)
-		VALUES($1,$2,$3,$4,$5,$6,$7,TRUE)
+		INSERT INTO radar_sources(id, project_id, name, provider, repo_url, branch, webhook_secret_hash, encrypted_webhook_secret, webhook_secret_nonce, enabled)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,TRUE)
 		RETURNING created_at
-	`, src.ID, src.ProjectID, src.Name, src.Provider, src.RepoURL, src.Branch, whHash).Scan(&src.CreatedAt)
+	`, src.ID, src.ProjectID, src.Name, src.Provider, src.RepoURL, src.Branch, whHash, encSecret, nonce).Scan(&src.CreatedAt)
 	if err != nil {
 		return nil, "", err
 	}
@@ -82,20 +90,28 @@ func (s *Service) DeleteSource(ctx context.Context, projectID, sourceID string) 
 	return err
 }
 
-func (s *Service) GetSource(ctx context.Context, sourceID string) (*store.RadarSource, string, error) {
+func (s *Service) GetSource(ctx context.Context, sourceID string) (*store.RadarSource, string, string, error) {
 	var src store.RadarSource
 	var whHash string
+	var encSecret, nonce []byte
 	err := s.store.Pool.QueryRow(ctx, `
-		SELECT id, project_id, name, provider, repo_url, branch, enabled, last_scanned_at, created_at, webhook_secret_hash
+		SELECT id, project_id, name, provider, repo_url, branch, enabled, last_scanned_at, created_at,
+		       webhook_secret_hash, encrypted_webhook_secret, webhook_secret_nonce
 		FROM radar_sources WHERE id = $1
-	`, sourceID).Scan(&src.ID, &src.ProjectID, &src.Name, &src.Provider, &src.RepoURL, &src.Branch, &src.Enabled, &src.LastScannedAt, &src.CreatedAt, &whHash)
+	`, sourceID).Scan(&src.ID, &src.ProjectID, &src.Name, &src.Provider, &src.RepoURL, &src.Branch, &src.Enabled, &src.LastScannedAt, &src.CreatedAt, &whHash, &encSecret, &nonce)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, "", errors.New("radar source not found")
+		return nil, "", "", errors.New("radar source not found")
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
-	return &src, whHash, nil
+	var rawSecret string
+	if s.cipher != nil && len(encSecret) > 0 && len(nonce) > 0 {
+		if pt, derr := s.cipher.DecryptWithMaster(encSecret, nonce, crypto.RadarWebhookAAD(src.ProjectID, src.ID)); derr == nil {
+			rawSecret = string(pt)
+		}
+	}
+	return &src, whHash, rawSecret, nil
 }
 
 func (s *Service) ListRules(ctx context.Context, projectID string) ([]store.RadarRule, error) {
@@ -194,7 +210,7 @@ func (s *Service) ScanContent(ctx context.Context, projectID string, sourceID *s
 
 // ScanSource clones and scans a configured Git repository source.
 func (s *Service) ScanSource(ctx context.Context, sourceID string) ([]Match, error) {
-	src, _, err := s.GetSource(ctx, sourceID)
+	src, _, _, err := s.GetSource(ctx, sourceID)
 	if err != nil {
 		return nil, err
 	}

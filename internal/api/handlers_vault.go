@@ -8,12 +8,12 @@ import (
 )
 
 func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
-	projects, err := s.vault.ListProjects(r.Context())
+	p := auth.FromContext(r.Context())
+	projects, err := s.vault.ListProjects(r.Context(), p.UserID, p.Role)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	p := auth.FromContext(r.Context())
 	if p.Type == "service_token" {
 		filtered := projects[:0]
 		for _, pr := range projects {
@@ -51,7 +51,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -60,7 +60,7 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -78,7 +78,7 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -101,7 +101,7 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleListSecrets(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -132,7 +132,7 @@ func (s *Server) handleListSecrets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpsertSecret(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -176,7 +176,7 @@ func (s *Server) handleUpsertSecret(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteSecret(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -191,7 +191,7 @@ func (s *Server) handleDeleteSecret(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListSecretVersions(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -205,7 +205,7 @@ func (s *Server) handleListSecretVersions(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleRollbackSecret(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -231,7 +231,7 @@ func (s *Server) handleRollbackSecret(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleImportSecrets(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -269,7 +269,7 @@ func (s *Server) handleImportSecrets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleExportSecrets(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -309,7 +309,7 @@ func (s *Server) handleExportSecrets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListServiceTokens(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "*")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "*", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -323,7 +323,7 @@ func (s *Server) handleListServiceTokens(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleCreateServiceToken(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -348,7 +348,7 @@ func (s *Server) handleCreateServiceToken(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleRevokeServiceToken(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return

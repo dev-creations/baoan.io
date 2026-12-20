@@ -24,10 +24,29 @@ export interface Project {
   name: string
   description: string
   key_version: number
+  project_role?: string
   environments: Environment[]
   secret_count: number
   sync_count: number
   open_finding_count: number
+  created_at: string
+}
+
+export interface UserAccount {
+  id: string
+  email: string
+  name: string
+  role: string
+  created_at: string
+}
+
+export interface ProjectMember {
+  project_id: string
+  user_id: string
+  email: string
+  name: string
+  global_role: string
+  role: string
   created_at: string
 }
 
@@ -52,12 +71,23 @@ export interface SecretVersion {
   created_at: string
 }
 
+export interface SyncFieldSpec {
+  name: string
+  label: string
+  type: string
+  required: boolean
+  placeholder?: string
+  secret?: boolean
+  default?: string
+  options?: { value: string; label: string }[]
+}
+
 export interface SyncProviderMeta {
   id: string
   name: string
   description: string
-  connection_fields: { name: string; label: string; type: string; required: boolean; placeholder?: string; secret?: boolean }[]
-  target_fields: { name: string; label: string; type: string; required: boolean; placeholder?: string }[]
+  connection_fields: SyncFieldSpec[]
+  target_fields: SyncFieldSpec[]
   supports_fetch: boolean
 }
 
@@ -246,8 +276,23 @@ export const api = {
   login: (body: { email: string; password: string }) =>
     req<{ user: { email: string; name: string } }>('/api/v1/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   logout: () => req('/api/v1/auth/logout', { method: 'POST' }),
-  me: () => req<{ Email: string; Name: string; Role: string }>('/api/v1/auth/me'),
+  me: () => req<{ UserID: string; Email: string; Name: string; Role: string }>('/api/v1/auth/me'),
+  changePassword: (body: { current_password: string; new_password: string }) =>
+    req<{ ok: boolean }>('/api/v1/auth/change-password', { method: 'POST', body: JSON.stringify(body) }),
   overview: () => req<OverviewStats>('/api/v1/overview'),
+
+  listUsers: () => req<UserAccount[]>('/api/v1/users'),
+  createUser: (body: { email: string; name: string; password: string; role: string }) =>
+    req<UserAccount>('/api/v1/users', { method: 'POST', body: JSON.stringify(body) }),
+  updateUserRole: (userId: string, role: string) =>
+    req<{ role: string }>(`/api/v1/users/${userId}`, { method: 'PATCH', body: JSON.stringify({ role }) }),
+  deleteUser: (userId: string) => req(`/api/v1/users/${userId}`, { method: 'DELETE' }),
+
+  listProjectMembers: (projectId: string) => req<ProjectMember[]>(`/api/v1/projects/${projectId}/members`),
+  upsertProjectMember: (projectId: string, body: { email?: string; user_id?: string; role: string }) =>
+    req<ProjectMember>(`/api/v1/projects/${projectId}/members`, { method: 'POST', body: JSON.stringify(body) }),
+  removeProjectMember: (projectId: string, userId: string) =>
+    req(`/api/v1/projects/${projectId}/members/${userId}`, { method: 'DELETE' }),
 
   listProjects: () => req<Project[]>('/api/v1/projects'),
   createProject: (body: { name: string; slug?: string; description?: string }) =>

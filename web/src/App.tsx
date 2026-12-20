@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import {
   Bot,
   FolderPlus,
+  Key,
   KeyRound,
   Lock,
   LogOut,
@@ -11,6 +12,7 @@ import {
   RefreshCw,
   Shield,
   SlidersHorizontal,
+  Users,
   X,
 } from 'lucide-react'
 import { api, OverviewStats, Project } from './api'
@@ -19,16 +21,26 @@ import { SyncsView } from './views/SyncsView'
 import { AgentVaultView } from './views/AgentVaultView'
 import { RadarView } from './views/RadarView'
 import { TokensAuditView } from './views/TokensAuditView'
+import { TeamView } from './views/TeamView'
 
-type Section = 'vault' | 'syncs' | 'agent' | 'radar' | 'access'
+type Section = 'vault' | 'syncs' | 'agent' | 'radar' | 'access' | 'team'
 
 export default function App() {
   const [booting, setBooting] = useState(true)
   const [needsSetup, setNeedsSetup] = useState(false)
   const [authed, setAuthed] = useState(false)
   const [oidcEnabled, setOidcEnabled] = useState(false)
+  const [userId, setUserId] = useState('')
   const [userName, setUserName] = useState('')
   const [userEmail, setUserEmail] = useState('')
+  const [userRole, setUserRole] = useState('member')
+
+  // Password change dialog
+  const [showChangePw, setShowChangePw] = useState(false)
+  const [curPw, setCurPw] = useState('')
+  const [newPw, setNewPw] = useState('')
+  const [pwMsg, setPwMsg] = useState('')
+  const [pwErr, setPwErr] = useState('')
 
   // Auth form
   const [email, setEmail] = useState('')
@@ -67,8 +79,10 @@ export default function App() {
 
   const loadWorkspace = async () => {
     const [me, ov, projs] = await Promise.all([api.me(), api.overview(), api.listProjects()])
+    setUserId(me.UserID || '')
     setUserName(me.Name || '')
     setUserEmail(me.Email || '')
+    setUserRole(me.Role || 'member')
     setOverview(ov)
     setProjects(projs)
     setSelectedProjectId((prev) => (prev && projs.some((p) => p.id === prev) ? prev : projs[0]?.id || ''))
@@ -111,6 +125,20 @@ export default function App() {
       setSection('vault')
     } catch (err) {
       setProjErr((err as Error).message)
+    }
+  }
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setPwErr('')
+    setPwMsg('')
+    try {
+      await api.changePassword({ current_password: curPw, new_password: newPw })
+      setCurPw('')
+      setNewPw('')
+      setPwMsg('Password updated. All other active sessions have been signed out.')
+    } catch (err) {
+      setPwErr((err as Error).message)
     }
   }
 
@@ -257,6 +285,20 @@ export default function App() {
             <button className={`nav-btn ${section === 'access' ? 'active' : ''}`} onClick={() => navigate('access')}>
               <span className="nav-btn-left"><SlidersHorizontal size={15} /> Access &amp; Audit</span>
             </button>
+            {userRole === 'admin' && (
+              <button className={`nav-btn ${section === 'team' ? 'active' : ''}`} onClick={() => navigate('team')}>
+                <span className="nav-btn-left"><Users size={15} /> Team</span>
+              </button>
+            )}
+          </nav>
+        )}
+
+        {!activeProject && userRole === 'admin' && (
+          <nav className="nav" aria-label="Organization navigation">
+            <div className="nav-group-label">Administration</div>
+            <button className={`nav-btn ${section === 'team' ? 'active' : ''}`} onClick={() => navigate('team')}>
+              <span className="nav-btn-left"><Users size={15} /> Team</span>
+            </button>
           </nav>
         )}
 
@@ -265,22 +307,35 @@ export default function App() {
             <span className="user-name">{userName || userEmail}</span>
             {userName && <span className="user-email">{userEmail}</span>}
           </div>
-          <button
-            className="btn btn-ghost btn-icon-sm"
-            title="Sign out"
-            onClick={async () => {
-              await api.logout()
-              setAuthed(false)
-            }}
-          >
-            <LogOut size={14} />
-          </button>
+          <div className="row" style={{ gap: 2, flexWrap: 'nowrap' }}>
+            <button
+              className="btn btn-ghost btn-icon-sm"
+              title="Change password"
+              aria-label="Change password"
+              onClick={() => { setPwErr(''); setPwMsg(''); setCurPw(''); setNewPw(''); setShowChangePw(true) }}
+            >
+              <Key size={14} />
+            </button>
+            <button
+              className="btn btn-ghost btn-icon-sm"
+              title="Sign out"
+              aria-label="Sign out"
+              onClick={async () => {
+                await api.logout()
+                setAuthed(false)
+              }}
+            >
+              <LogOut size={14} />
+            </button>
+          </div>
         </div>
       </aside>
 
       <main className="main">
         <div className="container">
-          {!activeProject ? (
+          {section === 'team' && userRole === 'admin' ? (
+            <TeamView currentUserId={userId} />
+          ) : !activeProject ? (
             <div className="card" style={{ marginTop: 32 }}>
               <div className="empty" style={{ padding: '72px 24px' }}>
                 <div className="empty-icon"><FolderPlus size={18} /></div>
@@ -312,6 +367,37 @@ export default function App() {
           )}
         </div>
       </main>
+
+      {showChangePw && (
+        <div className="dialog-overlay" onClick={() => setShowChangePw(false)}>
+          <div className="dialog" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-title">Change password</div>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowChangePw(false)}>
+                <X size={15} />
+              </button>
+            </div>
+            <form onSubmit={handleChangePassword}>
+              <div className="card-body form-stack">
+                {pwErr && <div className="alert err" style={{ marginBottom: 0 }}>{pwErr}</div>}
+                {pwMsg && <div className="alert ok" style={{ marginBottom: 0 }}>{pwMsg}</div>}
+                <div className="field">
+                  <label className="label">Current password</label>
+                  <input className="input" type="password" required autoFocus value={curPw} onChange={(e) => setCurPw(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label className="label">New password</label>
+                  <input className="input" type="password" required minLength={8} placeholder="At least 8 characters" value={newPw} onChange={(e) => setNewPw(e.target.value)} />
+                </div>
+              </div>
+              <div className="drawer-foot">
+                <button type="button" className="btn" onClick={() => setShowChangePw(false)}>Close</button>
+                <button type="submit" className="btn btn-primary">Update password</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {showNewProj && (
         <div className="dialog-overlay" onClick={() => setShowNewProj(false)}>

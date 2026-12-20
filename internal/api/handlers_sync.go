@@ -7,7 +7,7 @@ func (s *Server) handleListSyncProviders(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleListSyncConnections(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -21,7 +21,7 @@ func (s *Server) handleListSyncConnections(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleCreateSyncConnection(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -45,7 +45,7 @@ func (s *Server) handleCreateSyncConnection(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleDeleteSyncConnection(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -60,7 +60,7 @@ func (s *Server) handleDeleteSyncConnection(w http.ResponseWriter, r *http.Reque
 }
 
 func (s *Server) handleListSyncs(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -74,7 +74,7 @@ func (s *Server) handleListSyncs(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateSync(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -107,7 +107,7 @@ func (s *Server) handleCreateSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteSync(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -122,7 +122,7 @@ func (s *Server) handleDeleteSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDiffSync(w http.ResponseWriter, r *http.Request) {
-	_, _, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage")
+	_, _, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -136,7 +136,7 @@ func (s *Server) handleDiffSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRunSync(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -152,7 +152,7 @@ func (s *Server) handleRunSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListSyncRuns(w http.ResponseWriter, r *http.Request) {
-	_, _, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage")
+	_, _, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return

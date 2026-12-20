@@ -59,7 +59,7 @@ func main() {
 
 	vaultSvc := vault.NewService(st, cipher)
 	syncSvc := bsync.NewService(st, cipher, vaultSvc)
-	radarSvc := radar.NewService(st)
+	radarSvc := radar.NewService(st, cipher)
 	agentSvc, err := agentvault.NewService(st, vaultSvc, cfg.DataDir, cfg.AgentAllowPrivateUpstream)
 	if err != nil {
 		slog.Error("failed to initialize Agent Vault", "err", err)

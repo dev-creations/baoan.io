@@ -1,0 +1,182 @@
+package api
+
+import (
+	"net/http"
+	"strings"
+
+	"github.com/dev-creations/baoan.io/internal/auth"
+)
+
+func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only user sessions can change passwords")
+		return
+	}
+	var req struct {
+		CurrentPassword string `json:"current_password"`
+		NewPassword     string `json:"new_password"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	var keepToken string
+	if c, err := r.Cookie(auth.SessionCookieName); err == nil {
+		keepToken = c.Value
+	} else if authz := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(authz, "Bearer bn_sess_") {
+		keepToken = strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
+	}
+
+	if err := s.auth.ChangePassword(r.Context(), p.UserID, req.CurrentPassword, req.NewPassword, keepToken); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "auth.password.change", "user", p.UserID, nil, nil, p.IPAddress)
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only user sessions can view users")
+		return
+	}
+	users, err := s.auth.ListUsers(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, users)
+}
+
+func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if p.Type != "user" || p.Role != "admin" {
+		writeErr(w, http.StatusForbidden, "organization admin role required")
+		return
+	}
+	var req struct {
+		Email    string `json:"email"`
+		Name     string `json:"name"`
+		Password string `json:"password"`
+		Role     string `json:"role"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if len(req.Password) < 8 {
+		writeErr(w, http.StatusBadRequest, "password must be at least 8 characters")
+		return
+	}
+	u, err := s.auth.CreateUser(r.Context(), req.Email, req.Name, req.Password, req.Role, nil)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "user.create", "user", u.ID, nil, map[string]any{"email": u.Email, "role": u.Role}, p.IPAddress)
+	writeJSON(w, http.StatusCreated, u)
+}
+
+func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if p.Type != "user" || p.Role != "admin" {
+		writeErr(w, http.StatusForbidden, "organization admin role required")
+		return
+	}
+	var req struct {
+		Role string `json:"role"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	uid := r.PathValue("userId")
+	if err := s.auth.UpdateUserRole(r.Context(), uid, req.Role); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "user.role.update", "user", uid, nil, map[string]any{"role": req.Role}, p.IPAddress)
+	writeJSON(w, http.StatusOK, map[string]string{"role": req.Role})
+}
+
+func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if p.Type != "user" || p.Role != "admin" {
+		writeErr(w, http.StatusForbidden, "organization admin role required")
+		return
+	}
+	uid := r.PathValue("userId")
+	if err := s.auth.DeleteUser(r.Context(), uid, p.UserID); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "user.delete", "user", uid, nil, nil, p.IPAddress)
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleListProjectMembers(w http.ResponseWriter, r *http.Request) {
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read", "viewer")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	members, err := s.auth.ListProjectMembers(r.Context(), proj.ID)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, members)
+}
+
+func (s *Server) handleUpsertProjectMember(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*", "admin")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only users can manage project members")
+		return
+	}
+	var req struct {
+		Email  string `json:"email"`
+		UserID string `json:"user_id"`
+		Role   string `json:"role"`
+	}
+	if err := decodeJSON(r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	target := strings.TrimSpace(req.UserID)
+	if target == "" {
+		target = strings.TrimSpace(req.Email)
+	}
+	m, err := s.auth.UpsertProjectMember(r.Context(), proj.ID, target, req.Role)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "project.member.upsert", "project_member", m.UserID, &proj.ID, map[string]any{"email": m.Email, "role": m.Role}, p.IPAddress)
+	writeJSON(w, http.StatusOK, m)
+}
+
+func (s *Server) handleRemoveProjectMember(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*", "admin")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only users can manage project members")
+		return
+	}
+	uid := r.PathValue("userId")
+	if err := s.auth.RemoveProjectMember(r.Context(), proj.ID, uid); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "project.member.remove", "project_member", uid, &proj.ID, nil, p.IPAddress)
+	writeJSON(w, http.StatusOK, map[string]bool{"removed": true})
+}

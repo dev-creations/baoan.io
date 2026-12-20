@@ -27,12 +27,13 @@ import (
 
 func DefaultRegistry() map[string]Provider {
 	providers := []Provider{
-		&WebhookProvider{},
-		&DotenvFileProvider{},
+		&CoolifyProvider{},
 		&GitHubActionsProvider{},
 		&CloudflareWorkersProvider{},
 		&VercelProvider{},
 		&KubernetesProvider{},
+		&WebhookProvider{},
+		&DotenvFileProvider{},
 	}
 	reg := make(map[string]Provider, len(providers))
 	for _, p := range providers {

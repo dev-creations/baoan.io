@@ -138,15 +138,34 @@ func (s *Service) CreateProject(ctx context.Context, name, slug, description, cr
 	return p, nil
 }
 
-func (s *Service) ListProjects(ctx context.Context) ([]store.Project, error) {
-	rows, err := s.store.Pool.Query(ctx, `
-		SELECT p.id, p.slug, p.name, p.description, p.key_version, p.created_at, p.updated_at,
-		       (SELECT COUNT(*) FROM secrets sec WHERE sec.project_id = p.id) AS secret_count,
-		       (SELECT COUNT(*) FROM secret_syncs sy WHERE sy.project_id = p.id) AS sync_count,
-		       (SELECT COUNT(*) FROM radar_findings rf WHERE rf.project_id = p.id AND rf.status = 'open') AS finding_count
-		FROM projects p
-		ORDER BY p.created_at ASC
-	`)
+func (s *Service) ListProjects(ctx context.Context, userID, globalRole string) ([]store.Project, error) {
+	var (
+		query string
+		args  []any
+	)
+	if globalRole == "admin" || userID == "" {
+		query = `
+			SELECT p.id, p.slug, p.name, p.description, p.key_version, 'admin' AS project_role, p.created_at, p.updated_at,
+			       (SELECT COUNT(*) FROM secrets sec WHERE sec.project_id = p.id) AS secret_count,
+			       (SELECT COUNT(*) FROM secret_syncs sy WHERE sy.project_id = p.id) AS sync_count,
+			       (SELECT COUNT(*) FROM radar_findings rf WHERE rf.project_id = p.id AND rf.status = 'open') AS finding_count
+			FROM projects p
+			ORDER BY p.created_at ASC
+		`
+	} else {
+		query = `
+			SELECT p.id, p.slug, p.name, p.description, p.key_version, pm.role AS project_role, p.created_at, p.updated_at,
+			       (SELECT COUNT(*) FROM secrets sec WHERE sec.project_id = p.id) AS secret_count,
+			       (SELECT COUNT(*) FROM secret_syncs sy WHERE sy.project_id = p.id) AS sync_count,
+			       (SELECT COUNT(*) FROM radar_findings rf WHERE rf.project_id = p.id AND rf.status = 'open') AS finding_count
+			FROM projects p
+			JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = $1
+			ORDER BY p.created_at ASC
+		`
+		args = []any{userID}
+	}
+
+	rows, err := s.store.Pool.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +174,7 @@ func (s *Service) ListProjects(ctx context.Context) ([]store.Project, error) {
 	projects := []store.Project{}
 	for rows.Next() {
 		var p store.Project
-		if err := rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Description, &p.KeyVersion, &p.CreatedAt, &p.UpdatedAt, &p.SecretCount, &p.SyncCount, &p.FindingCount); err != nil {
+		if err := rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Description, &p.KeyVersion, &p.ProjectRole, &p.CreatedAt, &p.UpdatedAt, &p.SecretCount, &p.SyncCount, &p.FindingCount); err != nil {
 			return nil, err
 		}
 		envs, err := s.ListEnvironments(ctx, p.ID)

@@ -23,12 +23,23 @@ type Project struct {
 	EncryptedDEK []byte        `json:"-"`
 	DEKNonce     []byte        `json:"-"`
 	KeyVersion   int           `json:"key_version"`
+	ProjectRole  string        `json:"project_role,omitempty"`
 	CreatedAt    time.Time     `json:"created_at"`
 	UpdatedAt    time.Time     `json:"updated_at"`
 	Environments []Environment `json:"environments,omitempty"`
 	SecretCount  int           `json:"secret_count,omitempty"`
 	SyncCount    int           `json:"sync_count,omitempty"`
 	FindingCount int           `json:"open_finding_count,omitempty"`
+}
+
+type ProjectMember struct {
+	ProjectID  string    `json:"project_id"`
+	UserID     string    `json:"user_id"`
+	Email      string    `json:"email"`
+	Name       string    `json:"name"`
+	GlobalRole string    `json:"global_role"`
+	Role       string    `json:"role"` // admin | editor | viewer
+	CreatedAt  time.Time `json:"created_at"`
 }
 
 type Environment struct {

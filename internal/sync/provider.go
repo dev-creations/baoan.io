@@ -5,13 +5,20 @@ import (
 	"sort"
 )
 
+type SelectOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
 type FieldSpec struct {
-	Name        string `json:"name"`
-	Label       string `json:"label"`
-	Type        string `json:"type"` // text | password | url | select
-	Required    bool   `json:"required"`
-	Placeholder string `json:"placeholder,omitempty"`
-	Secret      bool   `json:"secret,omitempty"`
+	Name        string         `json:"name"`
+	Label       string         `json:"label"`
+	Type        string         `json:"type"` // text | password | url | select
+	Required    bool           `json:"required"`
+	Placeholder string         `json:"placeholder,omitempty"`
+	Secret      bool           `json:"secret,omitempty"`
+	Options     []SelectOption `json:"options,omitempty"`
+	Default     string         `json:"default,omitempty"`
 }
 
 type ProviderMeta struct {
