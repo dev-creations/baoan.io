@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.1](https://github.com/dev-creations/baoan.io/compare/v0.4.0...v0.4.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* dockerfile deployments, update dependencies ([f7b3d1b](https://github.com/dev-creations/baoan.io/commit/f7b3d1bbfb71ce6ddc08953f00e10d655c3a6525))
+
 ## [0.4.0](https://github.com/dev-creations/baoan.io/compare/v0.3.0...v0.4.0) (2026-12-20)
 
 
