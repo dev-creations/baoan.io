@@ -143,7 +143,7 @@ func (s *Service) ListProjects(ctx context.Context, userID, globalRole string) (
 		query string
 		args  []any
 	)
-	if globalRole == "admin" || userID == "" {
+	if globalRole == "admin" {
 		query = `
 			SELECT p.id, p.slug, p.name, p.description, p.key_version, 'admin' AS project_role, p.created_at, p.updated_at,
 			       (SELECT COUNT(*) FROM secrets sec WHERE sec.project_id = p.id) AS secret_count,
@@ -153,6 +153,9 @@ func (s *Service) ListProjects(ctx context.Context, userID, globalRole string) (
 			ORDER BY p.created_at ASC
 		`
 	} else {
+		if strings.TrimSpace(userID) == "" {
+			return []store.Project{}, nil
+		}
 		query = `
 			SELECT p.id, p.slug, p.name, p.description, p.key_version, pm.role AS project_role, p.created_at, p.updated_at,
 			       (SELECT COUNT(*) FROM secrets sec WHERE sec.project_id = p.id) AS secret_count,
@@ -440,6 +443,49 @@ func (s *Service) GetSecretsMap(ctx context.Context, projectID, envID, folderPat
 		m[sec.Key] = sec.Value
 	}
 	return m, nil
+}
+
+// ListProjectsForToken returns strictly the single project bound to a service token.
+func (s *Service) ListProjectsForToken(ctx context.Context, projectID string) ([]store.Project, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return []store.Project{}, nil
+	}
+	var p store.Project
+	err := s.store.Pool.QueryRow(ctx, `
+		SELECT p.id, p.slug, p.name, p.description, p.key_version, '' AS project_role, p.created_at, p.updated_at,
+		       (SELECT COUNT(*) FROM secrets sec WHERE sec.project_id = p.id) AS secret_count,
+		       (SELECT COUNT(*) FROM secret_syncs sy WHERE sy.project_id = p.id) AS sync_count,
+		       (SELECT COUNT(*) FROM radar_findings rf WHERE rf.project_id = p.id AND rf.status = 'open') AS finding_count
+		FROM projects p
+		WHERE p.id = $1
+	`, projectID).Scan(&p.ID, &p.Slug, &p.Name, &p.Description, &p.KeyVersion, &p.ProjectRole, &p.CreatedAt, &p.UpdatedAt, &p.SecretCount, &p.SyncCount, &p.FindingCount)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return []store.Project{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	envs, err := s.ListEnvironments(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	p.Environments = envs
+	return []store.Project{p}, nil
+}
+
+// GetSecretEnvSlug returns the environment slug owning secretID within projectID.
+func (s *Service) GetSecretEnvSlug(ctx context.Context, projectID, secretID string) (string, error) {
+	var slug string
+	err := s.store.Pool.QueryRow(ctx, `
+		SELECT e.slug
+		FROM secrets s
+		JOIN environments e ON e.id = s.environment_id
+		WHERE s.id = $1 AND s.project_id = $2
+	`, secretID, projectID).Scan(&slug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", errors.New("secret not found")
+	}
+	return slug, err
 }
 
 func (s *Service) DeleteSecret(ctx context.Context, projectID, secretID string) error {

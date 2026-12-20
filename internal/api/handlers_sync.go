@@ -31,7 +31,7 @@ func (s *Server) handleCreateSyncConnection(w http.ResponseWriter, r *http.Reque
 		Provider string         `json:"provider"`
 		Config   map[string]any `json:"config"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -88,13 +88,17 @@ func (s *Server) handleCreateSync(w http.ResponseWriter, r *http.Request) {
 		AutoSync      bool           `json:"auto_sync"`
 		DeleteRemoved bool           `json:"delete_removed"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.Env)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if !p.CanAccessEnv(env.Slug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
 		return
 	}
 	sy, err := s.sync.CreateSync(r.Context(), proj.ID, env.ID, req.FolderPath, req.ConnectionID, req.Name, req.TargetConfig, req.AutoSync, req.DeleteRemoved)
@@ -122,12 +126,12 @@ func (s *Server) handleDeleteSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDiffSync(w http.ResponseWriter, r *http.Request) {
-	_, _, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "viewer")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
 	}
-	diff, known, err := s.sync.DiffSync(r.Context(), r.PathValue("syncId"))
+	diff, known, err := s.sync.DiffSync(r.Context(), proj.ID, r.PathValue("syncId"))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -142,7 +146,11 @@ func (s *Server) handleRunSync(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	syncID := r.PathValue("syncId")
-	run, runErr := s.sync.RunSync(r.Context(), syncID, "manual")
+	run, runErr := s.sync.RunSyncForProject(r.Context(), proj.ID, syncID, "manual")
+	if run == nil {
+		writeErr(w, http.StatusNotFound, runErr.Error())
+		return
+	}
 	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "sync.run", "secret_sync", syncID, &proj.ID, map[string]any{"status": run.Status}, p.IPAddress)
 	if runErr != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]any{"run": run, "error": runErr.Error()})
@@ -152,12 +160,12 @@ func (s *Server) handleRunSync(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListSyncRuns(w http.ResponseWriter, r *http.Request) {
-	_, _, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "viewer")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
 	}
-	runs, err := s.sync.ListSyncRuns(r.Context(), r.PathValue("syncId"), 25)
+	runs, err := s.sync.ListSyncRuns(r.Context(), proj.ID, r.PathValue("syncId"), 25)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

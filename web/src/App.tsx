@@ -357,6 +357,7 @@ export default function App() {
               {section === 'access' && (
                 <TokensAuditView
                   project={activeProject}
+                  isOrgAdmin={userRole === 'admin'}
                   onProjectDeleted={async () => {
                     await loadWorkspace()
                     setSection('vault')

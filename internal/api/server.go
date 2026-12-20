@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -49,7 +51,7 @@ func NewServer(
 		sync:            sy,
 		agentVault:      av,
 		radar:           rd,
-		authRateLimiter: newIPRateLimiter(10, 5*time.Minute),
+		authRateLimiter: newIPRateLimiter(10, 5*time.Minute, cfg.TrustedProxies...),
 		mux:             http.NewServeMux(),
 	}
 	s.routes()
@@ -162,6 +164,13 @@ func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		w.Header().Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'")
+		if s.cfg != nil && s.cfg.CookieSecure {
+			w.Header().Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+		}
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("Pragma", "no-cache")
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -213,7 +222,17 @@ func writeErr(w http.ResponseWriter, code int, msg string) {
 	writeJSON(w, code, map[string]string{"error": msg})
 }
 
-func decodeJSON(r *http.Request, dst any) error {
+const (
+	defaultMaxBodyBytes int64 = 2 << 20 // 2 MiB
+	largeMaxBodyBytes   int64 = 5 << 20 // 5 MiB for bulk imports & inline scans
+)
+
+func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	return decodeJSONLimit(w, r, dst, defaultMaxBodyBytes)
+}
+
+func decodeJSONLimit(w http.ResponseWriter, r *http.Request, dst any, maxBytes int64) error {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 	dec := json.NewDecoder(r.Body)
 	return dec.Decode(dst)
 }
@@ -248,25 +267,20 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
-	needs, err := s.auth.NeedsSetup(r.Context())
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	if !needs {
-		writeErr(w, http.StatusConflict, "initial setup already completed")
-		return
-	}
 	var req struct {
 		Email    string `json:"email"`
 		Name     string `json:"name"`
 		Password string `json:"password"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	u, err := s.auth.CreateUser(r.Context(), req.Email, req.Name, req.Password, "admin", nil)
+	u, err := s.auth.SetupInitialAdmin(r.Context(), req.Email, req.Name, req.Password)
+	if errors.Is(err, auth.ErrSetupCompleted) {
+		writeErr(w, http.StatusConflict, err.Error())
+		return
+	}
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -277,8 +291,8 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auth.SetSessionCookie(w, tok, exp)
-	s.store.WriteAudit(r.Context(), "user", u.ID, u.Email, "auth.setup", "user", u.ID, nil, nil, auth.ClientIP(r))
-	writeJSON(w, http.StatusCreated, map[string]any{"user": u, "token": tok})
+	s.store.WriteAudit(r.Context(), "user", u.ID, u.Email, "auth.setup", "user", u.ID, nil, nil, s.auth.ClientIP(r))
+	writeJSON(w, http.StatusCreated, map[string]any{"user": u})
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
@@ -286,7 +300,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -301,8 +315,8 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auth.SetSessionCookie(w, tok, exp)
-	s.store.WriteAudit(r.Context(), "user", u.ID, u.Email, "auth.login", "user", u.ID, nil, nil, auth.ClientIP(r))
-	writeJSON(w, http.StatusOK, map[string]any{"user": u, "token": tok})
+	s.store.WriteAudit(r.Context(), "user", u.ID, u.Email, "auth.login", "user", u.ID, nil, nil, s.auth.ClientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"user": u})
 }
 
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
@@ -313,22 +327,45 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
+const (
+	oidcStateCookieName    = "baoan_oidc_state"
+	oidcVerifierCookieName = "baoan_oidc_verifier"
+)
+
 func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.cfg.OIDCEnabled() {
 		writeErr(w, http.StatusNotFound, "OIDC is not configured")
 		return
 	}
-	state, _, _, _ := crypto.GeneratePrefixedToken("st_")
+	state, _, _, err := crypto.GeneratePrefixedToken("st_")
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to generate OIDC state")
+		return
+	}
+	verifier, _, _, err := crypto.GeneratePrefixedToken("pkce_")
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, "failed to generate PKCE verifier")
+		return
+	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     "baoan_oidc_state",
+		Name:     oidcStateCookieName,
 		Value:    state,
-		Path:     "/",
+		Path:     "/api/v1/auth/oidc",
 		MaxAge:   300,
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Secure:   s.cfg.CookieSecure,
 	})
-	authURL, err := s.auth.OIDCAuthURL(r.Context(), state)
+	http.SetCookie(w, &http.Cookie{
+		Name:     oidcVerifierCookieName,
+		Value:    verifier,
+		Path:     "/api/v1/auth/oidc",
+		MaxAge:   300,
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   s.cfg.CookieSecure,
+	})
+	authURL, err := s.auth.OIDCAuthURL(r.Context(), state, auth.PKCEChallenge(verifier))
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -336,13 +373,35 @@ func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, authURL, http.StatusFound)
 }
 
+func (s *Server) clearOIDCCookies(w http.ResponseWriter) {
+	for _, name := range []string{oidcStateCookieName, oidcVerifierCookieName} {
+		http.SetCookie(w, &http.Cookie{
+			Name:     name,
+			Value:    "",
+			Path:     "/api/v1/auth/oidc",
+			MaxAge:   -1,
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			Secure:   s.cfg.CookieSecure,
+		})
+	}
+}
+
 func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
-	c, err := r.Cookie("baoan_oidc_state")
-	if err != nil || c.Value != r.URL.Query().Get("state") {
+	// Always clear one-time OIDC state/PKCE cookies before writing any response headers
+	s.clearOIDCCookies(w)
+	c, err := r.Cookie(oidcStateCookieName)
+	qState := r.URL.Query().Get("state")
+	if err != nil || c.Value == "" || qState == "" || subtle.ConstantTimeCompare([]byte(c.Value), []byte(qState)) != 1 {
 		writeErr(w, http.StatusBadRequest, "invalid OIDC state")
 		return
 	}
-	u, err := s.auth.HandleOIDCCallback(r.Context(), r.URL.Query().Get("code"))
+	vc, err := r.Cookie(oidcVerifierCookieName)
+	if err != nil || vc.Value == "" {
+		writeErr(w, http.StatusBadRequest, "missing OIDC PKCE verifier")
+		return
+	}
+	u, err := s.auth.HandleOIDCCallback(r.Context(), r.URL.Query().Get("code"), vc.Value)
 	if err != nil {
 		writeErr(w, http.StatusUnauthorized, err.Error())
 		return
@@ -353,6 +412,7 @@ func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.auth.SetSessionCookie(w, tok, exp)
+	s.store.WriteAudit(r.Context(), "user", u.ID, u.Email, "auth.oidc.login", "user", u.ID, nil, nil, s.auth.ClientIP(r))
 	http.Redirect(w, r, "/", http.StatusFound)
 }
 
@@ -363,6 +423,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
+	p := auth.FromContext(ctx)
 	var stats struct {
 		Projects           int    `json:"projects"`
 		Secrets            int    `json:"secrets"`
@@ -378,12 +439,31 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	stats.AgentProxyPort = s.cfg.AgentProxyPort
 	stats.SyncLimit = "unlimited"
 
-	_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM projects`).Scan(&stats.Projects)
-	_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secrets`).Scan(&stats.Secrets)
-	_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secret_syncs`).Scan(&stats.Syncs)
-	_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_bundles`).Scan(&stats.AgentBundles)
-	_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_sessions WHERE revoked_at IS NULL AND expires_at > NOW()`).Scan(&stats.ActiveAgentSession)
-	_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM radar_findings WHERE status = 'open'`).Scan(&stats.OpenFindings)
+	switch {
+	case p.Type == "user" && p.Role == "admin":
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM projects`).Scan(&stats.Projects)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secrets`).Scan(&stats.Secrets)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secret_syncs`).Scan(&stats.Syncs)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_bundles`).Scan(&stats.AgentBundles)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_sessions WHERE revoked_at IS NULL AND expires_at > NOW()`).Scan(&stats.ActiveAgentSession)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM radar_findings WHERE status = 'open'`).Scan(&stats.OpenFindings)
+	case p.Type == "user":
+		// Strictly scope counts to projects this user is an explicit member of
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM project_members WHERE user_id = $1`, p.UserID).Scan(&stats.Projects)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secrets sec JOIN project_members pm ON pm.project_id = sec.project_id WHERE pm.user_id = $1`, p.UserID).Scan(&stats.Secrets)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secret_syncs sy JOIN project_members pm ON pm.project_id = sy.project_id WHERE pm.user_id = $1`, p.UserID).Scan(&stats.Syncs)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_bundles ab JOIN project_members pm ON pm.project_id = ab.project_id WHERE pm.user_id = $1`, p.UserID).Scan(&stats.AgentBundles)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_sessions s JOIN agent_bundles ab ON ab.id = s.bundle_id JOIN project_members pm ON pm.project_id = ab.project_id WHERE pm.user_id = $1 AND s.revoked_at IS NULL AND s.expires_at > NOW()`, p.UserID).Scan(&stats.ActiveAgentSession)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM radar_findings rf JOIN project_members pm ON pm.project_id = rf.project_id WHERE pm.user_id = $1 AND rf.status = 'open'`, p.UserID).Scan(&stats.OpenFindings)
+	case p.Type == "service_token":
+		// Strictly scope counts to the single project bound to this service token
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM projects WHERE id = $1`, p.TokenProjectID).Scan(&stats.Projects)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secrets WHERE project_id = $1`, p.TokenProjectID).Scan(&stats.Secrets)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secret_syncs WHERE project_id = $1`, p.TokenProjectID).Scan(&stats.Syncs)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_bundles WHERE project_id = $1`, p.TokenProjectID).Scan(&stats.AgentBundles)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_sessions s JOIN agent_bundles ab ON ab.id = s.bundle_id WHERE ab.project_id = $1 AND s.revoked_at IS NULL AND s.expires_at > NOW()`, p.TokenProjectID).Scan(&stats.ActiveAgentSession)
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM radar_findings WHERE project_id = $1 AND status = 'open'`, p.TokenProjectID).Scan(&stats.OpenFindings)
+	}
 
 	writeJSON(w, http.StatusOK, stats)
 }
@@ -396,20 +476,31 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 			limit = v
 		}
 	}
-	projectID := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	projectParam := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	var resolvedProjectID string
 
-	if projectID != "" {
-		if p.Type == "service_token" && !p.CanAccessProject(projectID) {
-			writeErr(w, http.StatusForbidden, "token not authorized for project")
+	if projectParam != "" {
+		proj, err := s.vault.GetProject(r.Context(), projectParam)
+		if err != nil {
+			writeErr(w, http.StatusForbidden, "project access required")
 			return
 		}
-		if p.Type == "user" {
-			role, err := s.auth.GetProjectRole(r.Context(), projectID, p.UserID, p.Role)
+		if p.Type == "service_token" {
+			if !p.CanAccessProject(proj.ID) || !p.HasScope("audit:read") {
+				writeErr(w, http.StatusForbidden, "token not authorized to read audit logs for project")
+				return
+			}
+		} else if p.Type == "user" {
+			role, err := s.auth.GetProjectRole(r.Context(), proj.ID, p.UserID, p.Role)
 			if err != nil || !auth.RoleSatisfies(role, "viewer") {
 				writeErr(w, http.StatusForbidden, "project access required")
 				return
 			}
+		} else {
+			writeErr(w, http.StatusForbidden, "access denied")
+			return
 		}
+		resolvedProjectID = proj.ID
 	} else if p.Type != "user" || p.Role != "admin" {
 		writeErr(w, http.StatusForbidden, "organization admin role required for global audit logs")
 		return
@@ -420,9 +511,9 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 		FROM audit_logs
 	`
 	args := []any{}
-	if projectID != "" {
+	if resolvedProjectID != "" {
 		query += ` WHERE project_id = $1 ORDER BY created_at DESC LIMIT $2`
-		args = append(args, projectID, limit)
+		args = append(args, resolvedProjectID, limit)
 	} else {
 		query += ` ORDER BY created_at DESC LIMIT $1`
 		args = append(args, limit)
@@ -459,7 +550,7 @@ func (s *Server) resolveProjectAccess(ctx context.Context, r *http.Request, scop
 		return nil, p, http.StatusNotFound, err
 	}
 	if !p.CanAccessProject(proj.ID) {
-		return nil, p, http.StatusForbidden, fmt.Errorf("token not authorized for project %s", proj.Slug)
+		return nil, p, http.StatusForbidden, fmt.Errorf("token not authorized for project")
 	}
 	if p.Type == "user" {
 		role, err := s.auth.GetProjectRole(ctx, proj.ID, p.UserID, p.Role)

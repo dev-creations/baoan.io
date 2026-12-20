@@ -98,7 +98,9 @@ Baoan can be hosted directly on Coolify alongside the applications it manages (e
 | `BAOAN_DATA_DIR` | `./data` | Directory for Agent Vault CA files and local data |
 | `BAOAN_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS (strongly recommended in production) |
 | `BAOAN_ALLOWED_ORIGINS` | *(empty)* | Optional comma-separated list of allowed CORS origins (default: same-origin only) |
+| `BAOAN_TRUSTED_PROXIES` | *(empty)* | Optional comma-separated reverse proxy IPs/CIDRs trusted to supply `X-Forwarded-For` |
 | `BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM` | `false` | Keep `false` in production to enforce SSRF protection against private/metadata IPs |
+| `BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM` | `false` | Set `true` only if Sync targets (e.g. Coolify/K8s) or Radar repos live on a private LAN/Docker network (cloud metadata IPs remain blocked) |
 | `BAOAN_ADMIN_EMAIL` | — | Optional: auto-creates the initial admin account on an empty database |
 | `BAOAN_ADMIN_PASSWORD` | — | Optional: password for `BAOAN_ADMIN_EMAIL` (min. 8 chars) |
 | `BAOAN_OIDC_ISSUER` | — | Optional OIDC issuer URL (e.g. Authentik, Keycloak, Google, Okta) |

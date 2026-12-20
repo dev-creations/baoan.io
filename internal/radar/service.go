@@ -16,23 +16,38 @@ import (
 )
 
 type Service struct {
-	store  *store.Store
-	cipher *crypto.Cipher
+	store        *store.Store
+	cipher       *crypto.Cipher
+	allowPrivate bool
 }
 
-func NewService(st *store.Store, c *crypto.Cipher) *Service {
-	return &Service{store: st, cipher: c}
+func NewService(st *store.Store, c *crypto.Cipher, allowPrivate bool) *Service {
+	return &Service{store: st, cipher: c, allowPrivate: allowPrivate}
 }
 
 func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, repoURL, branch string) (*store.RadarSource, string, error) {
 	if strings.TrimSpace(name) == "" {
 		return nil, "", errors.New("source name is required")
 	}
+	provider = strings.ToLower(strings.TrimSpace(provider))
 	if provider == "" {
 		provider = "github"
 	}
+	if provider != "github" && provider != "gitlab" {
+		return nil, "", errors.New("provider must be github or gitlab")
+	}
+	branch = strings.TrimSpace(branch)
 	if branch == "" {
 		branch = "main"
+	}
+	if err := ValidateBranch(branch); err != nil {
+		return nil, "", err
+	}
+	repoURL = strings.TrimSpace(repoURL)
+	if repoURL != "" {
+		if err := ValidateRepoURL(ctx, repoURL, s.allowPrivate); err != nil {
+			return nil, "", err
+		}
 	}
 	webhookSecret, _, whHash, err := crypto.GeneratePrefixedToken("bn_wh_")
 	if err != nil {
@@ -43,8 +58,8 @@ func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, r
 		ProjectID: projectID,
 		Name:      strings.TrimSpace(name),
 		Provider:  provider,
-		RepoURL:   strings.TrimSpace(repoURL),
-		Branch:    strings.TrimSpace(branch),
+		RepoURL:   repoURL,
+		Branch:    branch,
 		Enabled:   true,
 	}
 	var encSecret, nonce []byte
@@ -62,6 +77,7 @@ func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, r
 	if err != nil {
 		return nil, "", err
 	}
+	src.RepoURL = RedactURLCredentials(src.RepoURL)
 	return src, webhookSecret, nil
 }
 
@@ -80,6 +96,7 @@ func (s *Service) ListSources(ctx context.Context, projectID string) ([]store.Ra
 		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Name, &src.Provider, &src.RepoURL, &src.Branch, &src.Enabled, &src.LastScannedAt, &src.CreatedAt); err != nil {
 			return nil, err
 		}
+		src.RepoURL = RedactURLCredentials(src.RepoURL)
 		out = append(out, src)
 	}
 	return out, nil
@@ -208,11 +225,23 @@ func (s *Service) ScanContent(ctx context.Context, projectID string, sourceID *s
 	return matches, nil
 }
 
-// ScanSource clones and scans a configured Git repository source.
+// ScanSourceForProject clones and scans a Git repository source strictly belonging to projectID.
+func (s *Service) ScanSourceForProject(ctx context.Context, projectID, sourceID string) ([]Match, error) {
+	return s.scanSource(ctx, projectID, sourceID)
+}
+
+// ScanSource clones and scans a configured Git repository source (used by background worker).
 func (s *Service) ScanSource(ctx context.Context, sourceID string) ([]Match, error) {
+	return s.scanSource(ctx, "", sourceID)
+}
+
+func (s *Service) scanSource(ctx context.Context, projectID, sourceID string) ([]Match, error) {
 	src, _, _, err := s.GetSource(ctx, sourceID)
 	if err != nil {
 		return nil, err
+	}
+	if projectID != "" && src.ProjectID != projectID {
+		return nil, errors.New("radar source not found")
 	}
 	if src.RepoURL == "" {
 		return nil, errors.New("source has no repo_url configured")
@@ -221,7 +250,7 @@ func (s *Service) ScanSource(ctx context.Context, sourceID string) ([]Match, err
 	if err != nil {
 		return nil, err
 	}
-	matches, err := eng.ScanRemoteRepo(ctx, src.RepoURL, src.Branch)
+	matches, err := eng.ScanRemoteRepo(ctx, src.RepoURL, src.Branch, s.allowPrivate)
 	if err != nil {
 		return nil, err
 	}

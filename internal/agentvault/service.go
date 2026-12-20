@@ -110,7 +110,14 @@ func (s *Service) DeleteBundle(ctx context.Context, projectID, bundleID string) 
 	return err
 }
 
-func (s *Service) CreateSession(ctx context.Context, bundleID, label string, ttlMinutes int, createdBy string) (*store.AgentSession, string, error) {
+func (s *Service) CreateSession(ctx context.Context, projectID, bundleID, label string, ttlMinutes int, createdBy string) (*store.AgentSession, string, error) {
+	var exists bool
+	if err := s.store.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_bundles WHERE id = $1 AND project_id = $2)`, bundleID, projectID).Scan(&exists); err != nil {
+		return nil, "", err
+	}
+	if !exists {
+		return nil, "", errors.New("agent bundle not found in project")
+	}
 	if strings.TrimSpace(label) == "" {
 		label = "agent-session"
 	}
@@ -168,9 +175,20 @@ func (s *Service) ListSessions(ctx context.Context, projectID string) ([]store.A
 	return out, nil
 }
 
-func (s *Service) RevokeSession(ctx context.Context, sessionID string) error {
-	_, err := s.store.Pool.Exec(ctx, `UPDATE agent_sessions SET revoked_at = NOW() WHERE id = $1`, sessionID)
-	return err
+func (s *Service) RevokeSession(ctx context.Context, projectID, sessionID string) error {
+	tag, err := s.store.Pool.Exec(ctx, `
+		UPDATE agent_sessions s
+		SET revoked_at = NOW()
+		FROM agent_bundles b
+		WHERE s.bundle_id = b.id AND s.id = $1 AND b.project_id = $2
+	`, sessionID, projectID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("agent session not found in project")
+	}
+	return nil
 }
 
 // ResolvedSession holds an authenticated agent session, its policy bundle, and decrypted secrets in memory for one request.

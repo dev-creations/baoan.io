@@ -89,4 +89,13 @@ func TestPasswordHashingAndRedactedType(t *testing.T) {
 	if strings.Contains(string(b), "super-secret") {
 		t.Fatalf("redacted secret leaked into JSON: %s", string(b))
 	}
+
+	// Malformed or DoS-sized Argon2id parameters must be rejected cleanly
+	if VerifyPassword("anything", "$argon2id$v=19$m=99999999,t=3,p=1$c2FsdA$aGFzaA") {
+		t.Fatal("expected excessive memory parameter to be rejected")
+	}
+	if VerifyPassword("anything", "$argon2id$v=19$m=65536,t=99,p=1$c2FsdA$aGFzaA") {
+		t.Fatal("expected excessive iterations parameter to be rejected")
+	}
+	VerifyDummyPassword("non-existent-user-password")
 }

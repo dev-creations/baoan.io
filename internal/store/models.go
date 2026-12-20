@@ -11,7 +11,7 @@ type User struct {
 	Name         string    `json:"name"`
 	PasswordHash string    `json:"-"`
 	Role         string    `json:"role"`
-	OIDCSub      *string   `json:"oidc_sub,omitempty"`
+	OIDCSub      *string   `json:"-"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 

@@ -2,6 +2,7 @@ package api
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"sync"
 	"time"
@@ -11,17 +12,19 @@ import (
 
 // ipRateLimiter enforces a bounded sliding-window rate limit per client IP.
 type ipRateLimiter struct {
-	mu      sync.Mutex
-	maxHits int
-	window  time.Duration
-	entries map[string][]time.Time
+	mu             sync.Mutex
+	maxHits        int
+	window         time.Duration
+	trustedProxies []*net.IPNet
+	entries        map[string][]time.Time
 }
 
-func newIPRateLimiter(maxHits int, window time.Duration) *ipRateLimiter {
+func newIPRateLimiter(maxHits int, window time.Duration, trustedProxies ...*net.IPNet) *ipRateLimiter {
 	return &ipRateLimiter{
-		maxHits: maxHits,
-		window:  window,
-		entries: make(map[string][]time.Time),
+		maxHits:        maxHits,
+		window:         window,
+		trustedProxies: trustedProxies,
+		entries:        make(map[string][]time.Time),
 	}
 }
 
@@ -64,7 +67,7 @@ func (l *ipRateLimiter) Allow(ip string) (bool, time.Duration) {
 
 func (l *ipRateLimiter) Middleware(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		ip := auth.ClientIP(r)
+		ip := auth.ClientIPFromRequest(r, l.trustedProxies)
 		allowed, retryAfter := l.Allow(ip)
 		if !allowed {
 			secs := int(retryAfter.Seconds())

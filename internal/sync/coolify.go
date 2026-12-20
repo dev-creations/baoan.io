@@ -3,19 +3,21 @@ package sync
 import (
 	"bytes"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strings"
 	"time"
 )
 
 // CoolifyProvider syncs secrets to Coolify v4 Applications and Docker Compose Services via REST API v1.
-type CoolifyProvider struct{}
+type CoolifyProvider struct {
+	AllowPrivate bool
+}
 
 func (p *CoolifyProvider) Meta() ProviderMeta {
 	return ProviderMeta{
@@ -78,9 +80,8 @@ func (p *CoolifyProvider) Meta() ProviderMeta {
 }
 
 func (p *CoolifyProvider) ValidateConnection(_ context.Context, cfg map[string]any) error {
-	base := strings.TrimSpace(strVal(cfg, "base_url"))
-	if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
-		return errors.New("Coolify base_url must start with http:// or https://")
+	if err := validateHTTPURL(strVal(cfg, "base_url"), "Coolify base_url"); err != nil {
+		return err
 	}
 	if strings.TrimSpace(strVal(cfg, "api_token")) == "" {
 		return errors.New("Coolify api_token is required")
@@ -98,15 +99,16 @@ func (p *CoolifyProvider) apiRoot(connCfg map[string]any) string {
 
 func (p *CoolifyProvider) resourcePath(targetCfg map[string]any) (string, error) {
 	uuid := strings.TrimSpace(strVal(targetCfg, "resource_uuid"))
-	if uuid == "" {
-		return "", errors.New("Coolify resource_uuid is required")
+	if uuid == "" || strings.ContainsAny(uuid, `/\?#`) || strings.Contains(uuid, "..") {
+		return "", errors.New("valid Coolify resource_uuid is required")
 	}
+	escapedUUID := url.PathEscape(uuid)
 	rt := strings.ToLower(strings.TrimSpace(strVal(targetCfg, "resource_type")))
 	switch rt {
 	case "", "application", "applications":
-		return "/applications/" + uuid, nil
+		return "/applications/" + escapedUUID, nil
 	case "service", "services":
-		return "/services/" + uuid, nil
+		return "/services/" + escapedUUID, nil
 	default:
 		return "", fmt.Errorf("unsupported Coolify resource_type %q (expected application or service)", rt)
 	}
@@ -114,12 +116,7 @@ func (p *CoolifyProvider) resourcePath(targetCfg map[string]any) (string, error)
 
 func (p *CoolifyProvider) httpClient(connCfg map[string]any) *http.Client {
 	skip := strings.EqualFold(strVal(connCfg, "insecure_skip_verify"), "true")
-	return &http.Client{
-		Timeout: 20 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: skip}, //nolint:gosec
-		},
-	}
+	return newSafeSyncHTTPClient(20*time.Second, p.AllowPrivate, skip)
 }
 
 type coolifyEnvRecord struct {
@@ -264,8 +261,11 @@ func (p *CoolifyProvider) Push(ctx context.Context, connCfg, targetCfg map[strin
 			if !ok {
 				continue
 			}
-			delURL := fmt.Sprintf("%s%s/envs/%s", root, rPath, envUUID)
-			dreq, _ := http.NewRequestWithContext(ctx, http.MethodDelete, delURL, nil)
+			delURL := fmt.Sprintf("%s%s/envs/%s", root, rPath, url.PathEscape(envUUID))
+			dreq, err := http.NewRequestWithContext(ctx, http.MethodDelete, delURL, nil)
+			if err != nil {
+				return err
+			}
 			dreq.Header.Set("Authorization", "Bearer "+token)
 			dreq.Header.Set("Accept", "application/json")
 			dresp, err := client.Do(dreq)
@@ -305,7 +305,10 @@ func (p *CoolifyProvider) upsertIndividually(ctx context.Context, client *http.C
 	for _, item := range items {
 		b, _ := json.Marshal(item)
 		// Try PATCH (update), fall back to POST (create) on 404
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPatch, envsURL, bytes.NewReader(b))
+		req, err := http.NewRequestWithContext(ctx, http.MethodPatch, envsURL, bytes.NewReader(b))
+		if err != nil {
+			return err
+		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json")
@@ -315,7 +318,10 @@ func (p *CoolifyProvider) upsertIndividually(ctx context.Context, client *http.C
 		}
 		resp.Body.Close()
 		if resp.StatusCode == http.StatusNotFound {
-			creq, _ := http.NewRequestWithContext(ctx, http.MethodPost, envsURL, bytes.NewReader(b))
+			creq, err := http.NewRequestWithContext(ctx, http.MethodPost, envsURL, bytes.NewReader(b))
+			if err != nil {
+				return err
+			}
 			creq.Header.Set("Authorization", "Bearer "+token)
 			creq.Header.Set("Content-Type", "application/json")
 			creq.Header.Set("Accept", "application/json")
