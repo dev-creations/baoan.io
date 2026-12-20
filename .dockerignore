@@ -15,7 +15,9 @@ docs/
 deploy/
 README.md
 CHANGELOG.md
+SECURITY.md
 LICENSE
+dist/
 Dockerfile
 .dockerignore
 docker-compose.yml
