@@ -21,16 +21,29 @@ func New(st *store.Store, sy *bsync.Service, rd *radar.Service) *Worker {
 	return &Worker{store: st, sync: sy, radar: rd}
 }
 
+const (
+	stuckJobTimeout     = 10 * time.Minute
+	jobRetentionPeriod  = 7 * 24 * time.Hour
+	maintenanceInterval = 5 * time.Minute
+)
+
 func (w *Worker) Run(ctx context.Context) {
 	slog.Info("background worker started (postgres job queue)")
+	w.runMaintenance(ctx)
+
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
+
+	maintenanceTicker := time.NewTicker(maintenanceInterval)
+	defer maintenanceTicker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
 			slog.Info("background worker stopped")
 			return
+		case <-maintenanceTicker.C:
+			w.runMaintenance(ctx)
 		case <-ticker.C:
 			for {
 				job, err := w.store.ClaimNextJob(ctx)
@@ -49,6 +62,22 @@ func (w *Worker) Run(ctx context.Context) {
 				}
 			}
 		}
+	}
+}
+
+func (w *Worker) runMaintenance(ctx context.Context) {
+	requeued, failed, err := w.store.RecoverStuckJobs(ctx, stuckJobTimeout)
+	if err != nil {
+		slog.Warn("stuck job recovery error", "err", err)
+	} else if requeued > 0 || failed > 0 {
+		slog.Info("recovered stuck background jobs", "requeued", requeued, "failed", failed)
+	}
+
+	deletedJobs, deletedSessions, err := w.store.CleanupMaintenance(ctx, jobRetentionPeriod)
+	if err != nil {
+		slog.Warn("maintenance cleanup error", "err", err)
+	} else if deletedJobs > 0 || deletedSessions > 0 {
+		slog.Info("completed periodic DB cleanup", "deleted_jobs", deletedJobs, "deleted_sessions", deletedSessions)
 	}
 }
 
