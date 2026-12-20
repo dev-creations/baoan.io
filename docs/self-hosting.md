@@ -60,7 +60,7 @@ docker compose up -d
 
 Baoan can be hosted directly on Coolify alongside the applications it manages (either using the pre-built multi-arch Docker Hub image or building directly from the Git repository):
 
-1. **Create a PostgreSQL Database** in your Coolify project (PostgreSQL 16 recommended) and copy its internal connection URL.
+1. **Create a PostgreSQL Database** in your Coolify project (PostgreSQL 19 recommended) and copy its internal connection URL.
 2. **Create a New Resource** in Coolify:
    - **Option A (Docker Image — fastest):** Select **Docker Image** and enter your published Docker Hub image (for example `<dockerhub-org>/baoan:latest` or a pinned release tag like `:0.4.0`).
    - **Option B (Build from Git):** Point to the Baoan Git repository with build pack set to **Dockerfile** (default target `production`).
