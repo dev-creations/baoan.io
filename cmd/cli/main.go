@@ -21,14 +21,16 @@ import (
 )
 
 var (
+	version   = "dev"
 	flagURL   string
 	flagToken string
 )
 
 func main() {
 	root := &cobra.Command{
-		Use:   "baoan",
-		Short: "Baoan (baoan.io) — Self-Hosted Open-Source Secret Manager, Unlimited Syncs, Agent Vault & Radar CLI",
+		Use:     "baoan",
+		Version: version,
+		Short:   "Baoan (baoan.io) — Self-Hosted Open-Source Secret Manager, Unlimited Syncs, Agent Vault & Radar CLI",
 	}
 
 	root.PersistentFlags().StringVar(&flagURL, "url", envOr("BAOAN_URL", "http://localhost:8080"), "Baoan server URL")
