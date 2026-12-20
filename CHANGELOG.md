@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.6.0](https://github.com/dev-creations/baoan.io/compare/v0.5.0...v0.6.0) (2026-12-20)
+
+
+### Features
+
+* **docker:** switch production to distroless and publish dedicated scanner image ([4bc60c8](https://github.com/dev-creations/baoan.io/commit/4bc60c8223010bb7892dab649af959c5366e5b95))
+
 ## [0.5.0](https://github.com/dev-creations/baoan.io/compare/v0.4.1...v0.5.0) (2026-12-20)
 
 
