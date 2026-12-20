@@ -88,6 +88,17 @@ jobs:
           cache-from: type=gha,scope=buildkit-amd64
           cache-to: type=gha,scope=buildkit-amd64,mode=max
 
+      - name: Build isolated scanner image (verify only, no push)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          target: scanner
+          platforms: linux/amd64
+          push: false
+          cache-from: type=gha,scope=buildkit-scanner-amd64
+          cache-to: type=gha,scope=buildkit-scanner-amd64,mode=max
+
   release-please:
     name: Release Please
     needs: test
@@ -135,6 +146,7 @@ jobs:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           DOCKERHUB_REPOSITORY: ${{ vars.DOCKERHUB_REPOSITORY }}
+          DOCKERHUB_SCANNER_REPOSITORY: ${{ vars.DOCKERHUB_SCANNER_REPOSITORY }}
           RAW_TAG: ${{ needs.release-please.outputs.tag_name || github.ref_name }}
         run: |
           if [ -z "$DOCKERHUB_USERNAME" ] || [ -z "$DOCKERHUB_TOKEN" ]; then
@@ -149,16 +161,29 @@ jobs:
           fi
           IMAGE_NAME=$(echo "$IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
 
+          if [ -n "$DOCKERHUB_SCANNER_REPOSITORY" ]; then
+            SCANNER_IMAGE_NAME="$DOCKERHUB_SCANNER_REPOSITORY"
+          else
+            SCANNER_IMAGE_NAME="${IMAGE_NAME}-scanner"
+          fi
+          SCANNER_IMAGE_NAME=$(echo "$SCANNER_IMAGE_NAME" | tr '[:upper:]' '[:lower:]')
+
           VERSION="${RAW_TAG#v}"
           MAJOR_MINOR=$(echo "$VERSION" | cut -d. -f1,2)
 
           echo "image=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "scanner_image=${SCANNER_IMAGE_NAME}" >> "$GITHUB_OUTPUT"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           {
             echo "tags<<EOF"
             echo "${IMAGE_NAME}:${VERSION}"
             echo "${IMAGE_NAME}:${MAJOR_MINOR}"
             echo "${IMAGE_NAME}:latest"
+            echo "EOF"
+            echo "scanner_tags<<EOF"
+            echo "${SCANNER_IMAGE_NAME}:${VERSION}"
+            echo "${SCANNER_IMAGE_NAME}:${MAJOR_MINOR}"
+            echo "${SCANNER_IMAGE_NAME}:latest"
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
@@ -176,7 +201,7 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push multi-arch release image
+      - name: Build and push multi-arch production image
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -197,7 +222,28 @@ jobs:
             type=gha,scope=buildkit-amd64
           cache-to: type=gha,scope=buildkit-release,mode=max
 
-      - name: Update Docker Hub repository description
+      - name: Build and push multi-arch scanner image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile
+          target: scanner
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.scanner_tags }}
+          labels: |
+            org.opencontainers.image.title=Baoan Radar Scanner
+            org.opencontainers.image.description=Isolated, zero-secret Radar Git repository scanner sidecar and Kubernetes Job image for Baoan.
+            org.opencontainers.image.version=${{ steps.meta.outputs.version }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+          cache-from: |
+            type=gha,scope=buildkit-scanner-release
+            type=gha,scope=buildkit-scanner-amd64
+          cache-to: type=gha,scope=buildkit-scanner-release,mode=max
+
+      - name: Update Docker Hub repository description (production)
         continue-on-error: true
         uses: peter-evans/dockerhub-description@v5
         with:
@@ -206,4 +252,15 @@ jobs:
           repository: ${{ steps.meta.outputs.image }}
           short-description: "Self-hosted open-source secret manager with syncs, AI Agent Vault proxy, and secret scanning."
           readme-filepath: ./README.md
+          enable-url-completion: true
+
+      - name: Update Docker Hub repository description (scanner)
+        continue-on-error: true
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ steps.meta.outputs.scanner_image }}
+          short-description: "Isolated, zero-secret Radar Git repository scanner sidecar and Kubernetes Job image for Baoan."
+          readme-filepath: ./docs/sandboxes.md
           enable-url-completion: true

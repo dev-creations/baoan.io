@@ -6,7 +6,9 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -29,13 +31,19 @@ import (
 func main() {
 	var (
 		oneshot       bool
+		healthcheck   bool
 		listenAddr    string
 		maxConcurrent int
 	)
 	flag.BoolVar(&oneshot, "oneshot", false, "Run a single repo scan from BAOAN_SCAN_* env vars and print result JSON to stdout")
+	flag.BoolVar(&healthcheck, "healthcheck", false, "Probe local /health endpoint and exit 0 if healthy")
 	flag.StringVar(&listenAddr, "listen", envOr("BAOAN_SCANNER_ADDR", ":8090"), "Listen address for sidecar HTTP mode")
 	flag.IntVar(&maxConcurrent, "max-concurrent", 4, "Maximum concurrent repository scans in sidecar mode")
 	flag.Parse()
+
+	if healthcheck {
+		os.Exit(runHealthcheck(listenAddr))
+	}
 
 	if oneshot {
 		os.Exit(runOneshot())
@@ -111,6 +119,27 @@ func runOneshot() int {
 func emitOneshot(res sandbox.ScanResult) {
 	b, _ := json.Marshal(res)
 	fmt.Printf("%s%s\n", sandbox.ResultPrefix, string(b))
+}
+
+func runHealthcheck(listenAddr string) int {
+	host, port, err := net.SplitHostPort(listenAddr)
+	if err != nil || port == "" {
+		port = "8090"
+	}
+	if host == "" || host == "0.0.0.0" || host == "::" {
+		host = "127.0.0.1"
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	resp, err := client.Get("http://" + net.JoinHostPort(host, port) + "/health")
+	if err != nil {
+		return 1
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return 1
+	}
+	return 0
 }
 
 func envOr(k, fallback string) string {

@@ -22,6 +22,11 @@ services:
       dockerfile: Dockerfile
       target: production
     restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
       - baoan_internal
       - baoan_egress
@@ -45,7 +50,8 @@ services:
       BAOAN_COOKIE_SECURE: "${BAOAN_COOKIE_SECURE:-false}"
       BAOAN_ALLOWED_ORIGINS: "${BAOAN_ALLOWED_ORIGINS:-}"
       BAOAN_TRUSTED_PROXIES: "${BAOAN_TRUSTED_PROXIES:-}"
-      # Switchable Radar sandbox driver: subprocess | sidecar | kubernetes
+      # Switchable Radar sandbox driver: sidecar | kubernetes (production image is distroless without git;
+      # use --profile sandbox with BAOAN_SANDBOX_DRIVER=sidecar for remote Git repository scans)
       BAOAN_SANDBOX_DRIVER: "${BAOAN_SANDBOX_DRIVER:-subprocess}"
       BAOAN_SANDBOX_SIDECAR_URL: "${BAOAN_SANDBOX_SIDECAR_URL:-http://scanner:8090}"
       BAOAN_SANDBOX_SIDECAR_TOKEN: "${BAOAN_SANDBOX_SIDECAR_TOKEN:-}"
@@ -88,6 +94,11 @@ services:
       dockerfile: Dockerfile
       target: devtarget
     restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     networks:
       - baoan_internal
     ports:
