@@ -3,6 +3,7 @@ package agentvault
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -73,10 +74,32 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 	rawToken := extractAgentToken(r)
-	if _, err := p.resolver.ResolveAgentToken(r.Context(), rawToken); err != nil {
+	rs, err := p.resolver.ResolveAgentToken(r.Context(), rawToken)
+	if err != nil {
 		w.Header().Set("Proxy-Authenticate", `Basic realm="Baoan Agent Vault"`)
 		http.Error(w, "Baoan Agent Vault: "+err.Error(), http.StatusProxyAuthRequired)
 		return
+	}
+
+	targetHost := r.Host
+	// If bundle defaults to deny, reject CONNECT immediately when no rule permits targetHost
+	if rs.Bundle.DefaultAction == "deny" {
+		allowed := false
+		for _, rule := range rs.Bundle.Rules {
+			for _, h := range rule.AllowedHosts {
+				if MatchHost(h, targetHost) {
+					allowed = true
+					break
+				}
+			}
+			if allowed {
+				break
+			}
+		}
+		if !allowed {
+			http.Error(w, "Baoan Agent Vault: target host not permitted by access bundle", http.StatusForbidden)
+			return
+		}
 	}
 
 	hj, ok := w.(http.Hijacker)
@@ -95,7 +118,6 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	targetHost := r.Host
 	leafCert, err := p.resolver.CA().CertForHost(targetHost)
 	if err != nil {
 		slog.Error("agent vault cert generation failed", "host", targetHost, "err", err)
@@ -127,8 +149,11 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 		innerReq.URL.Scheme = "https"
 		if innerReq.Host == "" {
 			innerReq.Host = targetHost
+		} else if !sameHostTarget(innerReq.Host, targetHost) {
+			writeRawHTTPResponse(tlsConn, http.StatusBadRequest, "text/plain", []byte("Baoan Agent Vault: inner Host header does not match CONNECT target"))
+			return
 		}
-		innerReq.URL.Host = innerReq.Host
+		innerReq.URL.Host = targetHost
 
 		rec := &bufferedResponseWriter{header: make(http.Header)}
 		p.processAndForward(rec, innerReq, freshRS, "https")
@@ -139,6 +164,20 @@ func (p *Proxy) handleConnect(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+}
+
+func sameHostTarget(a, b string) bool {
+	norm := func(h string) string {
+		h = strings.ToLower(strings.TrimSpace(h))
+		if host, port, err := net.SplitHostPort(h); err == nil {
+			if port == "443" || port == "80" {
+				return strings.Trim(host, "[]")
+			}
+			return strings.Trim(host, "[]") + ":" + port
+		}
+		return strings.Trim(h, "[]")
+	}
+	return norm(a) == norm(b)
 }
 
 func (p *Proxy) processAndForward(w http.ResponseWriter, r *http.Request, rs *ResolvedSession, protocol string) {
@@ -164,35 +203,62 @@ func (p *Proxy) processAndForward(w http.ResponseWriter, r *http.Request, rs *Re
 		r.Body.Close()
 	}
 
-	// 1. Inspect MCP JSON-RPC tool invocation if present
-	mcpTool, rpcID, isMCP := ExtractMCPToolCall(bodyBytes)
-	if isMCP {
+	// 1. Inspect MCP JSON-RPC tool invocations (supports single objects, batch arrays, and gzip bodies)
+	inspectBytes := bodyBytes
+	if rs.Bundle.MCPPolicy.Enabled {
+		if ce := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding"))); ce != "" && ce != "identity" {
+			if ce == "gzip" {
+				gz, gzErr := gzip.NewReader(bytes.NewReader(bodyBytes))
+				if gzErr != nil {
+					http.Error(w, "Baoan Agent Vault: invalid gzip request body", http.StatusBadRequest)
+					return
+				}
+				decoded, readErr := io.ReadAll(io.LimitReader(gz, 10<<20))
+				_ = gz.Close()
+				if readErr != nil {
+					http.Error(w, "Baoan Agent Vault: failed to read gzip request body", http.StatusBadRequest)
+					return
+				}
+				inspectBytes = decoded
+			} else {
+				http.Error(w, "Baoan Agent Vault: unsupported Content-Encoding when MCP policy is enabled", http.StatusUnsupportedMediaType)
+				return
+			}
+		}
+	}
+
+	mcpTool := ""
+	mcpCalls := ExtractMCPToolCalls(inspectBytes)
+	if len(mcpCalls) > 0 {
 		protocol = "mcp"
-		if !EvaluateMCPPolicy(rs.Bundle.MCPPolicy, mcpTool) {
-			errResp, _ := json.Marshal(map[string]any{
-				"jsonrpc": "2.0",
-				"id":      rpcID,
-				"error": map[string]any{
-					"code":    -32003,
-					"message": fmt.Sprintf("MCP tool %q blocked by Baoan Agent Vault policy", mcpTool),
-				},
-			})
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusForbidden)
-			_, _ = w.Write(errResp)
-			p.resolver.RecordAuditEvent(context.Background(), store.AgentAuditEvent{
-				SessionID:  &sessID,
-				BundleID:   rs.Bundle.ID,
-				Protocol:   "mcp",
-				Method:     r.Method,
-				TargetHost: targetHost,
-				TargetPath: reqPath,
-				MCPTool:    mcpTool,
-				Decision:   "blocked_mcp",
-				StatusCode: http.StatusForbidden,
-				LatencyMs:  int(time.Since(start).Milliseconds()),
-			})
-			return
+		mcpTool = mcpCalls[0].ToolName
+		for _, call := range mcpCalls {
+			if !EvaluateMCPPolicy(rs.Bundle.MCPPolicy, call.ToolName) {
+				errResp, _ := json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"id":      call.RPCID,
+					"error": map[string]any{
+						"code":    -32003,
+						"message": fmt.Sprintf("MCP tool %q blocked by Baoan Agent Vault policy", call.ToolName),
+					},
+				})
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write(errResp)
+				p.resolver.RecordAuditEvent(context.Background(), store.AgentAuditEvent{
+					SessionID:  &sessID,
+					BundleID:   rs.Bundle.ID,
+					Protocol:   "mcp",
+					Method:     r.Method,
+					TargetHost: targetHost,
+					TargetPath: reqPath,
+					MCPTool:    call.ToolName,
+					Decision:   "blocked_mcp",
+					StatusCode: http.StatusForbidden,
+					LatencyMs:  int(time.Since(start).Milliseconds()),
+				})
+				return
+			}
 		}
 	}
 
@@ -212,9 +278,9 @@ func (p *Proxy) processAndForward(w http.ResponseWriter, r *http.Request, rs *Re
 
 	// 3. Evaluate Access Bundle rules and inject matching secrets strictly on pinned host+path+method
 	injectedKeys := []string{}
-	injectedValues := []string{}
+	extraRedactionValues := []string{}
 	for _, rule := range rs.Bundle.Rules {
-		if !RuleMatches(rule, r.Method, targetHost, reqPath) {
+		if !RuleMatchesWithRawPath(rule, r.Method, targetHost, reqPath, r.URL.RawPath) {
 			continue
 		}
 		secVal, ok := rs.Secrets[rule.SecretKey]
@@ -223,7 +289,9 @@ func (p *Proxy) processAndForward(w http.ResponseWriter, r *http.Request, rs *Re
 		}
 		applyInjection(outReq, rule, secVal)
 		injectedKeys = append(injectedKeys, rule.SecretKey)
-		injectedValues = append(injectedValues, secVal)
+		if strings.EqualFold(strings.TrimSpace(rule.InjectAs), "basic") {
+			extraRedactionValues = append(extraRedactionValues, rule.BasicUsername+":"+secVal)
+		}
 	}
 
 	if len(injectedKeys) == 0 && rs.Bundle.DefaultAction == "deny" {
@@ -278,15 +346,17 @@ func (p *Proxy) processAndForward(w http.ResponseWriter, r *http.Request, rs *Re
 	}
 	defer resp.Body.Close()
 
-	// 5. Read & redact upstream response so secrets cannot be exfiltrated via echo endpoints
+	// 5. Read & redact upstream response (both body AND headers) so secrets cannot be exfiltrated via echo endpoints
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 20<<20))
-	allSessionSecrets := make([]string, 0, len(rs.Secrets))
+	allSessionSecrets := make([]string, 0, len(rs.Secrets)+len(extraRedactionValues))
 	for _, v := range rs.Secrets {
 		allSessionSecrets = append(allSessionSecrets, v)
 	}
+	allSessionSecrets = append(allSessionSecrets, extraRedactionValues...)
 	redactedBody, redactedCount := RedactResponseSecrets(respBody, allSessionSecrets)
 
 	copyHeaders(w.Header(), resp.Header)
+	redactedCount += RedactResponseHeaders(w.Header(), allSessionSecrets)
 	w.Header().Del("Content-Length")
 	w.Header().Set("X-Baoan-Proxy", "agent-vault")
 	if redactedCount > 0 {

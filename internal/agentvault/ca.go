@@ -111,7 +111,7 @@ func (m *CAManager) CertForHost(host string) (*tls.Certificate, error) {
 		host = h
 	}
 	m.mu.RLock()
-	if c, ok := m.cache[host]; ok {
+	if c, ok := m.cache[host]; ok && c.Leaf != nil && time.Now().Add(time.Hour).Before(c.Leaf.NotAfter) {
 		m.mu.RUnlock()
 		return c, nil
 	}
@@ -146,9 +146,14 @@ func (m *CAManager) CertForHost(host string) (*tls.Certificate, error) {
 	if err != nil {
 		return nil, err
 	}
+	leafCert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
 	tlsCert := &tls.Certificate{
 		Certificate: [][]byte{der, m.rootCert.Raw},
 		PrivateKey:  priv,
+		Leaf:        leafCert,
 	}
 
 	m.mu.Lock()

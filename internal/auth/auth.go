@@ -17,7 +17,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const SessionCookieName = "baoan_session"
+const (
+	SessionCookieName = "baoan_session"
+	// initialAdminLockKey serializes first-admin setup across concurrent requests.
+	initialAdminLockKey int64 = 749182364512098
+)
 
 type Principal struct {
 	Type             string // "user" | "service_token"
@@ -105,16 +109,71 @@ func (s *Service) NeedsSetup(ctx context.Context) (bool, error) {
 	return count == 0, nil
 }
 
+// SetupInitialAdmin atomically creates the first organization admin if no users exist yet.
+// Uses a PostgreSQL transaction advisory lock to prevent TOCTOU races during initial setup.
+func (s *Service) SetupInitialAdmin(ctx context.Context, email, name, password string) (*store.User, error) {
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email == "" || !strings.Contains(email, "@") {
+		return nil, errors.New("valid email is required")
+	}
+	if strings.TrimSpace(name) == "" {
+		name = strings.Split(email, "@")[0]
+	}
+	pwHash, err := crypto.HashPassword(password)
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := s.store.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, initialAdminLockKey); err != nil {
+		return nil, err
+	}
+	var count int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&count); err != nil {
+		return nil, err
+	}
+	if count > 0 {
+		return nil, ErrSetupCompleted
+	}
+
+	u := &store.User{
+		ID:           uuid.NewString(),
+		Email:        email,
+		Name:         strings.TrimSpace(name),
+		PasswordHash: pwHash,
+		Role:         "admin",
+	}
+	err = tx.QueryRow(ctx, `
+		INSERT INTO users(id, email, name, password_hash, role, oidc_sub)
+		VALUES($1, $2, $3, $4, $5, $6)
+		RETURNING created_at
+	`, u.ID, u.Email, u.Name, u.PasswordHash, u.Role, nil).Scan(&u.CreatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("create initial admin: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// ErrSetupCompleted is returned when initial setup has already been completed.
+var ErrSetupCompleted = errors.New("initial setup already completed")
+
 // BootstrapAdmin creates the initial admin user if configured via env vars and no users exist yet.
 func (s *Service) BootstrapAdmin(ctx context.Context) error {
 	if s.cfg.AdminEmail == "" || s.cfg.AdminPassword == "" {
 		return nil
 	}
-	needs, err := s.NeedsSetup(ctx)
-	if err != nil || !needs {
-		return err
+	_, err := s.SetupInitialAdmin(ctx, s.cfg.AdminEmail, "Baoan Admin", s.cfg.AdminPassword)
+	if errors.Is(err, ErrSetupCompleted) {
+		return nil
 	}
-	_, err = s.CreateUser(ctx, s.cfg.AdminEmail, "Baoan Admin", s.cfg.AdminPassword, "admin", nil)
 	return err
 }
 
@@ -167,12 +226,17 @@ func (s *Service) AuthenticatePassword(ctx context.Context, email, password stri
 		FROM users WHERE email = $1
 	`, email).Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.OIDCSub, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
+		crypto.VerifyDummyPassword(password)
 		return nil, errors.New("invalid email or password")
 	}
 	if err != nil {
 		return nil, err
 	}
-	if u.PasswordHash == "" || !crypto.VerifyPassword(password, u.PasswordHash) {
+	if u.PasswordHash == "" {
+		crypto.VerifyDummyPassword(password)
+		return nil, errors.New("invalid email or password")
+	}
+	if !crypto.VerifyPassword(password, u.PasswordHash) {
 		return nil, errors.New("invalid email or password")
 	}
 	return &u, nil
@@ -308,7 +372,7 @@ func (s *Service) RevokeServiceToken(ctx context.Context, projectID, tokenID str
 
 // ResolvePrincipal authenticates a request via Bearer Service Token or Session Cookie.
 func (s *Service) ResolvePrincipal(r *http.Request) (*Principal, error) {
-	ip := ClientIP(r)
+	ip := s.ClientIP(r)
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
 	if strings.HasPrefix(authz, "Bearer ") {
 		rawToken := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
@@ -377,14 +441,56 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 	})
 }
 
+func (s *Service) ClientIP(r *http.Request) string {
+	var trusted []*net.IPNet
+	if s.cfg != nil {
+		trusted = s.cfg.TrustedProxies
+	}
+	return ClientIPFromRequest(r, trusted)
+}
+
+// ClientIP returns the remote IP without trusting spoofable X-Forwarded-For headers.
 func ClientIP(r *http.Request) string {
+	return ClientIPFromRequest(r, nil)
+}
+
+// ClientIPFromRequest resolves the client IP safely: X-Forwarded-For is ONLY consulted
+// when r.RemoteAddr belongs to trustedProxies, walking right-to-left to pick the first
+// untrusted hop and prevent header spoofing.
+func ClientIPFromRequest(r *http.Request, trustedProxies []*net.IPNet) string {
+	remoteHost, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
+	if err != nil {
+		remoteHost = strings.TrimSpace(r.RemoteAddr)
+	}
+	remoteIP := net.ParseIP(remoteHost)
+	if len(trustedProxies) == 0 || !isTrustedProxy(remoteIP, trustedProxies) {
+		return remoteHost
+	}
+
 	if xff := strings.TrimSpace(r.Header.Get("X-Forwarded-For")); xff != "" {
 		parts := strings.Split(xff, ",")
-		return strings.TrimSpace(parts[0])
+		for i := len(parts) - 1; i >= 0; i-- {
+			candidate := strings.TrimSpace(parts[i])
+			ip := net.ParseIP(candidate)
+			if ip == nil {
+				continue
+			}
+			if !isTrustedProxy(ip, trustedProxies) {
+				return ip.String()
+			}
+		}
 	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
+	return remoteHost
+}
+
+func isTrustedProxy(ip net.IP, nets []*net.IPNet) bool {
+	if ip == nil {
+		return false
 	}
-	return host
+	for _, n := range nets {
+		if n.Contains(ip) {
+			return true
+		}
+	}
+	return false
 }

@@ -36,7 +36,7 @@ func (s *Server) handleCreateRadarSource(w http.ResponseWriter, r *http.Request)
 		RepoURL  string `json:"repo_url"`
 		Branch   string `json:"branch"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -75,7 +75,7 @@ func (s *Server) handleTriggerSourceScan(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	srcID := r.PathValue("sourceId")
-	matches, err := s.radar.ScanSource(r.Context(), srcID)
+	matches, err := s.radar.ScanSourceForProject(r.Context(), proj.ID, srcID)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -111,7 +111,7 @@ func (s *Server) handleCreateRadarRule(w http.ResponseWriter, r *http.Request) {
 		Severity         string  `json:"severity"`
 		EntropyThreshold float64 `json:"entropy_threshold"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -148,7 +148,7 @@ func (s *Server) handleInlineRadarScan(w http.ResponseWriter, r *http.Request) {
 		FilePath string `json:"file_path"`
 		Persist  bool   `json:"persist"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSONLimit(w, r, &req, largeMaxBodyBytes); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -169,7 +169,7 @@ func (s *Server) handleReportCLIFindings(w http.ResponseWriter, r *http.Request)
 	var req struct {
 		Matches []radar.Match `json:"matches"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSONLimit(w, r, &req, largeMaxBodyBytes); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -204,7 +204,7 @@ func (s *Server) handleUpdateRadarFinding(w http.ResponseWriter, r *http.Request
 	var req struct {
 		Status string `json:"status"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -220,7 +220,7 @@ func (s *Server) handleUpdateRadarFinding(w http.ResponseWriter, r *http.Request
 func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 	srcID := r.PathValue("sourceId")
 	src, whHash, rawSecret, err := s.radar.GetSource(r.Context(), srcID)
-	if err != nil {
+	if err != nil || !src.Enabled || src.Provider != "github" {
 		writeErr(w, http.StatusNotFound, "source not found")
 		return
 	}
@@ -262,7 +262,7 @@ func (s *Server) handleGitHubWebhook(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleGitLabWebhook(w http.ResponseWriter, r *http.Request) {
 	srcID := r.PathValue("sourceId")
 	src, whHash, rawSecret, err := s.radar.GetSource(r.Context(), srcID)
-	if err != nil {
+	if err != nil || !src.Enabled || src.Provider != "gitlab" {
 		writeErr(w, http.StatusNotFound, "source not found")
 		return
 	}

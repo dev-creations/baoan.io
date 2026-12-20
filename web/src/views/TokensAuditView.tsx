@@ -4,6 +4,7 @@ import { api, AuditLog, Project, ProjectMember, ServiceToken, UserAccount } from
 
 interface Props {
   project: Project
+  isOrgAdmin: boolean
   onProjectDeleted: () => void
 }
 
@@ -13,10 +14,11 @@ const SCOPE_OPTIONS = [
   { id: 'syncs:manage', label: 'Manage syncs' },
   { id: 'agent:manage', label: 'Manage Agent Vault' },
   { id: 'radar:manage', label: 'Manage secret scanning' },
+  { id: 'audit:read', label: 'Read project audit logs' },
 ]
 
-export function TokensAuditView({ project, onProjectDeleted }: Props) {
-  const isAdmin = !project.project_role || project.project_role === 'admin'
+export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props) {
+  const isAdmin = isOrgAdmin || project.project_role === 'admin'
   const [tab, setTab] = useState<'members' | 'tokens' | 'audit' | 'settings'>('members')
   const [members, setMembers] = useState<ProjectMember[]>([])
   const [orgUsers, setOrgUsers] = useState<UserAccount[]>([])
@@ -44,9 +46,12 @@ export function TokensAuditView({ project, onProjectDeleted }: Props) {
       setMembers(m)
       setLogs(l)
       if (isAdmin) {
-        const [t, u] = await Promise.all([api.listServiceTokens(project.id), api.listUsers()])
-        setTokens(t)
-        setOrgUsers(u)
+        setTokens(await api.listServiceTokens(project.id))
+      }
+      if (isOrgAdmin) {
+        setOrgUsers(await api.listUsers())
+      } else {
+        setOrgUsers([])
       }
     } catch (e) {
       setError((e as Error).message)
@@ -55,7 +60,7 @@ export function TokensAuditView({ project, onProjectDeleted }: Props) {
 
   useEffect(() => {
     loadAll()
-  }, [project.id, isAdmin])
+  }, [project.id, isAdmin, isOrgAdmin])
 
   const toggleScope = (scopeId: string) => {
     setSelectedScopes((prev) => (prev.includes(scopeId) ? prev.filter((s) => s !== scopeId) : [...prev, scopeId]))

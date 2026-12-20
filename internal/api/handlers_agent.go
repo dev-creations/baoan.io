@@ -49,7 +49,7 @@ func (s *Server) handleCreateAgentBundle(w http.ResponseWriter, r *http.Request)
 		Rules         []store.AgentInjectionRule `json:"rules"`
 		MCPPolicy     store.MCPPolicy            `json:"mcp_policy"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -59,6 +59,10 @@ func (s *Server) handleCreateAgentBundle(w http.ResponseWriter, r *http.Request)
 	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.Env)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if !p.CanAccessEnv(env.Slug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
 		return
 	}
 	b, err := s.agentVault.CreateBundle(r.Context(), proj.ID, env.ID, req.FolderPath, req.Name, req.Description, req.DefaultAction, req.Rules, req.MCPPolicy)
@@ -110,11 +114,11 @@ func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request
 		Label      string `json:"label"`
 		TTLMinutes int    `json:"ttl_minutes"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	sess, plain, err := s.agentVault.CreateSession(r.Context(), req.BundleID, req.Label, req.TTLMinutes, p.UserID)
+	sess, plain, err := s.agentVault.CreateSession(r.Context(), proj.ID, req.BundleID, req.Label, req.TTLMinutes, p.UserID)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -134,8 +138,8 @@ func (s *Server) handleRevokeAgentSession(w http.ResponseWriter, r *http.Request
 		return
 	}
 	sessID := r.PathValue("sessionId")
-	if err := s.agentVault.RevokeSession(r.Context(), sessID); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+	if err := s.agentVault.RevokeSession(r.Context(), proj.ID, sessID); err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
 	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "agent.session.revoke", "agent_session", sessID, &proj.ID, nil, p.IPAddress)
@@ -159,7 +163,7 @@ func (s *Server) handleListAgentEvents(w http.ResponseWriter, r *http.Request) {
 // handleTestAgentProxy executes a live request through the running Baoan Agent Vault MITM proxy
 // so users can verify secret injection, host-blocking, MCP filtering, and response redaction directly in the UI.
 func (s *Server) handleTestAgentProxy(w http.ResponseWriter, r *http.Request) {
-	_, _, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage", "editor")
+	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage", "editor")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
@@ -170,8 +174,13 @@ func (s *Server) handleTestAgentProxy(w http.ResponseWriter, r *http.Request) {
 		TargetURL    string `json:"target_url"`
 		Body         string `json:"body"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	rs, err := s.agentVault.ResolveAgentToken(r.Context(), req.SessionToken)
+	if err != nil || rs.Bundle.ProjectID != proj.ID {
+		writeErr(w, http.StatusForbidden, "agent session token does not belong to this project or is invalid")
 		return
 	}
 	if req.Method == "" {
@@ -196,9 +205,12 @@ func (s *Server) handleTestAgentProxy(w http.ResponseWriter, r *http.Request) {
 
 	client := &http.Client{
 		Timeout: 15 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 		Transport: &http.Transport{
 			Proxy:           http.ProxyURL(proxyURL),
-			TLSClientConfig: &tls.Config{RootCAs: pool},
+			TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12},
 		},
 	}
 

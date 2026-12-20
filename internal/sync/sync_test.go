@@ -44,7 +44,7 @@ func TestWebhookAndDotenvFileProviders(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	wh := &WebhookProvider{}
+	wh := &WebhookProvider{AllowPrivate: true}
 	secret := "my-hmac-key"
 	err := wh.Push(context.Background(),
 		map[string]any{"url": srv.URL, "signing_secret": secret},
@@ -63,24 +63,52 @@ func TestWebhookAndDotenvFileProviders(t *testing.T) {
 		t.Fatalf("signature mismatch: got %s want %s", gotSig, expectedSig)
 	}
 
-	// 2. Test DotenvFileProvider roundtrip
+	// 1b. WebhookProvider rejects SSRF to loopback by default and rejects path_suffix traversal
+	whStrict := &WebhookProvider{AllowPrivate: false}
+	if err := whStrict.Push(context.Background(), map[string]any{"url": srv.URL}, nil, map[string]string{"A": "1"}, SecretDiff{}, false); err == nil {
+		t.Fatal("expected strict WebhookProvider to block loopback SSRF")
+	}
+	if err := wh.Push(context.Background(), map[string]any{"url": srv.URL}, map[string]any{"path_suffix": "/../admin"}, map[string]string{"A": "1"}, SecretDiff{}, false); err == nil {
+		t.Fatal("expected path_suffix traversal to be rejected")
+	}
+
+	// 2. Test DotenvFileProvider roundtrip inside AllowedBaseDir + per-project isolation
 	tmpDir := t.TempDir()
-	fp := &DotenvFileProvider{}
-	connCfg := map[string]any{"base_dir": tmpDir}
+	fp := &DotenvFileProvider{AllowedBaseDir: tmpDir}
+	connCfgA := map[string]any{"base_dir": tmpDir, "_project_id": "proj-a"}
+	connCfgB := map[string]any{"base_dir": tmpDir, "_project_id": "proj-b"}
 	targetCfg := map[string]any{"filename": "prod.env", "format": "dotenv"}
-	if err := fp.Push(context.Background(), connCfg, targetCfg, map[string]string{"DB_PASS": "s3cr3t!", "APP_NAME": "Baoan Vault"}, SecretDiff{}, false); err != nil {
+	if err := fp.Push(context.Background(), connCfgA, targetCfg, map[string]string{"DB_PASS": "s3cr3t!", "APP_NAME": "Baoan Vault"}, SecretDiff{}, false); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(filepath.Join(tmpDir, "prod.env"))
+	raw, err := os.ReadFile(filepath.Join(tmpDir, "proj-a", "prod.env"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(raw), `APP_NAME="Baoan Vault"`) {
 		t.Fatalf("unexpected dotenv output: %s", string(raw))
 	}
-	fetched, known, err := fp.FetchRemote(context.Background(), connCfg, targetCfg)
+	fetched, known, err := fp.FetchRemote(context.Background(), connCfgA, targetCfg)
 	if err != nil || !known || fetched["DB_PASS"] != "s3cr3t!" {
 		t.Fatalf("unexpected fetch remote: %v %v %v", fetched, known, err)
+	}
+	// Project B must NOT see Project A's file
+	fetchedB, _, err := fp.FetchRemote(context.Background(), connCfgB, targetCfg)
+	if err != nil || len(fetchedB) != 0 {
+		t.Fatalf("project isolation violated: project B saw %v (err=%v)", fetchedB, err)
+	}
+	// Escaping AllowedBaseDir or writing via symlink must be rejected
+	if err := fp.ValidateConnection(context.Background(), map[string]any{"base_dir": "/etc", "_project_id": "proj-a"}); err == nil {
+		t.Fatal("expected base_dir outside AllowedBaseDir to be rejected")
+	}
+	if err := fp.ValidateConnection(context.Background(), map[string]any{"base_dir": "../outside", "_project_id": "proj-a"}); err == nil {
+		t.Fatal("expected relative traversal base_dir to be rejected")
+	}
+	symlinkFile := filepath.Join(tmpDir, "proj-a", "evil.env")
+	if err := os.Symlink("/etc/hosts", symlinkFile); err == nil {
+		if _, _, err := fp.FetchRemote(context.Background(), connCfgA, map[string]any{"filename": "evil.env"}); err == nil {
+			t.Fatal("expected symlink target file to be rejected")
+		}
 	}
 }
 
@@ -120,7 +148,10 @@ func TestCoolifyProviderLifecycle(t *testing.T) {
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
 
-	cp := &CoolifyProvider{}
+	cp := &CoolifyProvider{AllowPrivate: true}
+	if _, err := cp.resourcePath(map[string]any{"resource_type": "application", "resource_uuid": "../../servers"}); err == nil {
+		t.Fatal("expected Coolify resource_uuid path traversal to be rejected")
+	}
 	connCfg := map[string]any{"base_url": srv.URL, "api_token": "coolify-secret-tok"}
 	targetCfg := map[string]any{
 		"resource_type":      "application",

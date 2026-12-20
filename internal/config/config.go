@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,7 +23,9 @@ type Config struct {
 	AdminPassword             string
 	CookieSecure              bool
 	AgentAllowPrivateUpstream bool
+	SyncAllowPrivateUpstream  bool
 	AllowedOrigins            []string
+	TrustedProxies            []*net.IPNet
 
 	// Optional OIDC SSO (always free, zero paywall)
 	OIDCIssuer       string
@@ -41,7 +44,9 @@ func Load() (*Config, error) {
 		AdminPassword:             os.Getenv("BAOAN_ADMIN_PASSWORD"),
 		CookieSecure:              getEnvBool("BAOAN_COOKIE_SECURE", false),
 		AgentAllowPrivateUpstream: getEnvBool("BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM", false),
+		SyncAllowPrivateUpstream:  getEnvBool("BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM", false),
 		AllowedOrigins:            parseCSV(os.Getenv("BAOAN_ALLOWED_ORIGINS")),
+		TrustedProxies:            parseTrustedProxies(os.Getenv("BAOAN_TRUSTED_PROXIES")),
 		OIDCIssuer:                strings.TrimSpace(os.Getenv("BAOAN_OIDC_ISSUER")),
 		OIDCClientID:              strings.TrimSpace(os.Getenv("BAOAN_OIDC_CLIENT_ID")),
 		OIDCClientSecret:          strings.TrimSpace(os.Getenv("BAOAN_OIDC_CLIENT_SECRET")),
@@ -147,6 +152,35 @@ func parseCSV(raw string) []string {
 	for _, part := range strings.Split(raw, ",") {
 		if s := strings.TrimRight(strings.TrimSpace(part), "/"); s != "" {
 			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// ParseTrustedProxies parses a comma-separated list of IP addresses or CIDRs.
+func ParseTrustedProxies(raw string) []*net.IPNet {
+	return parseTrustedProxies(raw)
+}
+
+func parseTrustedProxies(raw string) []*net.IPNet {
+	var out []*net.IPNet
+	for _, part := range strings.Split(raw, ",") {
+		s := strings.TrimSpace(part)
+		if s == "" {
+			continue
+		}
+		if strings.Contains(s, "/") {
+			if _, ipNet, err := net.ParseCIDR(s); err == nil {
+				out = append(out, ipNet)
+			}
+			continue
+		}
+		if ip := net.ParseIP(s); ip != nil {
+			if ip4 := ip.To4(); ip4 != nil {
+				out = append(out, &net.IPNet{IP: ip4, Mask: net.CIDRMask(32, 32)})
+			} else {
+				out = append(out, &net.IPNet{IP: ip, Mask: net.CIDRMask(128, 128)})
+			}
 		}
 	}
 	return out

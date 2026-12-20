@@ -4,13 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -95,7 +95,7 @@ func cmdPull() *cobra.Command {
 			q.Set("env", env)
 			q.Set("folder", folder)
 			q.Set("format", format)
-			b, _, err := apiReq(http.MethodGet, fmt.Sprintf("/api/v1/projects/%s/secrets/export?%s", project, q.Encode()), nil)
+			b, _, err := apiReq(http.MethodGet, fmt.Sprintf("/api/v1/projects/%s/secrets/export?%s", url.PathEscape(project), q.Encode()), nil)
 			if err != nil {
 				return err
 			}
@@ -129,7 +129,7 @@ func cmdPush() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			b, _, err := apiReq(http.MethodPost, fmt.Sprintf("/api/v1/projects/%s/secrets/import", project), map[string]any{
+			b, _, err := apiReq(http.MethodPost, fmt.Sprintf("/api/v1/projects/%s/secrets/import", url.PathEscape(project)), map[string]any{
 				"env":         env,
 				"folder_path": folder,
 				"format":      format,
@@ -162,7 +162,7 @@ func cmdRun() *cobra.Command {
 			q.Set("env", env)
 			q.Set("folder", folder)
 			q.Set("format", "json")
-			b, _, err := apiReq(http.MethodGet, fmt.Sprintf("/api/v1/projects/%s/secrets/export?%s", project, q.Encode()), nil)
+			b, _, err := apiReq(http.MethodGet, fmt.Sprintf("/api/v1/projects/%s/secrets/export?%s", url.PathEscape(project), q.Encode()), nil)
 			if err != nil {
 				return err
 			}
@@ -196,7 +196,7 @@ func cmdSync() *cobra.Command {
 		Use:   "list",
 		Short: "List syncs for a project",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			b, _, err := apiReq(http.MethodGet, fmt.Sprintf("/api/v1/projects/%s/syncs", project), nil)
+			b, _, err := apiReq(http.MethodGet, fmt.Sprintf("/api/v1/projects/%s/syncs", url.PathEscape(project)), nil)
 			if err != nil {
 				return err
 			}
@@ -213,7 +213,7 @@ func cmdSync() *cobra.Command {
 		Short: "Execute a secret sync immediately",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			b, _, err := apiReq(http.MethodPost, fmt.Sprintf("/api/v1/projects/%s/syncs/%s/run", runProject, args[0]), nil)
+			b, _, err := apiReq(http.MethodPost, fmt.Sprintf("/api/v1/projects/%s/syncs/%s/run", url.PathEscape(runProject), url.PathEscape(args[0])), nil)
 			if err != nil {
 				return err
 			}
@@ -267,7 +267,7 @@ func cmdScan() *cobra.Command {
 			}
 
 			if report && project != "" && len(matches) > 0 {
-				if _, _, err := apiReq(http.MethodPost, fmt.Sprintf("/api/v1/projects/%s/radar/findings/report", project), map[string]any{"matches": matches}); err != nil {
+				if _, _, err := apiReq(http.MethodPost, fmt.Sprintf("/api/v1/projects/%s/radar/findings/report", url.PathEscape(project)), map[string]any{"matches": matches}); err != nil {
 					fmt.Fprintf(os.Stderr, "Warning: failed to report findings to server: %v\n", err)
 				} else {
 					fmt.Printf("Reported %d finding(s) to Baoan server (project=%s)\n", len(matches), project)
@@ -303,17 +303,41 @@ func cmdAgent() *cobra.Command {
 				return fmt.Errorf("--session or BAOAN_AGENT_SESSION is required")
 			}
 
-			// Download Baoan Agent Vault Root CA to a temp file
+			// Download Baoan Agent Vault Root CA into a private ephemeral temp file
 			caURL := strings.TrimRight(flagURL, "/") + "/api/v1/agent/ca.crt"
-			resp, err := http.Get(caURL) //nolint:gosec
+			caClient := &http.Client{Timeout: 15 * time.Second}
+			resp, err := caClient.Get(caURL) //nolint:gosec
 			if err != nil {
 				return fmt.Errorf("download Baoan Agent CA from %s: %w", caURL, err)
 			}
 			defer resp.Body.Close()
-			caBytes, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusOK {
+				return fmt.Errorf("download Baoan Agent CA returned HTTP %d", resp.StatusCode)
+			}
+			caBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+			if err != nil {
+				return fmt.Errorf("read Baoan Agent CA: %w", err)
+			}
+			block, _ := pem.Decode(caBytes)
+			if block == nil || block.Type != "CERTIFICATE" {
+				return fmt.Errorf("invalid PEM certificate returned from %s", caURL)
+			}
 
-			caPath := filepath.Join(os.TempDir(), "baoan-agent-ca.crt")
-			if err := os.WriteFile(caPath, caBytes, 0o644); err != nil {
+			caFile, err := os.CreateTemp("", "baoan-agent-ca-*.crt")
+			if err != nil {
+				return err
+			}
+			caPath := caFile.Name()
+			defer os.Remove(caPath)
+			if err := caFile.Chmod(0o600); err != nil {
+				_ = caFile.Close()
+				return err
+			}
+			if _, err := caFile.Write(caBytes); err != nil {
+				_ = caFile.Close()
+				return err
+			}
+			if err := caFile.Close(); err != nil {
 				return err
 			}
 

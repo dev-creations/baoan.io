@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 
 	"golang.org/x/crypto/argon2"
@@ -146,22 +147,61 @@ func HashPassword(password string) (string, error) {
 	), nil
 }
 
-// VerifyPassword verifies a plaintext password against an Argon2id encoded hash.
+// VerifyPassword verifies a plaintext password against an Argon2id encoded hash,
+// parsing m/t/p parameters from the PHC string.
 func VerifyPassword(password, encoded string) bool {
 	parts := strings.Split(encoded, "$")
-	if len(parts) != 6 || parts[1] != "argon2id" {
+	if len(parts) != 6 || parts[1] != "argon2id" || parts[2] != "v=19" {
+		return false
+	}
+	var (
+		memory      uint32
+		iterations  uint32
+		parallelism uint8
+	)
+	for _, kv := range strings.Split(parts[3], ",") {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			return false
+		}
+		n, err := strconv.ParseUint(v, 10, 32)
+		if err != nil {
+			return false
+		}
+		switch k {
+		case "m":
+			memory = uint32(n)
+		case "t":
+			iterations = uint32(n)
+		case "p":
+			if n == 0 || n > 255 {
+				return false
+			}
+			parallelism = uint8(n)
+		default:
+			return false
+		}
+	}
+	// Reject malformed or DoS-sized parameter sets (cap memory at 256 MiB, iterations at 16)
+	if memory < 8*1024 || memory > 256*1024 || iterations < 1 || iterations > 16 || parallelism < 1 {
 		return false
 	}
 	salt, err := base64.RawStdEncoding.DecodeString(parts[4])
-	if err != nil {
+	if err != nil || len(salt) == 0 {
 		return false
 	}
 	expectedHash, err := base64.RawStdEncoding.DecodeString(parts[5])
-	if err != nil {
+	if err != nil || len(expectedHash) == 0 || len(expectedHash) > 128 {
 		return false
 	}
-	actualHash := argon2.IDKey([]byte(password), salt, 3, 64*1024, 1, uint32(len(expectedHash)))
+	actualHash := argon2.IDKey([]byte(password), salt, iterations, memory, parallelism, uint32(len(expectedHash)))
 	return subtle.ConstantTimeCompare(actualHash, expectedHash) == 1
+}
+
+// VerifyDummyPassword performs a constant-cost Argon2id derivation to mitigate
+// user-enumeration timing side channels when an email does not exist.
+func VerifyDummyPassword(password string) {
+	_ = argon2.IDKey([]byte(password), []byte("baoan-dummy-salt"), 3, 64*1024, 1, 32)
 }
 
 // GeneratePrefixedToken creates a high-entropy token with a recognizable prefix (e.g. "bn_live_", "bn_ag_").

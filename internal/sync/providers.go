@@ -14,26 +14,28 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/dev-creations/baoan.io/internal/agentvault"
 	"github.com/dev-creations/baoan.io/internal/vault"
 	"golang.org/x/crypto/nacl/box"
 	"gopkg.in/yaml.v3"
 )
 
-func DefaultRegistry() map[string]Provider {
+func DefaultRegistry(allowedSyncDir string, allowPrivate bool) map[string]Provider {
 	providers := []Provider{
-		&CoolifyProvider{},
-		&GitHubActionsProvider{},
-		&CloudflareWorkersProvider{},
-		&VercelProvider{},
-		&KubernetesProvider{},
-		&WebhookProvider{},
-		&DotenvFileProvider{},
+		&CoolifyProvider{AllowPrivate: allowPrivate},
+		&GitHubActionsProvider{AllowPrivate: allowPrivate},
+		&CloudflareWorkersProvider{AllowPrivate: allowPrivate},
+		&VercelProvider{AllowPrivate: allowPrivate},
+		&KubernetesProvider{AllowPrivate: allowPrivate},
+		&WebhookProvider{AllowPrivate: allowPrivate},
+		&DotenvFileProvider{AllowedBaseDir: allowedSyncDir},
 	}
 	reg := make(map[string]Provider, len(providers))
 	for _, p := range providers {
@@ -42,8 +44,35 @@ func DefaultRegistry() map[string]Provider {
 	return reg
 }
 
+func validateHTTPURL(raw, fieldName string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%s must be a valid http:// or https:// URL", fieldName)
+	}
+	return nil
+}
+
+func newSafeSyncHTTPClient(timeout time.Duration, allowPrivate, skipTLS bool) *http.Client {
+	return &http.Client{
+		Timeout: timeout,
+		// Never automatically follow redirects when sending secrets or bearer tokens
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+		Transport: &http.Transport{
+			DialContext: agentvault.NewSafeDialContext(allowPrivate),
+			TLSClientConfig: &tls.Config{
+				MinVersion:         tls.VersionTLS12,
+				InsecureSkipVerify: skipTLS, //nolint:gosec
+			},
+		},
+	}
+}
+
 // 1. WebhookProvider — Signed HMAC-SHA256 HTTP webhook delivery (universal fallback + easy local testing).
-type WebhookProvider struct{}
+type WebhookProvider struct {
+	AllowPrivate bool
+}
 
 func (p *WebhookProvider) Meta() ProviderMeta {
 	return ProviderMeta{
@@ -63,11 +92,7 @@ func (p *WebhookProvider) Meta() ProviderMeta {
 }
 
 func (p *WebhookProvider) ValidateConnection(_ context.Context, cfg map[string]any) error {
-	u := strings.TrimSpace(strVal(cfg, "url"))
-	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-		return errors.New("webhook url must start with http:// or https://")
-	}
-	return nil
+	return validateHTTPURL(strVal(cfg, "url"), "webhook url")
 }
 
 func (p *WebhookProvider) FetchRemote(_ context.Context, _, _ map[string]any) (map[string]string, bool, error) {
@@ -75,8 +100,15 @@ func (p *WebhookProvider) FetchRemote(_ context.Context, _, _ map[string]any) (m
 }
 
 func (p *WebhookProvider) Push(ctx context.Context, connCfg, targetCfg map[string]any, source map[string]string, diff SecretDiff, deleteRemoved bool) error {
-	targetURL := strings.TrimRight(strings.TrimSpace(strVal(connCfg, "url")), "/")
+	baseURL := strings.TrimRight(strings.TrimSpace(strVal(connCfg, "url")), "/")
+	if err := validateHTTPURL(baseURL, "webhook url"); err != nil {
+		return err
+	}
+	targetURL := baseURL
 	if suffix := strings.TrimSpace(strVal(targetCfg, "path_suffix")); suffix != "" {
+		if strings.ContainsAny(suffix, "?#@\\") || strings.Contains(suffix, "..") || strings.Contains(suffix, "://") {
+			return errors.New("invalid webhook path_suffix")
+		}
 		if !strings.HasPrefix(suffix, "/") {
 			suffix = "/" + suffix
 		}
@@ -107,7 +139,7 @@ func (p *WebhookProvider) Push(ctx context.Context, connCfg, targetCfg map[strin
 		mac.Write(body)
 		req.Header.Set("X-Baoan-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := newSafeSyncHTTPClient(15*time.Second, p.AllowPrivate, false)
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("webhook request failed: %w", err)
@@ -120,16 +152,18 @@ func (p *WebhookProvider) Push(ctx context.Context, connCfg, targetCfg map[strin
 	return nil
 }
 
-// 2. DotenvFileProvider — Atomic file sync (.env / json / yaml) for local/Docker/self-hosted servers.
-type DotenvFileProvider struct{}
+// 2. DotenvFileProvider — Atomic, sandboxed file sync (.env / json / yaml) strictly inside AllowedBaseDir (isolated per project).
+type DotenvFileProvider struct {
+	AllowedBaseDir string
+}
 
 func (p *DotenvFileProvider) Meta() ProviderMeta {
 	return ProviderMeta{
 		ID:          "dotenv_file",
 		Name:        "File Export",
-		Description: "Write secrets atomically as .env, JSON, or YAML to a local volume.",
+		Description: "Write secrets atomically as .env, JSON, or YAML to a sandboxed directory inside /data/synced.",
 		ConnectionFields: []FieldSpec{
-			{Name: "base_dir", Label: "Base Directory", Type: "text", Required: true, Placeholder: "/data/synced"},
+			{Name: "base_dir", Label: "Base Directory (inside /data/synced)", Type: "text", Required: true, Placeholder: "/data/synced"},
 		},
 		TargetFields: []FieldSpec{
 			{Name: "filename", Label: "File Name", Type: "text", Required: true, Placeholder: "app-prod.env"},
@@ -139,20 +173,115 @@ func (p *DotenvFileProvider) Meta() ProviderMeta {
 	}
 }
 
-func (p *DotenvFileProvider) ValidateConnection(_ context.Context, cfg map[string]any) error {
-	if strings.TrimSpace(strVal(cfg, "base_dir")) == "" {
-		return errors.New("base_dir is required")
+func (p *DotenvFileProvider) resolveBaseDir(cfg map[string]any) (string, error) {
+	rawBase := strings.TrimSpace(strVal(cfg, "base_dir"))
+	if rawBase == "" {
+		return "", errors.New("base_dir is required")
 	}
-	return nil
+	if strings.TrimSpace(p.AllowedBaseDir) == "" {
+		return "", errors.New("file export provider is disabled (no AllowedBaseDir configured)")
+	}
+	rootAbs, err := filepath.Abs(filepath.Clean(p.AllowedBaseDir))
+	if err != nil {
+		return "", fmt.Errorf("invalid allowed sync directory: %w", err)
+	}
+
+	// Isolate each project inside its own subdirectory under AllowedBaseDir
+	projectRoot := rootAbs
+	if projID := strings.TrimSpace(strVal(cfg, "_project_id")); projID != "" {
+		safeProj := filepath.Base(projID)
+		if safeProj == "." || safeProj == ".." || safeProj == "/" {
+			return "", errors.New("invalid project scope")
+		}
+		projectRoot = filepath.Join(rootAbs, safeProj)
+	}
+
+	var candidate string
+	if filepath.IsAbs(rawBase) {
+		cleaned := filepath.Clean(rawBase)
+		rel, relErr := filepath.Rel(rootAbs, cleaned)
+		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("base_dir %q must be inside %s", rawBase, rootAbs)
+		}
+		if rel == "." {
+			candidate = projectRoot
+		} else {
+			candidate = filepath.Join(projectRoot, rel)
+		}
+	} else {
+		candidate = filepath.Join(projectRoot, filepath.Clean(rawBase))
+	}
+
+	candAbs, err := filepath.Abs(candidate)
+	if err != nil {
+		return "", err
+	}
+	relToProj, err := filepath.Rel(projectRoot, candAbs)
+	if err != nil || relToProj == ".." || strings.HasPrefix(relToProj, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("base_dir %q escapes project sync sandbox", rawBase)
+	}
+
+	// Reject symlinks on any existing ancestor up to projectRoot
+	if err := ensureNoSymlinkEscape(rootAbs, candAbs); err != nil {
+		return "", err
+	}
+	return candAbs, nil
+}
+
+func ensureNoSymlinkEscape(rootAbs, targetAbs string) error {
+	// Resolve symlinks on rootAbs itself if it exists (e.g. /var -> /private/var on macOS)
+	resolvedRoot := rootAbs
+	if r, err := filepath.EvalSymlinks(rootAbs); err == nil {
+		resolvedRoot = r
+	}
+
+	// Walk upwards from targetAbs until we find an existing path and verify it stays inside resolvedRoot
+	cur := targetAbs
+	for {
+		info, err := os.Lstat(cur)
+		if err == nil {
+			if info.Mode()&os.ModeSymlink != 0 {
+				return errors.New("symlinks are not permitted in file sync paths")
+			}
+			resolved, rerr := filepath.EvalSymlinks(cur)
+			if rerr != nil {
+				return rerr
+			}
+			rel, rerr := filepath.Rel(resolvedRoot, resolved)
+			if rerr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return errors.New("resolved path escapes sync sandbox")
+			}
+			return nil
+		}
+		if !os.IsNotExist(err) {
+			return err
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return nil
+		}
+		cur = parent
+	}
+}
+
+func (p *DotenvFileProvider) ValidateConnection(_ context.Context, cfg map[string]any) error {
+	_, err := p.resolveBaseDir(cfg)
+	return err
 }
 
 func (p *DotenvFileProvider) resolvePath(connCfg, targetCfg map[string]any) (string, error) {
-	base := filepath.Clean(strings.TrimSpace(strVal(connCfg, "base_dir")))
-	name := strings.TrimSpace(strVal(targetCfg, "filename"))
-	if base == "" || name == "" {
-		return "", errors.New("base_dir and filename are required")
+	base, err := p.resolveBaseDir(connCfg)
+	if err != nil {
+		return "", err
 	}
-	full := filepath.Clean(filepath.Join(base, filepath.Base(name)))
+	name := strings.TrimSpace(strVal(targetCfg, "filename"))
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\`) {
+		return "", errors.New("valid filename without path separators is required")
+	}
+	full := filepath.Join(base, name)
+	if info, err := os.Lstat(full); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return "", errors.New("target file must not be a symlink")
+	}
 	return full, nil
 }
 
@@ -226,15 +355,32 @@ func (p *DotenvFileProvider) Push(_ context.Context, connCfg, targetCfg map[stri
 		return err
 	}
 
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, content, 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(filepath.Dir(path), ".baoan-sync-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	tmpPath := tmpFile.Name()
+	if err := tmpFile.Chmod(0o600); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if _, err := tmpFile.Write(content); err != nil {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	return os.Rename(tmpPath, path)
 }
 
 // 3. GitHubActionsProvider — Real GitHub Actions Secrets API with libsodium SealedBox encryption.
-type GitHubActionsProvider struct{}
+type GitHubActionsProvider struct {
+	AllowPrivate bool
+}
 
 func (p *GitHubActionsProvider) Meta() ProviderMeta {
 	return ProviderMeta{
@@ -257,6 +403,11 @@ func (p *GitHubActionsProvider) ValidateConnection(_ context.Context, cfg map[st
 	if strings.TrimSpace(strVal(cfg, "token")) == "" {
 		return errors.New("GitHub token is required")
 	}
+	if b := strings.TrimSpace(strVal(cfg, "api_base")); b != "" {
+		if err := validateHTTPURL(b, "api_base"); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -273,14 +424,15 @@ func (p *GitHubActionsProvider) FetchRemote(ctx context.Context, connCfg, target
 	if owner == "" || repo == "" {
 		return nil, false, errors.New("owner and repo are required")
 	}
-	url := fmt.Sprintf("%s/repos/%s/%s/actions/secrets?per_page=100", p.apiBase(connCfg), owner, repo)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	endpoint := fmt.Sprintf("%s/repos/%s/%s/actions/secrets?per_page=100",
+		p.apiBase(connCfg), url.PathEscape(owner), url.PathEscape(repo))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+strVal(connCfg, "token"))
 	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	resp, err := newSafeSyncHTTPClient(15*time.Second, p.AllowPrivate, false).Do(req)
 	if err != nil {
 		return nil, false, err
 	}
@@ -294,7 +446,7 @@ func (p *GitHubActionsProvider) FetchRemote(ctx context.Context, connCfg, target
 			Name string `json:"name"`
 		} `json:"secrets"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&payload); err != nil {
 		return nil, false, err
 	}
 	m := make(map[string]string, len(payload.Secrets))
@@ -307,12 +459,15 @@ func (p *GitHubActionsProvider) FetchRemote(ctx context.Context, connCfg, target
 func (p *GitHubActionsProvider) Push(ctx context.Context, connCfg, targetCfg map[string]any, source map[string]string, diff SecretDiff, deleteRemoved bool) error {
 	owner := strings.TrimSpace(strVal(targetCfg, "owner"))
 	repo := strings.TrimSpace(strVal(targetCfg, "repo"))
+	if owner == "" || repo == "" {
+		return errors.New("owner and repo are required")
+	}
 	token := strVal(connCfg, "token")
 	base := p.apiBase(connCfg)
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := newSafeSyncHTTPClient(15*time.Second, p.AllowPrivate, false)
 
 	// Fetch repo public key for NaCl SealedBox encryption
-	pkURL := fmt.Sprintf("%s/repos/%s/%s/actions/secrets/public-key", base, owner, repo)
+	pkURL := fmt.Sprintf("%s/repos/%s/%s/actions/secrets/public-key", base, url.PathEscape(owner), url.PathEscape(repo))
 	pkReq, err := http.NewRequestWithContext(ctx, http.MethodGet, pkURL, nil)
 	if err != nil {
 		return err
@@ -332,7 +487,7 @@ func (p *GitHubActionsProvider) Push(ctx context.Context, connCfg, targetCfg map
 		KeyID string `json:"key_id"`
 		Key   string `json:"key"`
 	}
-	if err := json.NewDecoder(pkResp.Body).Decode(&pk); err != nil {
+	if err := json.NewDecoder(io.LimitReader(pkResp.Body, 1<<20)).Decode(&pk); err != nil {
 		return err
 	}
 	pubBytes, err := base64.StdEncoding.DecodeString(pk.Key)
@@ -351,7 +506,7 @@ func (p *GitHubActionsProvider) Push(ctx context.Context, connCfg, targetCfg map
 			"encrypted_value": base64.StdEncoding.EncodeToString(encrypted),
 			"key_id":          pk.KeyID,
 		})
-		putURL := fmt.Sprintf("%s/repos/%s/%s/actions/secrets/%s", base, owner, repo, k)
+		putURL := fmt.Sprintf("%s/repos/%s/%s/actions/secrets/%s", base, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(k))
 		req, err := http.NewRequestWithContext(ctx, http.MethodPut, putURL, bytes.NewReader(body))
 		if err != nil {
 			return err
@@ -371,8 +526,11 @@ func (p *GitHubActionsProvider) Push(ctx context.Context, connCfg, targetCfg map
 
 	if deleteRemoved {
 		for _, k := range diff.Deleted {
-			delURL := fmt.Sprintf("%s/repos/%s/%s/actions/secrets/%s", base, owner, repo, k)
-			req, _ := http.NewRequestWithContext(ctx, http.MethodDelete, delURL, nil)
+			delURL := fmt.Sprintf("%s/repos/%s/%s/actions/secrets/%s", base, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(k))
+			req, err := http.NewRequestWithContext(ctx, http.MethodDelete, delURL, nil)
+			if err != nil {
+				return err
+			}
 			req.Header.Set("Authorization", "Bearer "+token)
 			req.Header.Set("Accept", "application/vnd.github+json")
 			resp, err := client.Do(req)
@@ -385,7 +543,9 @@ func (p *GitHubActionsProvider) Push(ctx context.Context, connCfg, targetCfg map
 }
 
 // 4. CloudflareWorkersProvider — Cloudflare Workers Secrets API.
-type CloudflareWorkersProvider struct{}
+type CloudflareWorkersProvider struct {
+	AllowPrivate bool
+}
 
 func (p *CloudflareWorkersProvider) Meta() ProviderMeta {
 	return ProviderMeta{
@@ -411,14 +571,14 @@ func (p *CloudflareWorkersProvider) ValidateConnection(_ context.Context, cfg ma
 }
 
 func (p *CloudflareWorkersProvider) FetchRemote(ctx context.Context, connCfg, targetCfg map[string]any) (map[string]string, bool, error) {
-	url := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/workers/scripts/%s/secrets",
-		strVal(connCfg, "account_id"), strVal(targetCfg, "script_name"))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	endpoint := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/workers/scripts/%s/secrets",
+		url.PathEscape(strVal(connCfg, "account_id")), url.PathEscape(strVal(targetCfg, "script_name")))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, false, err
 	}
 	req.Header.Set("Authorization", "Bearer "+strVal(connCfg, "api_token"))
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	resp, err := newSafeSyncHTTPClient(15*time.Second, p.AllowPrivate, false).Do(req)
 	if err != nil {
 		return nil, false, err
 	}
@@ -431,7 +591,7 @@ func (p *CloudflareWorkersProvider) FetchRemote(ctx context.Context, connCfg, ta
 			Name string `json:"name"`
 		} `json:"result"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&payload)
+	_ = json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&payload)
 	m := make(map[string]string, len(payload.Result))
 	for _, r := range payload.Result {
 		m[r.Name] = ""
@@ -440,9 +600,9 @@ func (p *CloudflareWorkersProvider) FetchRemote(ctx context.Context, connCfg, ta
 }
 
 func (p *CloudflareWorkersProvider) Push(ctx context.Context, connCfg, targetCfg map[string]any, source map[string]string, diff SecretDiff, deleteRemoved bool) error {
-	client := &http.Client{Timeout: 15 * time.Second}
+	client := newSafeSyncHTTPClient(15*time.Second, p.AllowPrivate, false)
 	base := fmt.Sprintf("https://api.cloudflare.com/client/v4/accounts/%s/workers/scripts/%s/secrets",
-		strVal(connCfg, "account_id"), strVal(targetCfg, "script_name"))
+		url.PathEscape(strVal(connCfg, "account_id")), url.PathEscape(strVal(targetCfg, "script_name")))
 	token := strVal(connCfg, "api_token")
 
 	for k, v := range source {
@@ -464,7 +624,10 @@ func (p *CloudflareWorkersProvider) Push(ctx context.Context, connCfg, targetCfg
 	}
 	if deleteRemoved {
 		for _, k := range diff.Deleted {
-			req, _ := http.NewRequestWithContext(ctx, http.MethodDelete, base+"/"+k, nil)
+			req, err := http.NewRequestWithContext(ctx, http.MethodDelete, base+"/"+url.PathEscape(k), nil)
+			if err != nil {
+				return err
+			}
 			req.Header.Set("Authorization", "Bearer "+token)
 			resp, err := client.Do(req)
 			if err == nil {
@@ -476,7 +639,9 @@ func (p *CloudflareWorkersProvider) Push(ctx context.Context, connCfg, targetCfg
 }
 
 // 5. VercelProvider — Vercel Project Env Vars API.
-type VercelProvider struct{}
+type VercelProvider struct {
+	AllowPrivate bool
+}
 
 func (p *VercelProvider) Meta() ProviderMeta {
 	return ProviderMeta{
@@ -507,14 +672,17 @@ func (p *VercelProvider) FetchRemote(_ context.Context, _, _ map[string]any) (ma
 }
 
 func (p *VercelProvider) Push(ctx context.Context, connCfg, targetCfg map[string]any, source map[string]string, _ SecretDiff, _ bool) error {
-	projectID := strVal(targetCfg, "project_id")
+	projectID := strings.TrimSpace(strVal(targetCfg, "project_id"))
+	if projectID == "" {
+		return errors.New("project_id is required")
+	}
 	targetEnv := strVal(targetCfg, "target_env")
 	if targetEnv == "" {
 		targetEnv = "production"
 	}
-	url := fmt.Sprintf("https://api.vercel.com/v10/projects/%s/env?upsert=true", projectID)
-	if team := strVal(connCfg, "team_id"); team != "" {
-		url += "&teamId=" + team
+	endpoint := fmt.Sprintf("https://api.vercel.com/v10/projects/%s/env?upsert=true", url.PathEscape(projectID))
+	if team := strings.TrimSpace(strVal(connCfg, "team_id")); team != "" {
+		endpoint += "&teamId=" + url.QueryEscape(team)
 	}
 	items := make([]map[string]any, 0, len(source))
 	for k, v := range source {
@@ -526,13 +694,13 @@ func (p *VercelProvider) Push(ctx context.Context, connCfg, targetCfg map[string
 		})
 	}
 	body, _ := json.Marshal(items)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+strVal(connCfg, "token"))
 	req.Header.Set("Content-Type", "application/json")
-	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	resp, err := newSafeSyncHTTPClient(15*time.Second, p.AllowPrivate, false).Do(req)
 	if err != nil {
 		return err
 	}
@@ -545,7 +713,9 @@ func (p *VercelProvider) Push(ctx context.Context, connCfg, targetCfg map[string
 }
 
 // 6. KubernetesProvider — Syncs directly to Kubernetes Secret objects via K8s REST API.
-type KubernetesProvider struct{}
+type KubernetesProvider struct {
+	AllowPrivate bool
+}
 
 func (p *KubernetesProvider) Meta() ProviderMeta {
 	return ProviderMeta{
@@ -566,29 +736,32 @@ func (p *KubernetesProvider) Meta() ProviderMeta {
 }
 
 func (p *KubernetesProvider) ValidateConnection(_ context.Context, cfg map[string]any) error {
-	if strVal(cfg, "api_server") == "" || strVal(cfg, "bearer_token") == "" {
-		return errors.New("api_server and bearer_token are required")
+	if err := validateHTTPURL(strVal(cfg, "api_server"), "api_server"); err != nil {
+		return err
+	}
+	if strings.TrimSpace(strVal(cfg, "bearer_token")) == "" {
+		return errors.New("bearer_token is required")
 	}
 	return nil
 }
 
 func (p *KubernetesProvider) client(cfg map[string]any) *http.Client {
 	skip := strings.EqualFold(strVal(cfg, "insecure_skip_verify"), "true")
-	return &http.Client{
-		Timeout: 15 * time.Second,
-		Transport: &http.Transport{
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: skip}, //nolint:gosec
-		},
-	}
+	return newSafeSyncHTTPClient(15*time.Second, p.AllowPrivate, skip)
 }
 
 func (p *KubernetesProvider) FetchRemote(ctx context.Context, connCfg, targetCfg map[string]any) (map[string]string, bool, error) {
-	url := fmt.Sprintf("%s/api/v1/namespaces/%s/secrets/%s",
+	ns := strings.TrimSpace(strVal(targetCfg, "namespace"))
+	name := strings.TrimSpace(strVal(targetCfg, "secret_name"))
+	if ns == "" || name == "" {
+		return nil, false, errors.New("namespace and secret_name are required")
+	}
+	endpoint := fmt.Sprintf("%s/api/v1/namespaces/%s/secrets/%s",
 		strings.TrimRight(strVal(connCfg, "api_server"), "/"),
-		strVal(targetCfg, "namespace"),
-		strVal(targetCfg, "secret_name"),
+		url.PathEscape(ns),
+		url.PathEscape(name),
 	)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil, false, err
 	}
@@ -607,7 +780,7 @@ func (p *KubernetesProvider) FetchRemote(ctx context.Context, connCfg, targetCfg
 	var obj struct {
 		Data map[string]string `json:"data"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&obj); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&obj); err != nil {
 		return nil, false, err
 	}
 	out := make(map[string]string, len(obj.Data))
@@ -621,8 +794,11 @@ func (p *KubernetesProvider) FetchRemote(ctx context.Context, connCfg, targetCfg
 }
 
 func (p *KubernetesProvider) Push(ctx context.Context, connCfg, targetCfg map[string]any, source map[string]string, _ SecretDiff, _ bool) error {
-	ns := strVal(targetCfg, "namespace")
-	name := strVal(targetCfg, "secret_name")
+	ns := strings.TrimSpace(strVal(targetCfg, "namespace"))
+	name := strings.TrimSpace(strVal(targetCfg, "secret_name"))
+	if ns == "" || name == "" {
+		return errors.New("namespace and secret_name are required")
+	}
 	base := strings.TrimRight(strVal(connCfg, "api_server"), "/")
 	token := strVal(connCfg, "bearer_token")
 
@@ -645,8 +821,11 @@ func (p *KubernetesProvider) Push(ctx context.Context, connCfg, targetCfg map[st
 	client := p.client(connCfg)
 
 	// Try PUT first; if 404, POST to create
-	putURL := fmt.Sprintf("%s/api/v1/namespaces/%s/secrets/%s", base, ns, name)
-	req, _ := http.NewRequestWithContext(ctx, http.MethodPut, putURL, bytes.NewReader(body))
+	putURL := fmt.Sprintf("%s/api/v1/namespaces/%s/secrets/%s", base, url.PathEscape(ns), url.PathEscape(name))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, putURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
@@ -655,8 +834,11 @@ func (p *KubernetesProvider) Push(ctx context.Context, connCfg, targetCfg map[st
 	}
 	resp.Body.Close()
 	if resp.StatusCode == http.StatusNotFound {
-		postURL := fmt.Sprintf("%s/api/v1/namespaces/%s/secrets", base, ns)
-		creq, _ := http.NewRequestWithContext(ctx, http.MethodPost, postURL, bytes.NewReader(body))
+		postURL := fmt.Sprintf("%s/api/v1/namespaces/%s/secrets", base, url.PathEscape(ns))
+		creq, err := http.NewRequestWithContext(ctx, http.MethodPost, postURL, bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
 		creq.Header.Set("Authorization", "Bearer "+token)
 		creq.Header.Set("Content-Type", "application/json")
 		cresp, err := client.Do(creq)

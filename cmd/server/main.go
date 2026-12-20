@@ -58,8 +58,8 @@ func main() {
 	}
 
 	vaultSvc := vault.NewService(st, cipher)
-	syncSvc := bsync.NewService(st, cipher, vaultSvc)
-	radarSvc := radar.NewService(st, cipher)
+	syncSvc := bsync.NewService(st, cipher, vaultSvc, cfg.DataDir, cfg.SyncAllowPrivateUpstream)
+	radarSvc := radar.NewService(st, cipher, cfg.SyncAllowPrivateUpstream)
 	agentSvc, err := agentvault.NewService(st, vaultSvc, cfg.DataDir, cfg.AgentAllowPrivateUpstream)
 	if err != nil {
 		slog.Error("failed to initialize Agent Vault", "err", err)
@@ -75,6 +75,7 @@ func main() {
 		Addr:              ":" + cfg.AgentProxyPort,
 		Handler:           agentSvc.NewProxy(),
 		ReadHeaderTimeout: 15 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 	go func() {
 		slog.Info("Baoan Agent Vault MITM/MCP Proxy listening", "addr", proxyServer.Addr, "allow_private_upstream", cfg.AgentAllowPrivateUpstream)
@@ -89,6 +90,9 @@ func main() {
 		Addr:              ":" + cfg.Port,
 		Handler:           apiSrv.Handler(),
 		ReadHeaderTimeout: 15 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 	go func() {
 		slog.Info("Baoan Server (API + Dashboard) listening", "addr", httpServer.Addr, "license", "MIT", "sync_limit", "unlimited")

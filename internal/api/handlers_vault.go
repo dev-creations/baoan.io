@@ -9,19 +9,19 @@ import (
 
 func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
+	if p.Type == "service_token" {
+		projects, err := s.vault.ListProjectsForToken(r.Context(), p.TokenProjectID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, projects)
+		return
+	}
 	projects, err := s.vault.ListProjects(r.Context(), p.UserID, p.Role)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
-	}
-	if p.Type == "service_token" {
-		filtered := projects[:0]
-		for _, pr := range projects {
-			if pr.ID == p.TokenProjectID {
-				filtered = append(filtered, pr)
-			}
-		}
-		projects = filtered
 	}
 	writeJSON(w, http.StatusOK, projects)
 }
@@ -37,7 +37,7 @@ func (s *Server) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 		Slug        string `json:"slug"`
 		Description string `json:"description"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -83,11 +83,15 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request)
 		writeErr(w, code, err.Error())
 		return
 	}
+	if p.Type == "service_token" && !p.CanAccessEnv("*") {
+		writeErr(w, http.StatusForbidden, "environment-restricted tokens cannot create environments")
+		return
+	}
 	var req struct {
 		Name string `json:"name"`
 		Slug string `json:"slug"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -145,7 +149,7 @@ func (s *Server) handleUpsertSecret(w http.ResponseWriter, r *http.Request) {
 		Description string `json:"description"`
 		Comment     string `json:"comment"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -182,6 +186,15 @@ func (s *Server) handleDeleteSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secID := r.PathValue("secretId")
+	envSlug, err := s.vault.GetSecretEnvSlug(r.Context(), proj.ID, secID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if !p.CanAccessEnv(envSlug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+envSlug)
+		return
+	}
 	if err := s.vault.DeleteSecret(r.Context(), proj.ID, secID); err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
@@ -191,12 +204,22 @@ func (s *Server) handleDeleteSecret(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListSecretVersions(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read", "viewer")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return
 	}
-	versions, err := s.vault.ListSecretVersions(r.Context(), proj.ID, r.PathValue("secretId"))
+	secID := r.PathValue("secretId")
+	envSlug, err := s.vault.GetSecretEnvSlug(r.Context(), proj.ID, secID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if !p.CanAccessEnv(envSlug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+envSlug)
+		return
+	}
+	versions, err := s.vault.ListSecretVersions(r.Context(), proj.ID, secID)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
@@ -210,14 +233,24 @@ func (s *Server) handleRollbackSecret(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err.Error())
 		return
 	}
+	secID := r.PathValue("secretId")
+	envSlug, err := s.vault.GetSecretEnvSlug(r.Context(), proj.ID, secID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if !p.CanAccessEnv(envSlug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+envSlug)
+		return
+	}
 	var req struct {
 		Version int `json:"version"`
 	}
-	if err := decodeJSON(r, &req); err != nil || req.Version <= 0 {
+	if err := decodeJSON(w, r, &req); err != nil || req.Version <= 0 {
 		writeErr(w, http.StatusBadRequest, "valid version is required")
 		return
 	}
-	sec, err := s.vault.RollbackSecret(r.Context(), proj.ID, r.PathValue("secretId"), req.Version, p.ActorLabel())
+	sec, err := s.vault.RollbackSecret(r.Context(), proj.ID, secID, req.Version, p.ActorLabel())
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -242,13 +275,20 @@ func (s *Server) handleImportSecrets(w http.ResponseWriter, r *http.Request) {
 		Format     string `json:"format"` // auto | dotenv | json | infisical
 		Content    string `json:"content"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSONLimit(w, r, &req, largeMaxBodyBytes); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
+	}
+	if req.Env == "" {
+		req.Env = "development"
 	}
 	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.Env)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if !p.CanAccessEnv(env.Slug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
 		return
 	}
 	parsed, err := vault.ParseImport(req.Content, req.Format)
@@ -309,9 +349,13 @@ func (s *Server) handleExportSecrets(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListServiceTokens(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "*", "admin")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
+		return
+	}
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only user sessions can manage service tokens")
 		return
 	}
 	tokens, err := s.auth.ListServiceTokens(r.Context(), proj.ID)
@@ -328,13 +372,17 @@ func (s *Server) handleCreateServiceToken(w http.ResponseWriter, r *http.Request
 		writeErr(w, code, err.Error())
 		return
 	}
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only user sessions can create service tokens")
+		return
+	}
 	var req struct {
 		Name             string   `json:"name"`
 		Scopes           []string `json:"scopes"`
 		EnvironmentSlugs []string `json:"environment_slugs"`
 		TTLDays          int      `json:"ttl_days"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -351,6 +399,10 @@ func (s *Server) handleRevokeServiceToken(w http.ResponseWriter, r *http.Request
 	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*", "admin")
 	if err != nil {
 		writeErr(w, code, err.Error())
+		return
+	}
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only user sessions can revoke service tokens")
 		return
 	}
 	tokenID := r.PathValue("tokenId")

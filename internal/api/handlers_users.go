@@ -17,7 +17,7 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 		CurrentPassword string `json:"current_password"`
 		NewPassword     string `json:"new_password"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -38,8 +38,8 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
-	if p.Type != "user" {
-		writeErr(w, http.StatusForbidden, "only user sessions can view users")
+	if p.Type != "user" || p.Role != "admin" {
+		writeErr(w, http.StatusForbidden, "organization admin role required")
 		return
 	}
 	users, err := s.auth.ListUsers(r.Context())
@@ -62,7 +62,7 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		Password string `json:"password"`
 		Role     string `json:"role"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -88,7 +88,7 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Role string `json:"role"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
@@ -117,9 +117,13 @@ func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListProjectMembers(w http.ResponseWriter, r *http.Request) {
-	proj, _, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read", "viewer")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
+		return
+	}
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only user sessions can view project members")
 		return
 	}
 	members, err := s.auth.ListProjectMembers(r.Context(), proj.ID)
@@ -145,7 +149,7 @@ func (s *Server) handleUpsertProjectMember(w http.ResponseWriter, r *http.Reques
 		UserID string `json:"user_id"`
 		Role   string `json:"role"`
 	}
-	if err := decodeJSON(r, &req); err != nil {
+	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}

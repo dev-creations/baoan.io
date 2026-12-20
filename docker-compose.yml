@@ -25,18 +25,20 @@ services:
         condition: service_healthy
     ports:
       - "${BAOAN_PORT:-8080}:8080"
-      - "${BAOAN_AGENT_PROXY_PORT:-8443}:8443"
+      - "127.0.0.1:${BAOAN_AGENT_PROXY_PORT:-8443}:8443"
     environment:
       BAOAN_PORT: "8080"
       BAOAN_AGENT_PROXY_PORT: "8443"
       BAOAN_DATABASE_URL: "postgres://baoan:${POSTGRES_PASSWORD:-baoan_dev_password}@postgres:5432/baoan?sslmode=disable"
-      BAOAN_MASTER_KEY: "${BAOAN_MASTER_KEY:-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef}"
+      BAOAN_MASTER_KEY: "${BAOAN_MASTER_KEY:-}"
       BAOAN_ADMIN_EMAIL: "${BAOAN_ADMIN_EMAIL:-}"
       BAOAN_ADMIN_PASSWORD: "${BAOAN_ADMIN_PASSWORD:-}"
       BAOAN_DATA_DIR: "/data"
       BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM: "${BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM:-false}"
+      BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM: "${BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM:-false}"
       BAOAN_COOKIE_SECURE: "${BAOAN_COOKIE_SECURE:-false}"
       BAOAN_ALLOWED_ORIGINS: "${BAOAN_ALLOWED_ORIGINS:-}"
+      BAOAN_TRUSTED_PROXIES: "${BAOAN_TRUSTED_PROXIES:-}"
     volumes:
       - baoan_data:/data
 
