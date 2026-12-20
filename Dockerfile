@@ -27,7 +27,18 @@ RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w" -o /out/baoan ./cmd/cli
 
-# 4. Cross-compile Server binary (embeds built web UI)
+# 4. Cross-compile isolated Radar scanner binary (zero DB / zero master-key dependencies; runs in parallel)
+FROM go-deps AS scanner-builder
+ARG TARGETOS=linux
+ARG TARGETARCH
+COPY cmd/scanner/ ./cmd/scanner/
+COPY internal/ ./internal/
+RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
+    --mount=type=cache,id=gobuild-${TARGETOS}-${TARGETARCH},target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w" -o /out/baoan-scanner ./cmd/scanner
+
+# 5. Cross-compile Server binary (embeds built web UI)
 FROM go-deps AS server-builder
 ARG TARGETOS=linux
 ARG TARGETARCH
@@ -39,7 +50,7 @@ RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
     CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
     go build -trimpath -ldflags="-s -w" -o /out/baoan-server ./cmd/server
 
-# 5. Optional devtarget builder (stdlib-only; skipped when building target=production)
+# 6. Optional devtarget builder (stdlib-only; skipped when building target=production)
 FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS devtarget-builder
 ARG TARGETOS=linux
 ARG TARGETARCH
@@ -57,7 +68,28 @@ COPY --from=devtarget-builder /out/baoan-devtarget /usr/local/bin/baoan-devtarge
 EXPOSE 9090
 ENTRYPOINT ["/usr/local/bin/baoan-devtarget"]
 
-# 6. Hardened Production Runtime Image (default target)
+# Optional minimal isolated Radar scanner image (used by docker-compose.yml --profile sandbox)
+FROM alpine:3.25 AS scanner
+LABEL org.opencontainers.image.title="Baoan Radar Scanner" \
+      org.opencontainers.image.description="Isolated, zero-secret Radar Git repository scanner sidecar/job image" \
+      org.opencontainers.image.licenses="MIT"
+
+RUN apk add --no-cache ca-certificates git tzdata wget && \
+    addgroup -S baoan && adduser -S -G baoan -h /tmp baoan
+
+COPY --from=scanner-builder /out/baoan-scanner /usr/local/bin/baoan-scanner
+
+ENV BAOAN_SCANNER_ADDR=:8090
+EXPOSE 8090
+
+USER baoan
+
+HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:8090/health || exit 1
+
+ENTRYPOINT ["/usr/local/bin/baoan-scanner"]
+
+# 7. Hardened Production Runtime Image (default target — includes baoan-server, baoan CLI, and baoan-scanner)
 FROM alpine:3.25 AS production
 LABEL org.opencontainers.image.title="Baoan" \
       org.opencontainers.image.description="Self-hosted open-source secret management, secret syncing, Agent Vault proxy, and secret scanning" \
@@ -69,6 +101,7 @@ RUN apk add --no-cache ca-certificates git tzdata wget && \
 
 WORKDIR /app
 COPY --from=cli-builder /out/baoan /usr/local/bin/baoan
+COPY --from=scanner-builder /out/baoan-scanner /usr/local/bin/baoan-scanner
 COPY --from=server-builder /out/baoan-server /usr/local/bin/baoan-server
 
 ENV BAOAN_PORT=8080 \

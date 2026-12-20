@@ -27,6 +27,17 @@ type Config struct {
 	AllowedOrigins            []string
 	TrustedProxies            []*net.IPNet
 
+	// Switchable Sandbox Execution ("subprocess" | "sidecar" | "kubernetes")
+	SandboxDriver          string
+	SandboxSidecarURL      string
+	SandboxSidecarToken    string
+	SandboxK8sNamespace    string
+	SandboxK8sImage        string
+	SandboxK8sRuntimeClass string
+	SandboxK8sAPIServer    string
+	SandboxK8sTokenFile    string
+	SandboxK8sCAFile       string
+
 	// Optional OIDC SSO (always free, zero paywall)
 	OIDCIssuer       string
 	OIDCClientID     string
@@ -47,6 +58,15 @@ func Load() (*Config, error) {
 		SyncAllowPrivateUpstream:  getEnvBool("BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM", false),
 		AllowedOrigins:            parseCSV(os.Getenv("BAOAN_ALLOWED_ORIGINS")),
 		TrustedProxies:            parseTrustedProxies(os.Getenv("BAOAN_TRUSTED_PROXIES")),
+		SandboxDriver:             strings.ToLower(getEnv("BAOAN_SANDBOX_DRIVER", "subprocess")),
+		SandboxSidecarURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("BAOAN_SANDBOX_SIDECAR_URL")), "/"),
+		SandboxSidecarToken:       strings.TrimSpace(os.Getenv("BAOAN_SANDBOX_SIDECAR_TOKEN")),
+		SandboxK8sNamespace:       getEnv("BAOAN_SANDBOX_K8S_NAMESPACE", "baoan-sandboxes"),
+		SandboxK8sImage:           getEnv("BAOAN_SANDBOX_K8S_IMAGE", "baoan:latest"),
+		SandboxK8sRuntimeClass:    strings.TrimSpace(os.Getenv("BAOAN_SANDBOX_K8S_RUNTIME_CLASS")),
+		SandboxK8sAPIServer:       strings.TrimRight(strings.TrimSpace(os.Getenv("BAOAN_SANDBOX_K8S_API_SERVER")), "/"),
+		SandboxK8sTokenFile:       getEnv("BAOAN_SANDBOX_K8S_TOKEN_FILE", "/var/run/secrets/kubernetes.io/serviceaccount/token"),
+		SandboxK8sCAFile:          getEnv("BAOAN_SANDBOX_K8S_CA_FILE", "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"),
 		OIDCIssuer:                strings.TrimSpace(os.Getenv("BAOAN_OIDC_ISSUER")),
 		OIDCClientID:              strings.TrimSpace(os.Getenv("BAOAN_OIDC_CLIENT_ID")),
 		OIDCClientSecret:          strings.TrimSpace(os.Getenv("BAOAN_OIDC_CLIENT_SECRET")),

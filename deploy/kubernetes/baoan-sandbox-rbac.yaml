@@ -1,0 +1,42 @@
+# Baoan Kubernetes Sandbox Namespace & Least-Privilege RBAC
+#
+# Creates an isolated `baoan-sandboxes` namespace enforcing Kubernetes PodSecurity `restricted`,
+# and grants the `baoan-server` ServiceAccount ONLY permission to manage batch/v1 Jobs
+# and read sandbox Pod logs inside `baoan-sandboxes` (zero access to Secrets or other namespaces).
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: baoan-sandboxes
+  labels:
+    app.kubernetes.io/part-of: baoan
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: baoan-sandbox-dispatcher
+  namespace: baoan-sandboxes
+rules:
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["create", "get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods", "pods/log"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: baoan-sandbox-dispatcher
+  namespace: baoan-sandboxes
+subjects:
+  - kind: ServiceAccount
+    name: baoan-server
+    namespace: baoan
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: baoan-sandbox-dispatcher

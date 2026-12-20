@@ -16,6 +16,7 @@ import (
 	"github.com/dev-creations/baoan.io/internal/config"
 	"github.com/dev-creations/baoan.io/internal/crypto"
 	"github.com/dev-creations/baoan.io/internal/radar"
+	"github.com/dev-creations/baoan.io/internal/sandbox"
 	"github.com/dev-creations/baoan.io/internal/store"
 	bsync "github.com/dev-creations/baoan.io/internal/sync"
 	"github.com/dev-creations/baoan.io/internal/vault"
@@ -60,6 +61,15 @@ func main() {
 	vaultSvc := vault.NewService(st, cipher)
 	syncSvc := bsync.NewService(st, cipher, vaultSvc, cfg.DataDir, cfg.SyncAllowPrivateUpstream)
 	radarSvc := radar.NewService(st, cipher, cfg.SyncAllowPrivateUpstream)
+
+	repoScanner, sandboxDriver, err := sandbox.NewRepoScanner(cfg)
+	if err != nil {
+		slog.Error("failed to initialize Radar sandbox driver", "driver", cfg.SandboxDriver, "err", err)
+		os.Exit(1)
+	}
+	radarSvc.SetRemoteScanner(repoScanner)
+	slog.Info("Radar repo scan sandbox configured", "driver", sandboxDriver)
+
 	agentSvc, err := agentvault.NewService(st, vaultSvc, cfg.DataDir, cfg.AgentAllowPrivateUpstream)
 	if err != nil {
 		slog.Error("failed to initialize Agent Vault", "err", err)

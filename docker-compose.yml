@@ -2,6 +2,8 @@ services:
   postgres:
     image: postgres:19-alpine
     restart: unless-stopped
+    networks:
+      - baoan_internal
     environment:
       POSTGRES_USER: baoan
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-baoan_dev_password}
@@ -20,6 +22,10 @@ services:
       dockerfile: Dockerfile
       target: production
     restart: unless-stopped
+    networks:
+      - baoan_internal
+      - baoan_egress
+      - baoan_agent_isolated
     depends_on:
       postgres:
         condition: service_healthy
@@ -39,8 +45,40 @@ services:
       BAOAN_COOKIE_SECURE: "${BAOAN_COOKIE_SECURE:-false}"
       BAOAN_ALLOWED_ORIGINS: "${BAOAN_ALLOWED_ORIGINS:-}"
       BAOAN_TRUSTED_PROXIES: "${BAOAN_TRUSTED_PROXIES:-}"
+      # Switchable Radar sandbox driver: subprocess | sidecar | kubernetes
+      BAOAN_SANDBOX_DRIVER: "${BAOAN_SANDBOX_DRIVER:-subprocess}"
+      BAOAN_SANDBOX_SIDECAR_URL: "${BAOAN_SANDBOX_SIDECAR_URL:-http://scanner:8090}"
+      BAOAN_SANDBOX_SIDECAR_TOKEN: "${BAOAN_SANDBOX_SIDECAR_TOKEN:-}"
     volumes:
       - baoan_data:/data
+
+  # Isolated, zero-secret Radar Repo Scanner Sidecar (VPS / Docker Compose / Coolify)
+  # Enable with: BAOAN_SANDBOX_DRIVER=sidecar BAOAN_SANDBOX_SIDECAR_TOKEN=<random> docker compose --profile sandbox up -d
+  scanner:
+    profiles: ["sandbox"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: scanner
+    restart: unless-stopped
+    networks:
+      - baoan_internal
+      - baoan_egress
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1.0
+    environment:
+      BAOAN_SCANNER_ADDR: ":8090"
+      # Fail-closed at scanner startup: must be set to a strong random secret when using --profile sandbox
+      BAOAN_SANDBOX_SIDECAR_TOKEN: "${BAOAN_SANDBOX_SIDECAR_TOKEN:-}"
+      BAOAN_SCANNER_ALLOW_PRIVATE: "${BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM:-false}"
 
   # Optional local webhook & proxy echo target: start with `docker compose --profile dev up -d`
   devtarget:
@@ -50,8 +88,20 @@ services:
       dockerfile: Dockerfile
       target: devtarget
     restart: unless-stopped
+    networks:
+      - baoan_internal
     ports:
       - "9090:9090"
+
+networks:
+  baoan_internal:
+    internal: true
+  baoan_egress: {}
+  # Isolated network with ZERO direct internet / external DNS for Agent Vault sandboxes.
+  # Containers attached here via `baoan agent exec --sandbox docker` can ONLY reach `baoan:8443`.
+  baoan_agent_isolated:
+    name: baoan-agent-isolated
+    internal: true
 
 volumes:
   baoan_pgdata:

@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"github.com/dev-creations/baoan.io/internal/radar"
+	"github.com/dev-creations/baoan.io/internal/sandbox"
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 )
 
@@ -290,10 +292,23 @@ func cmdScan() *cobra.Command {
 func cmdAgent() *cobra.Command {
 	agentCmd := &cobra.Command{Use: "agent", Short: "Zero-Credential Agent Vault helpers"}
 
-	var sessionToken, proxyHost string
+	var (
+		sessionToken string
+		proxyHost    string
+		sandboxMode  string
+		sandboxImage string
+		dockerNet    string
+		runtimeName  string
+		workspaceDir string
+		memLimit     string
+		cpuLimit     string
+		pidsLimit    int
+		k8sNamespace string
+		k8sCAConfig  string
+	)
 	execCmd := &cobra.Command{
 		Use:   "exec -- <agent-command> [args...]",
-		Short: "Run any AI agent or CLI routed through Baoan Agent Vault Proxy with automatic CA trust",
+		Short: "Run any AI agent or CLI routed through Baoan Agent Vault Proxy (locally or inside a Docker/gVisor or Kubernetes sandbox)",
 		Args:  cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if sessionToken == "" {
@@ -303,65 +318,157 @@ func cmdAgent() *cobra.Command {
 				return fmt.Errorf("--session or BAOAN_AGENT_SESSION is required")
 			}
 
-			// Download Baoan Agent Vault Root CA into a private ephemeral temp file
-			caURL := strings.TrimRight(flagURL, "/") + "/api/v1/agent/ca.crt"
-			caClient := &http.Client{Timeout: 15 * time.Second}
-			resp, err := caClient.Get(caURL) //nolint:gosec
-			if err != nil {
-				return fmt.Errorf("download Baoan Agent CA from %s: %w", caURL, err)
-			}
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				return fmt.Errorf("download Baoan Agent CA returned HTTP %d", resp.StatusCode)
-			}
-			caBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-			if err != nil {
-				return fmt.Errorf("read Baoan Agent CA: %w", err)
-			}
-			block, _ := pem.Decode(caBytes)
-			if block == nil || block.Type != "CERTIFICATE" {
-				return fmt.Errorf("invalid PEM certificate returned from %s", caURL)
+			mode := strings.ToLower(strings.TrimSpace(sandboxMode))
+			if mode == "" {
+				mode = "none"
 			}
 
-			caFile, err := os.CreateTemp("", "baoan-agent-ca-*.crt")
-			if err != nil {
-				return err
-			}
-			caPath := caFile.Name()
-			defer os.Remove(caPath)
-			if err := caFile.Chmod(0o600); err != nil {
-				_ = caFile.Close()
-				return err
-			}
-			if _, err := caFile.Write(caBytes); err != nil {
-				_ = caFile.Close()
-				return err
-			}
-			if err := caFile.Close(); err != nil {
-				return err
+			// Download Baoan Agent Vault Root CA for local & docker sandbox modes
+			var caPath string
+			if mode == "none" || mode == "docker" {
+				caURL := strings.TrimRight(flagURL, "/") + "/api/v1/agent/ca.crt"
+				caClient := &http.Client{Timeout: 15 * time.Second}
+				resp, err := caClient.Get(caURL) //nolint:gosec
+				if err != nil {
+					return fmt.Errorf("download Baoan Agent CA from %s: %w", caURL, err)
+				}
+				defer resp.Body.Close()
+				if resp.StatusCode != http.StatusOK {
+					return fmt.Errorf("download Baoan Agent CA returned HTTP %d", resp.StatusCode)
+				}
+				caBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+				if err != nil {
+					return fmt.Errorf("read Baoan Agent CA: %w", err)
+				}
+				block, _ := pem.Decode(caBytes)
+				if block == nil || block.Type != "CERTIFICATE" {
+					return fmt.Errorf("invalid PEM certificate returned from %s", caURL)
+				}
+
+				caFile, err := os.CreateTemp("", "baoan-agent-ca-*.crt")
+				if err != nil {
+					return err
+				}
+				caPath = caFile.Name()
+				defer os.Remove(caPath)
+				// Docker bind-mount into non-root container requires world-readable cert (public CA cert only)
+				perm := os.FileMode(0o600)
+				if mode == "docker" {
+					perm = 0o644
+				}
+				if err := caFile.Chmod(perm); err != nil {
+					_ = caFile.Close()
+					return err
+				}
+				if _, err := caFile.Write(caBytes); err != nil {
+					_ = caFile.Close()
+					return err
+				}
+				if err := caFile.Close(); err != nil {
+					return err
+				}
 			}
 
-			proxyURL := fmt.Sprintf("http://baoan:%s@%s", url.QueryEscape(sessionToken), proxyHost)
-			childEnv := append(os.Environ(),
-				"HTTP_PROXY="+proxyURL,
-				"HTTPS_PROXY="+proxyURL,
-				"http_proxy="+proxyURL,
-				"https_proxy="+proxyURL,
-				"SSL_CERT_FILE="+caPath,
-				"NODE_EXTRA_CA_CERTS="+caPath,
-				"REQUESTS_CA_BUNDLE="+caPath,
-				"CURL_CA_BUNDLE="+caPath,
-			)
-			child := exec.Command(args[0], args[1:]...)
-			child.Env = childEnv
-			child.Stdin = os.Stdin
-			child.Stdout = os.Stdout
-			child.Stderr = os.Stderr
-			return child.Run()
+			switch mode {
+			case "none", "local":
+				proxyURL := fmt.Sprintf("http://baoan:%s@%s", url.QueryEscape(sessionToken), proxyHost)
+				childEnv := append(os.Environ(),
+					"HTTP_PROXY="+proxyURL,
+					"HTTPS_PROXY="+proxyURL,
+					"http_proxy="+proxyURL,
+					"https_proxy="+proxyURL,
+					"SSL_CERT_FILE="+caPath,
+					"NODE_EXTRA_CA_CERTS="+caPath,
+					"REQUESTS_CA_BUNDLE="+caPath,
+					"CURL_CA_BUNDLE="+caPath,
+				)
+				child := exec.Command(args[0], args[1:]...)
+				child.Env = childEnv
+				child.Stdin = os.Stdin
+				child.Stdout = os.Stdout
+				child.Stderr = os.Stderr
+				return child.Run()
+
+			case "docker":
+				dockerArgs, err := sandbox.BuildDockerAgentArgs(sandbox.AgentSandboxConfig{
+					Driver:       "docker",
+					Image:        sandboxImage,
+					SessionToken: sessionToken,
+					ProxyHost:    proxyHost,
+					CAPath:       caPath,
+					WorkspaceDir: workspaceDir,
+					Network:      dockerNet,
+					Runtime:      runtimeName,
+					MemoryLimit:  memLimit,
+					CPULimit:     cpuLimit,
+					PIDsLimit:    pidsLimit,
+					Command:      args,
+				})
+				if err != nil {
+					return err
+				}
+				child := exec.Command("docker", dockerArgs...)
+				child.Stdin = os.Stdin
+				child.Stdout = os.Stdout
+				child.Stderr = os.Stderr
+				return child.Run()
+
+			case "kubernetes", "k8s":
+				overrideObj, err := sandbox.BuildKubernetesAgentPodSpec(sandbox.AgentSandboxConfig{
+					Driver:       "kubernetes",
+					Image:        sandboxImage,
+					SessionToken: sessionToken,
+					ProxyHost:    proxyHost,
+					Runtime:      runtimeName,
+					MemoryLimit:  memLimit,
+					CPULimit:     cpuLimit,
+					K8sNamespace: k8sNamespace,
+					K8sCAConfig:  k8sCAConfig,
+					Command:      args,
+				})
+				if err != nil {
+					return err
+				}
+				overrideJSON, err := json.Marshal(overrideObj)
+				if err != nil {
+					return err
+				}
+				podName := "baoan-agent-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:10]
+				ns := strings.TrimSpace(k8sNamespace)
+				if ns == "" {
+					ns = "baoan-sandboxes"
+				}
+				kubectlArgs := []string{
+					"run", podName,
+					"--namespace", ns,
+					"--rm", "-i",
+					"--restart=Never",
+					"--image", sandboxImage,
+					"--overrides", string(overrideJSON),
+				}
+				child := exec.Command("kubectl", kubectlArgs...)
+				child.Stdin = os.Stdin
+				child.Stdout = os.Stdout
+				child.Stderr = os.Stderr
+				return child.Run()
+
+			default:
+				return fmt.Errorf("unsupported --sandbox %q (expected none, docker, or kubernetes)", sandboxMode)
+			}
 		},
 	}
 	execCmd.Flags().StringVarP(&sessionToken, "session", "s", "", "Baoan Agent Session token (bn_ag_...)")
 	execCmd.Flags().StringVar(&proxyHost, "proxy", envOr("BAOAN_AGENT_PROXY", "localhost:8443"), "Agent Vault proxy host:port")
+	execCmd.Flags().StringVar(&sandboxMode, "sandbox", envOr("BAOAN_AGENT_SANDBOX", "none"), "Sandbox runtime: none | docker | kubernetes")
+	execCmd.Flags().StringVar(&sandboxImage, "image", "", "Container image for --sandbox docker|kubernetes (e.g. node:26-alpine, python:3.13-alpine)")
+	execCmd.Flags().StringVar(&dockerNet, "network", envOr("BAOAN_AGENT_DOCKER_NETWORK", "baoan-agent-isolated"), "Docker network name (use an --internal network to enforce proxy-only egress)")
+	execCmd.Flags().StringVar(&runtimeName, "runtime", envOr("BAOAN_AGENT_SANDBOX_RUNTIME", ""), "Optional OCI runtime / K8s RuntimeClass (e.g. runsc or gvisor)")
+	execCmd.Flags().StringVar(&workspaceDir, "workspace", "", "Optional local directory to mount at /workspace inside Docker sandbox")
+	execCmd.Flags().StringVar(&memLimit, "memory", "", "Sandbox memory limit (e.g. 1g for docker, 1Gi for kubernetes)")
+	execCmd.Flags().StringVar(&cpuLimit, "cpus", "1", "Sandbox CPU limit")
+	execCmd.Flags().IntVar(&pidsLimit, "pids-limit", 128, "Sandbox PID limit (docker)")
+	execCmd.Flags().StringVar(&k8sNamespace, "k8s-namespace", envOr("BAOAN_SANDBOX_K8S_NAMESPACE", "baoan-sandboxes"), "Kubernetes namespace for --sandbox kubernetes")
+	execCmd.Flags().StringVar(&k8sCAConfig, "k8s-ca-configmap", "baoan-agent-ca", "Kubernetes ConfigMap holding baoan-agent-ca.crt")
 
 	agentCmd.AddCommand(execCmd)
 	return agentCmd

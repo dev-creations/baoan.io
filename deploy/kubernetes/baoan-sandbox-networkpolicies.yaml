@@ -1,0 +1,81 @@
+# Baoan Kubernetes Sandbox NetworkPolicies
+#
+# 1. radar-scanner-egress: Allows Radar scan Jobs to clone public HTTPS repos while blocking
+#    all private/cluster CIDRs (Postgres, baoan-server, cloud metadata 169.254.169.254).
+# 2. agent-sandbox-egress: Default-deny ALL egress (no direct internet, no external DNS)
+#    so AI Agent sandbox Pods can ONLY reach the Baoan Agent Vault Proxy on TCP 8443.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: radar-scanner-egress
+  namespace: baoan-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      baoan.io/sandbox: radar-scanner
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    # Allow DNS resolution via kube-dns / CoreDNS
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Allow public HTTPS (443) only; block RFC1918, loopback, CGNAT, and cloud metadata
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              - 169.254.0.0/16
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-sandbox-egress
+  namespace: baoan-sandboxes
+spec:
+  podSelector:
+    matchLabels:
+      baoan.io/sandbox: agent-vault
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    # Allow cluster DNS only to resolve the internal Baoan proxy Service name
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Unbypassable egress: ONLY Baoan's Agent Vault Proxy (:8443) is reachable
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: baoan
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: baoan-server
+      ports:
+        - protocol: TCP
+          port: 8443
