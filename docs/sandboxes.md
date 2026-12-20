@@ -1,6 +1,10 @@
 # Sandboxes (VPS / Docker & Kubernetes)
 
-Baoan supports switchable sandbox runtimes for both **Radar repository scanning** and **Agent Vault AI agent execution** — allowing the exact same Baoan binary and Docker image to run on a single VPS/Coolify host or on a multi-tenant Kubernetes cluster (with optional gVisor/Kata kernel isolation).
+Baoan ships as **two hardened, purpose-built Docker images** (`<namespace>/baoan` distroless server without shell/`git` + `<namespace>/baoan-scanner` isolated Alpine+`git` scanner) and supports switchable sandbox runtimes for both **Radar repository scanning** and **Agent Vault AI agent execution** — seamlessly switching between a single VPS/Coolify host and a multi-tenant Kubernetes cluster (with optional gVisor/Kata kernel isolation).
+
+> **Ready-to-deploy recipes:**
+> - [Coolify Deployment Recipe (Compose Stack & Separate Scanner App)](recipes/coolify.md)
+> - [Kubernetes Deployment Recipe (Kustomize, NetworkPolicies & gVisor/Kata)](recipes/kubernetes.md)
 
 ---
 
@@ -10,9 +14,9 @@ Set `BAOAN_SANDBOX_DRIVER` on `baoan-server` to switch execution modes without c
 
 | Driver | Best for | Trust Boundary |
 | :--- | :--- | :--- |
-| `subprocess` *(default)* | Local dev / single-container quickstart | Hardened `git` subprocess (stripped `BAOAN_*` env vars, disabled hooks/symlinks/LFS, SSRF check) |
-| `sidecar` | VPS / Docker Compose / Coolify | Dedicated `baoan-scanner` container (`read_only`, `cap_drop: ALL`, `tmpfs`, CPU/RAM/PID limits, zero DB / Master Key / `/data` access, **no Docker socket required**) |
-| `kubernetes` | Kubernetes / Multi-Tenant | Ephemeral `batch/v1` Job per scan in `baoan-sandboxes` namespace (`PodSecurity: restricted`, `automountServiceAccountToken: false`, strict `NetworkPolicy`, optional `gvisor`/`kata` `RuntimeClass`) |
+| `subprocess` *(default)* | Local development (`go run` with host `git`) | Hardened local `git` subprocess (stripped `BAOAN_*` env vars, disabled hooks/symlinks/LFS, SSRF check). Not available in the distroless `baoan` image. |
+| `sidecar` | VPS / Docker Compose / Coolify | Dedicated `baoan-scanner` image (`read_only`, `cap_drop: ALL`, `tmpfs`, CPU/RAM/PID limits, zero DB / Master Key / `/data` access, **no Docker socket required**) |
+| `kubernetes` | Kubernetes / Multi-Tenant | Ephemeral `batch/v1` Job per scan using `baoan-scanner` in `baoan-sandboxes` namespace (`PodSecurity: restricted`, `automountServiceAccountToken: false`, strict `NetworkPolicy`, optional `gvisor`/`kata` `RuntimeClass`) |
 
 ### VPS / Docker Compose / Coolify (`sidecar`)
 
@@ -37,9 +41,7 @@ The `scanner` container has no published host ports, no database credentials, no
 1. Apply the isolated sandbox namespace, least-privilege RBAC, and `NetworkPolicy` manifests:
 
 ```bash
-kubectl apply -f deploy/kubernetes/baoan-sandbox-rbac.yaml
-kubectl apply -f deploy/kubernetes/baoan-sandbox-networkpolicies.yaml
-kubectl apply -f deploy/kubernetes/baoan-deployment.yaml
+kubectl apply -k deploy/kubernetes/
 ```
 
 2. Configure `baoan-server`:
@@ -47,7 +49,7 @@ kubectl apply -f deploy/kubernetes/baoan-deployment.yaml
 ```env
 BAOAN_SANDBOX_DRIVER=kubernetes
 BAOAN_SANDBOX_K8S_NAMESPACE=baoan-sandboxes
-BAOAN_SANDBOX_K8S_IMAGE=<your-registry>/baoan:latest
+BAOAN_SANDBOX_K8S_IMAGE=<dockerhub-namespace>/baoan-scanner:latest
 # Optional kernel-level isolation when RuntimeClass is installed:
 BAOAN_SANDBOX_K8S_RUNTIME_CLASS=gvisor
 ```
