@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.7.0](https://github.com/dev-creations/baoan.io/compare/v0.6.0...v0.7.0) (2026-12-20)
+
+
+### Features
+
+* **ci:** publish multi-platform CLI binaries, Postgres 19 CI tests, and security scans ([69d8b01](https://github.com/dev-creations/baoan.io/commit/69d8b01213c7c97ba983b6be3c2a4c8f0d8c30ea))
+
+
+### Bug Fixes
+
+* **worker:** recover stuck background jobs and prune expired sessions ([892e7c2](https://github.com/dev-creations/baoan.io/commit/892e7c28aefafe95ca3050b39c18a2315bbb2114))
+
 ## [0.6.0](https://github.com/dev-creations/baoan.io/compare/v0.5.0...v0.6.0) (2026-12-20)
 
 
