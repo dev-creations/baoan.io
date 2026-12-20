@@ -59,8 +59,8 @@ docker compose up -d
 ## 3. Deploying Baoan on Coolify or Kubernetes
 
 Baoan publishes **two minimal multi-arch Docker Hub images** on every release:
-- **`<dockerhub-namespace>/baoan`**: Distroless production server (~15 MB, non-root UID `65532`, zero shell, zero `git`, read-only rootfs compatible).
-- **`<dockerhub-namespace>/baoan-scanner`**: Isolated, zero-secret Radar Git scanner sidecar / Kubernetes Job image.
+- **`devcreations/baoan`**: Distroless production server (~15 MB, non-root UID `65532`, zero shell, zero `git`, read-only rootfs compatible).
+- **`devcreations/baoan-scanner`**: Isolated, zero-secret Radar Git scanner sidecar / Kubernetes Job image.
 
 Use our copy-paste deployment recipes to get running in minutes:
 - **[Coolify Deployment Recipe](recipes/coolify.md)** — Ready-to-paste all-in-one Coolify Docker Compose stack (`deploy/coolify/docker-compose.yml` with PostgreSQL 19 + `baoan` + isolated `baoan-scanner`), plus instructions for running `baoan-scanner` as a separate Coolify app or worker host.

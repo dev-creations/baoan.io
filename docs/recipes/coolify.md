@@ -4,8 +4,8 @@ Baoan ships as **two minimal, hardened multi-arch Docker images**:
 
 | Image | Base | Purpose |
 | :--- | :--- | :--- |
-| `<dockerhub-namespace>/baoan` | `distroless/static-debian12:nonroot` (~15 MB) | Control plane API, embedded web UI, sync worker, Agent Vault proxy. **No shell, no `git`, no package manager.** |
-| `<dockerhub-namespace>/baoan-scanner` | `alpine:3.25` + `git` | Isolated, zero-secret Radar Git repository scanner sidecar. **No DB credentials, no `BAOAN_MASTER_KEY`, no `/data`.** |
+| `devcreations/baoan` | `distroless/static-debian12:nonroot` (~15 MB) | Control plane API, embedded web UI, sync worker, Agent Vault proxy. **No shell, no `git`, no package manager.** |
+| `devcreations/baoan-scanner` | `alpine:3.25` + `git` | Isolated, zero-secret Radar Git repository scanner sidecar. **No DB credentials, no `BAOAN_MASTER_KEY`, no `/data`.** |
 
 You can deploy Baoan on Coolify either as a **single Docker Compose resource (recommended — fastest & cleanest)** or as **two separate Coolify apps** (if you want to run the scanner on a dedicated worker server).
 
@@ -24,8 +24,8 @@ In Coolify's **Environment Variables** tab, set:
 
 | Variable | Value | Notes |
 | :--- | :--- | :--- |
-| `BAOAN_IMAGE` | `<dockerhub-namespace>/baoan:latest` | Or pin a release tag such as `:0.5.0` |
-| `BAOAN_SCANNER_IMAGE` | `<dockerhub-namespace>/baoan-scanner:latest` | Match the same version tag as `BAOAN_IMAGE` |
+| `BAOAN_IMAGE` | `devcreations/baoan:latest` | Or pin a release tag such as `:0.5.0` |
+| `BAOAN_SCANNER_IMAGE` | `devcreations/baoan-scanner:latest` | Match the same version tag as `BAOAN_IMAGE` |
 | `BAOAN_MASTER_KEY` | Output of `openssl rand -hex 32` | **Back up separately from PostgreSQL backups!** |
 
 Coolify automatically generates and shares:
@@ -51,7 +51,7 @@ Use this layout if you already manage PostgreSQL separately in Coolify or want t
 Create a **PostgreSQL 19** database resource in Coolify and copy its internal connection URL.
 
 ### 2. Deploy the Isolated Scanner App (`baoan-scanner`)
-1. **+ New Resource → Docker Image** → `<dockerhub-namespace>/baoan-scanner:latest`.
+1. **+ New Resource → Docker Image** → `devcreations/baoan-scanner:latest`.
 2. **Networking:**
    - Do **not** assign a public domain or expose port `8090` publicly.
    - Enable **Connect to Predefined Network** (so `baoan` can reach it by container/service name, e.g. `http://baoan-scanner:8090`) — or put it behind a private Tailscale/WireGuard endpoint if hosted on a separate VPS.
@@ -67,7 +67,7 @@ Create a **PostgreSQL 19** database resource in Coolify and copy its internal co
 5. **Healthcheck:** Built into the image (`baoan-scanner -healthcheck`).
 
 ### 3. Deploy the Baoan Server App (`baoan`)
-1. **+ New Resource → Docker Image** → `<dockerhub-namespace>/baoan:latest`.
+1. **+ New Resource → Docker Image** → `devcreations/baoan:latest`.
 2. **Networking:**
    - Assign your HTTPS domain (e.g. `https://secrets.example.com`) mapped to port **`8080`**.
    - **Never publicly expose port `8443`** (Agent Vault proxy).

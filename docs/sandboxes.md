@@ -1,6 +1,6 @@
 # Sandboxes (VPS / Docker & Kubernetes)
 
-Baoan ships as **two hardened, purpose-built Docker images** (`<namespace>/baoan` distroless server without shell/`git` + `<namespace>/baoan-scanner` isolated Alpine+`git` scanner) and supports switchable sandbox runtimes for both **Radar repository scanning** and **Agent Vault AI agent execution** — seamlessly switching between a single VPS/Coolify host and a multi-tenant Kubernetes cluster (with optional gVisor/Kata kernel isolation).
+Baoan ships as **two hardened, purpose-built Docker images** (`devcreations/baoan` distroless server without shell/`git` + `devcreations/baoan-scanner` isolated Alpine+`git` scanner) and supports switchable sandbox runtimes for both **Radar repository scanning** and **Agent Vault AI agent execution** — seamlessly switching between a single VPS/Coolify host and a multi-tenant Kubernetes cluster (with optional gVisor/Kata kernel isolation).
 
 > **Ready-to-deploy recipes:**
 > - [Coolify Deployment Recipe (Compose Stack & Separate Scanner App)](recipes/coolify.md)
@@ -49,7 +49,7 @@ kubectl apply -k deploy/kubernetes/
 ```env
 BAOAN_SANDBOX_DRIVER=kubernetes
 BAOAN_SANDBOX_K8S_NAMESPACE=baoan-sandboxes
-BAOAN_SANDBOX_K8S_IMAGE=<dockerhub-namespace>/baoan-scanner:latest
+BAOAN_SANDBOX_K8S_IMAGE=devcreations/baoan-scanner:latest
 # Optional kernel-level isolation when RuntimeClass is installed:
 BAOAN_SANDBOX_K8S_RUNTIME_CLASS=gvisor
 ```
