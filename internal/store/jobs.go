@@ -83,6 +83,65 @@ func (s *Store) FailJob(ctx context.Context, j *Job, jobErr error) error {
 	return err
 }
 
+// RecoverStuckJobs requeues jobs left in 'running' state longer than staleAfter (e.g. after a crash/restart)
+// when attempts remain, or marks them 'failed' once max_attempts is exhausted.
+func (s *Store) RecoverStuckJobs(ctx context.Context, staleAfter time.Duration) (requeued int64, failed int64, err error) {
+	if staleAfter <= 0 {
+		staleAfter = 10 * time.Minute
+	}
+	cutoff := time.Now().UTC().Add(-staleAfter)
+
+	res, err := s.Pool.Exec(ctx, `
+		UPDATE jobs
+		SET status = 'pending',
+		    locked_at = NULL,
+		    run_at = NOW(),
+		    last_error = CASE WHEN last_error = '' THEN 'requeued after worker timeout/restart' ELSE last_error END
+		WHERE status = 'running' AND locked_at IS NOT NULL AND locked_at < $1 AND attempts < max_attempts
+	`, cutoff)
+	if err != nil {
+		return 0, 0, err
+	}
+	requeued = res.RowsAffected()
+
+	res, err = s.Pool.Exec(ctx, `
+		UPDATE jobs
+		SET status = 'failed',
+		    locked_at = NULL,
+		    last_error = CASE WHEN last_error = '' THEN 'failed after worker timeout/restart' ELSE last_error END
+		WHERE status = 'running' AND locked_at IS NOT NULL AND locked_at < $1 AND attempts >= max_attempts
+	`, cutoff)
+	if err != nil {
+		return requeued, 0, err
+	}
+	failed = res.RowsAffected()
+	return requeued, failed, nil
+}
+
+// CleanupMaintenance prunes expired browser sessions and completed/failed jobs older than jobRetention.
+func (s *Store) CleanupMaintenance(ctx context.Context, jobRetention time.Duration) (deletedJobs int64, deletedSessions int64, err error) {
+	if jobRetention <= 0 {
+		jobRetention = 7 * 24 * time.Hour
+	}
+	jobCutoff := time.Now().UTC().Add(-jobRetention)
+
+	res, err := s.Pool.Exec(ctx, `
+		DELETE FROM jobs
+		WHERE status IN ('completed', 'failed') AND created_at < $1
+	`, jobCutoff)
+	if err != nil {
+		return 0, 0, err
+	}
+	deletedJobs = res.RowsAffected()
+
+	res, err = s.Pool.Exec(ctx, `DELETE FROM sessions WHERE expires_at < NOW()`)
+	if err != nil {
+		return deletedJobs, 0, err
+	}
+	deletedSessions = res.RowsAffected()
+	return deletedJobs, deletedSessions, nil
+}
+
 // WriteAudit appends an immutable audit log entry.
 func (s *Store) WriteAudit(ctx context.Context, actorType, actorID, actorLabel, action, resourceType, resourceID string, projectID *string, meta map[string]any, ip string) {
 	if meta == nil {
