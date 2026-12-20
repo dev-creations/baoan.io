@@ -1,13 +1,13 @@
 services:
   postgres:
-    image: postgres:16-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER: baoan
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-baoan_dev_password}
       POSTGRES_DB: baoan
     volumes:
-      - baoan_pgdata:/var/lib/postgresql/data
+      - baoan_pgdata:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U baoan -d baoan"]
       interval: 5s

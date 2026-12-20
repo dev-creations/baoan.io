@@ -1,36 +1,64 @@
 # syntax=docker/dockerfile:1
 
-# 1. Build React/Vite Dashboard UI (runs natively on host BUILDPLATFORM)
-FROM --platform=$BUILDPLATFORM node:22-alpine AS web-builder
+# 1. Build React/Vite Dashboard UI (runs once natively on host BUILDPLATFORM)
+FROM --platform=$BUILDPLATFORM node:26-alpine AS web-builder
 WORKDIR /src/web
-COPY web/package.json web/package-lock.json* ./
-RUN npm ci || npm install
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,id=npm,target=/root/.npm \
+    npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build
 
-# 2. Cross-compile Go Binaries natively on BUILDPLATFORM for TARGETOS/TARGETARCH
-FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS go-builder
+# 2. Download Go modules once into shared BuildKit cache (host BUILDPLATFORM)
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS go-deps
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
+    go mod download
+
+# 3. Cross-compile CLI binary (independent of web UI & cmd/server; runs in parallel with web-builder)
+FROM go-deps AS cli-builder
+ARG TARGETOS=linux
+ARG TARGETARCH
+COPY cmd/cli/ ./cmd/cli/
+COPY internal/ ./internal/
+RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
+    --mount=type=cache,id=gobuild-${TARGETOS}-${TARGETARCH},target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w" -o /out/baoan ./cmd/cli
+
+# 4. Cross-compile Server binary (embeds built web UI)
+FROM go-deps AS server-builder
+ARG TARGETOS=linux
+ARG TARGETARCH
+COPY cmd/server/ ./cmd/server/
+COPY internal/ ./internal/
+COPY --from=web-builder /src/internal/webui/dist ./internal/webui/dist
+RUN --mount=type=cache,id=gomod,target=/go/pkg/mod \
+    --mount=type=cache,id=gobuild-${TARGETOS}-${TARGETARCH},target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w" -o /out/baoan-server ./cmd/server
+
+# 5. Optional devtarget builder (stdlib-only; skipped when building target=production)
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS devtarget-builder
 ARG TARGETOS=linux
 ARG TARGETARCH
 WORKDIR /src
-COPY go.mod go.sum ./
-RUN go mod download
-COPY cmd/ ./cmd/
-COPY internal/ ./internal/
-COPY --from=web-builder /src/internal/webui/dist ./internal/webui/dist
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/baoan-server ./cmd/server && \
-    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/baoan ./cmd/cli && \
-    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/baoan-devtarget ./cmd/devtarget
+COPY go.mod ./
+COPY cmd/devtarget/ ./cmd/devtarget/
+RUN --mount=type=cache,id=gobuild-${TARGETOS}-${TARGETARCH},target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} \
+    go build -trimpath -ldflags="-s -w" -o /out/baoan-devtarget ./cmd/devtarget
 
 # Optional stage used only by docker-compose.yml (--profile dev) for local testing
-FROM alpine:3.21 AS devtarget
+FROM alpine:3.25 AS devtarget
 RUN apk add --no-cache ca-certificates
-COPY --from=go-builder /out/baoan-devtarget /usr/local/bin/baoan-devtarget
+COPY --from=devtarget-builder /out/baoan-devtarget /usr/local/bin/baoan-devtarget
 EXPOSE 9090
 ENTRYPOINT ["/usr/local/bin/baoan-devtarget"]
 
-# 3. Hardened Production Runtime Image (default target)
-FROM alpine:3.21 AS production
+# 6. Hardened Production Runtime Image (default target)
+FROM alpine:3.25 AS production
 LABEL org.opencontainers.image.title="Baoan" \
       org.opencontainers.image.description="Self-hosted open-source secret management, secret syncing, Agent Vault proxy, and secret scanning" \
       org.opencontainers.image.licenses="MIT"
@@ -40,8 +68,8 @@ RUN apk add --no-cache ca-certificates git tzdata wget && \
     mkdir -p /data /data/synced && chown -R baoan:baoan /data /app
 
 WORKDIR /app
-COPY --from=go-builder /out/baoan-server /usr/local/bin/baoan-server
-COPY --from=go-builder /out/baoan /usr/local/bin/baoan
+COPY --from=cli-builder /out/baoan /usr/local/bin/baoan
+COPY --from=server-builder /out/baoan-server /usr/local/bin/baoan-server
 
 ENV BAOAN_PORT=8080 \
     BAOAN_AGENT_PROXY_PORT=8443 \
