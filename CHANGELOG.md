@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.5.0](https://github.com/dev-creations/baoan.io/compare/v0.4.1...v0.5.0) (2026-12-20)
+
+
+### Features
+
+* **sandbox:** add switchable Docker sidecar and Kubernetes sandboxes ([656aab9](https://github.com/dev-creations/baoan.io/commit/656aab9cc052ad4610bf9fe950a028301184f25d))
+
+
+### Bug Fixes
+
+* **security:** harden auth, RBAC, proxy SSRF, radar scanner, and vault crypto ([f5ca0ae](https://github.com/dev-creations/baoan.io/commit/f5ca0ae1a34e1bf69556ab7e4b91b0f40a3bb3e9))
+
 ## [0.4.1](https://github.com/dev-creations/baoan.io/compare/v0.4.0...v0.4.1) (2026-12-20)
 
 
