@@ -1,0 +1,112 @@
+# PostgreSQL 19 StatefulSet + Baoan Data PVC + Postgres NetworkPolicy
+# For managed PostgreSQL (RDS, CloudNativePG, Supabase, etc.), omit this file from kustomization.yaml
+# and keep only the `baoan-data` PersistentVolumeClaim.
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: baoan-data
+  namespace: baoan
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: baoan-postgres
+  namespace: baoan
+spec:
+  clusterIP: None
+  selector:
+    app.kubernetes.io/name: baoan-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: baoan-postgres
+  namespace: baoan
+spec:
+  serviceName: baoan-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: baoan-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: baoan-postgres
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        fsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: postgres:19-alpine
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            - name: POSTGRES_USER
+              value: baoan
+            - name: POSTGRES_DB
+              value: baoan
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: baoan-bootstrap
+                  key: postgres_password
+          volumeMounts:
+            - name: pgdata
+              mountPath: /var/lib/postgresql
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "baoan", "-d", "baoan"]
+            initialDelaySeconds: 5
+            periodSeconds: 10
+  volumeClaimTemplates:
+    - metadata:
+        name: pgdata
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 10Gi
+---
+# Restrict PostgreSQL port 5432 strictly to baoan-server Pods
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-allow-baoan-only
+  namespace: baoan
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: baoan-postgres
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: baoan-server
+      ports:
+        - protocol: TCP
+          port: 5432

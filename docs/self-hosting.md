@@ -56,33 +56,17 @@ docker compose up -d
 
 ---
 
-## 3. Deploying Baoan on Coolify
+## 3. Deploying Baoan on Coolify or Kubernetes
 
-Baoan can be hosted directly on Coolify alongside the applications it manages (either using the pre-built multi-arch Docker Hub image or building directly from the Git repository):
+Baoan publishes **two minimal multi-arch Docker Hub images** on every release:
+- **`<dockerhub-namespace>/baoan`**: Distroless production server (~15 MB, non-root UID `65532`, zero shell, zero `git`, read-only rootfs compatible).
+- **`<dockerhub-namespace>/baoan-scanner`**: Isolated, zero-secret Radar Git scanner sidecar / Kubernetes Job image.
 
-1. **Create a PostgreSQL Database** in your Coolify project (PostgreSQL 19 recommended) and copy its internal connection URL.
-2. **Create a New Resource** in Coolify:
-   - **Option A (Docker Image — fastest):** Select **Docker Image** and enter your published Docker Hub image (for example `<dockerhub-org>/baoan:latest` or a pinned release tag like `:0.4.0`).
-   - **Option B (Build from Git):** Point to the Baoan Git repository with build pack set to **Dockerfile** (default target `production`).
-3. **Configure Networking:**
-   - Assign your HTTPS domain (e.g., `https://secrets.example.com`) and map Coolify's HTTP port to `8080`.
-   - **Do not publicly expose port `8443`** (the Agent Vault proxy). Keep `8443` accessible only on your private Docker network, Tailscale, or internal VPN.
-4. **Add Persistent Storage:**
-   - Mount a persistent volume to `/data` (stores the Agent Vault Root CA certificate and key).
-5. **Set Environment Variables** in Coolify:
+Use our copy-paste deployment recipes to get running in minutes:
+- **[Coolify Deployment Recipe](recipes/coolify.md)** — Ready-to-paste all-in-one Coolify Docker Compose stack (`deploy/coolify/docker-compose.yml` with PostgreSQL 19 + `baoan` + isolated `baoan-scanner`), plus instructions for running `baoan-scanner` as a separate Coolify app or worker host.
+- **[Kubernetes Deployment Recipe](recipes/kubernetes.md)** — Complete Kustomize stack (`kubectl apply -k deploy/kubernetes/`) with PostgreSQL 19, `PodSecurity: restricted` ephemeral scanner Jobs, strict `NetworkPolicy` isolation, and optional gVisor/Kata `RuntimeClass`.
 
-| Variable | Value |
-| :--- | :--- |
-| `BAOAN_DATABASE_URL` | Internal PostgreSQL connection string from Step 1 |
-| `BAOAN_MASTER_KEY` | 64-character hex key (`openssl rand -hex 32`) |
-| `BAOAN_COOKIE_SECURE` | `true` |
-| `BAOAN_DATA_DIR` | `/data` |
-| `BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM` | `false` (default; prevents SSRF against internal IPs) |
-
-6. **Enable PostgreSQL Backups:** Configure Coolify's scheduled S3 database backups on the Baoan PostgreSQL resource. Keep `BAOAN_MASTER_KEY` backed up separately.
-7. **Deploy** and open `https://secrets.example.com` to create your initial administrator account.
-
-> **Note:** Keep Baoan's own bootstrap variables (`BAOAN_DATABASE_URL` and `BAOAN_MASTER_KEY`) configured directly in Coolify rather than synced from Baoan itself to avoid a circular dependency during restarts.
+> **Note:** Keep Baoan's own bootstrap variables (`BAOAN_DATABASE_URL`, `BAOAN_MASTER_KEY`, and `BAOAN_SANDBOX_SIDECAR_TOKEN`) configured directly in Coolify/Kubernetes rather than synced from Baoan itself to avoid a circular dependency during restarts.
 
 ---
 

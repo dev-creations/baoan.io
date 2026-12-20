@@ -1,0 +1,94 @@
+# Coolify All-in-One Docker Compose Recipe for Baoan
+#
+# Deploys:
+#   1. postgres (PostgreSQL 19 on an internal-only network)
+#   2. baoan    (distroless production server, read-only rootfs, zero git/shell)
+#   3. scanner  (isolated zero-secret Radar Git scanner sidecar, no host ports)
+#
+# Usage in Coolify:
+#   New Resource -> Docker Compose -> paste this file (or point to /deploy/coolify/docker-compose.yml)
+#   Set BAOAN_IMAGE / BAOAN_SCANNER_IMAGE (or replace <dockerhub-namespace>) and BAOAN_MASTER_KEY
+#   (generate with: openssl rand -hex 32), assign your HTTPS domain to the `baoan` service, and Deploy.
+
+services:
+  postgres:
+    image: postgres:19-alpine
+    restart: unless-stopped
+    networks:
+      - baoan_internal
+    environment:
+      POSTGRES_USER: baoan
+      POSTGRES_PASSWORD: "${SERVICE_PASSWORD_POSTGRES}"
+      POSTGRES_DB: baoan
+    volumes:
+      - baoan_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U baoan -d baoan"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  baoan:
+    image: "${BAOAN_IMAGE:-<dockerhub-namespace>/baoan:latest}"
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - default
+      - baoan_internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+      scanner:
+        condition: service_healthy
+    environment:
+      # Tells Coolify to route HTTPS traffic exclusively to port 8080 (never expose 8443 publicly)
+      SERVICE_FQDN_BAOAN_8080: "${SERVICE_FQDN_BAOAN_8080:-}"
+      BAOAN_PORT: "8080"
+      BAOAN_AGENT_PROXY_PORT: "8443"
+      BAOAN_DATABASE_URL: "postgres://baoan:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/baoan?sslmode=disable"
+      # Strongly recommended: set explicitly in Coolify Env UI (`openssl rand -hex 32`) and back up separately
+      BAOAN_MASTER_KEY: "${BAOAN_MASTER_KEY:-}"
+      BAOAN_DATA_DIR: "/data"
+      BAOAN_COOKIE_SECURE: "true"
+      BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM: "${BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM:-false}"
+      BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM: "${BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM:-false}"
+      # Delegate remote Radar Git scans to the isolated zero-secret sidecar
+      BAOAN_SANDBOX_DRIVER: "sidecar"
+      BAOAN_SANDBOX_SIDECAR_URL: "http://scanner:8090"
+      BAOAN_SANDBOX_SIDECAR_TOKEN: "${SERVICE_PASSWORD_64_SCANNER}"
+    volumes:
+      - baoan_data:/data
+
+  scanner:
+    image: "${BAOAN_SCANNER_IMAGE:-<dockerhub-namespace>/baoan-scanner:latest}"
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=512m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 512m
+    cpus: 1.0
+    networks:
+      - baoan_internal
+      - baoan_egress
+    environment:
+      BAOAN_SCANNER_ADDR: ":8090"
+      BAOAN_SANDBOX_SIDECAR_TOKEN: "${SERVICE_PASSWORD_64_SCANNER}"
+      BAOAN_SCANNER_ALLOW_PRIVATE: "${BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM:-false}"
+
+networks:
+  baoan_internal:
+    internal: true
+  baoan_egress: {}
+
+volumes:
+  baoan_pgdata:
+  baoan_data:

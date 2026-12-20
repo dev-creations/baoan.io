@@ -20,7 +20,9 @@ Open `http://localhost:8080` to create the initial administrator account.
 
 ## Documentation
 
-- [Self-Hosting Guide (Docker, Coolify, Backups, OIDC)](docs/self-hosting.md)
+- [Self-Hosting Guide (Docker, Backups, OIDC)](docs/self-hosting.md)
+- [Coolify Deployment Recipe (Compose Stack & Scanner App)](docs/recipes/coolify.md)
+- [Kubernetes Deployment Recipe (Kustomize, NetworkPolicies & gVisor/Kata)](docs/recipes/kubernetes.md)
 - [Syncing Secrets to Coolify](docs/coolify-sync.md)
 - [Agent Vault Proxy & MCP Filtering](docs/agent-vault.md)
 - [Sandboxes (VPS / Docker / gVisor & Kubernetes)](docs/sandboxes.md)
