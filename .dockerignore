@@ -12,6 +12,7 @@ bin/
 data/
 synced/
 docs/
+deploy/
 README.md
 CHANGELOG.md
 LICENSE

@@ -15,14 +15,25 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// RemoteRepoScanner executes a remote Git repository scan (locally or inside an isolated sandbox).
+type RemoteRepoScanner interface {
+	ScanRemoteRepo(ctx context.Context, repoURL, branch string, customRules []store.RadarRule) ([]Match, error)
+}
+
 type Service struct {
-	store        *store.Store
-	cipher       *crypto.Cipher
-	allowPrivate bool
+	store         *store.Store
+	cipher        *crypto.Cipher
+	allowPrivate  bool
+	remoteScanner RemoteRepoScanner
 }
 
 func NewService(st *store.Store, c *crypto.Cipher, allowPrivate bool) *Service {
 	return &Service{store: st, cipher: c, allowPrivate: allowPrivate}
+}
+
+// SetRemoteScanner configures a sandboxed RemoteRepoScanner (e.g. sidecar or Kubernetes Job driver).
+func (s *Service) SetRemoteScanner(scanner RemoteRepoScanner) {
+	s.remoteScanner = scanner
 }
 
 func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, repoURL, branch string) (*store.RadarSource, string, error) {
@@ -187,7 +198,7 @@ func (s *Service) DeleteCustomRule(ctx context.Context, projectID, id string) er
 	return err
 }
 
-func (s *Service) EngineForProject(ctx context.Context, projectID string) (*Engine, error) {
+func (s *Service) customRulesForProject(ctx context.Context, projectID string) ([]store.RadarRule, error) {
 	rows, err := s.store.Pool.Query(ctx, `
 		SELECT rule_id, name, pattern, entropy_threshold, severity, enabled
 		FROM radar_rules WHERE project_id = $1 AND enabled = TRUE
@@ -203,6 +214,14 @@ func (s *Service) EngineForProject(ctx context.Context, projectID string) (*Engi
 			return nil, err
 		}
 		custom = append(custom, r)
+	}
+	return custom, nil
+}
+
+func (s *Service) EngineForProject(ctx context.Context, projectID string) (*Engine, error) {
+	custom, err := s.customRulesForProject(ctx, projectID)
+	if err != nil {
+		return nil, err
 	}
 	return NewEngine(custom), nil
 }
@@ -246,11 +265,16 @@ func (s *Service) scanSource(ctx context.Context, projectID, sourceID string) ([
 	if src.RepoURL == "" {
 		return nil, errors.New("source has no repo_url configured")
 	}
-	eng, err := s.EngineForProject(ctx, src.ProjectID)
+	customRules, err := s.customRulesForProject(ctx, src.ProjectID)
 	if err != nil {
 		return nil, err
 	}
-	matches, err := eng.ScanRemoteRepo(ctx, src.RepoURL, src.Branch, s.allowPrivate)
+	var matches []Match
+	if s.remoteScanner != nil {
+		matches, err = s.remoteScanner.ScanRemoteRepo(ctx, src.RepoURL, src.Branch, customRules)
+	} else {
+		matches, err = NewEngine(customRules).ScanRemoteRepo(ctx, src.RepoURL, src.Branch, s.allowPrivate)
+	}
 	if err != nil {
 		return nil, err
 	}
