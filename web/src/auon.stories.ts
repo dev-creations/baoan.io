@@ -1,13 +1,20 @@
 /**
- * Auon v1.1+ verification contracts for Baoan (Go HTTP API + Embedded React SPA).
+ * Auon v1.2 verification contracts for Baoan (Go HTTP API + Embedded React SPA).
  *
  * Covers:
- * - Public health, auth bootstrap status, and Agent Vault Root CA certificate (@http)
- * - Unauthenticated 401 security guards across vault, RBAC user management, password change, overview, and audit endpoints
+ * - Public health, auth status, Agent Vault Root CA, logout, SSO/webhook/reset guards (@http)
+ * - Unauthenticated 401 security guards across ALL 59 protected API routes (@http)
  * - Real browser E2E user journeys with automatic @cleanup (@story)
  *
- * Formal Go state invariants (@state / @always) are co-located directly in internal/sandbox/sandbox.go.
+ * Additional co-located contracts:
+ * - Formal Go state invariants (@state / @always) in internal/sandbox/sandbox.go,
+ *   internal/auth/password_reset.go, and internal/mailer/service.go
+ * - Pure deterministic TypeScript logic rules (@case) in web/src/router.ts and web/src/utils/format.ts
  */
+
+// ---------------------------------------------------------------------------
+// 1. Public Health, Auth Bootstrap, SSO, Webhook & Reset Endpoints (@http)
+// ---------------------------------------------------------------------------
 
 /**
  * @http GET /api/v1/health within 2s
@@ -17,7 +24,7 @@ export const baoanHealthContract = "/api/v1/health";
 
 /**
  * @http GET /api/v1/auth/status within 2s
- *   status: status 200, fields { needs_setup, authenticated, oidc_enabled }
+ *   status: status 200, fields { needs_setup, authenticated, oidc_enabled, smtp_enabled }
  */
 export const baoanAuthStatusContract = "/api/v1/auth/status";
 
@@ -28,10 +35,80 @@ export const baoanAuthStatusContract = "/api/v1/auth/status";
 export const baoanAgentCaContract = "/api/v1/agent/ca.crt";
 
 /**
+ * @http POST /api/v1/auth/logout within 2s
+ *   logout_ok: status 200, fields { ok }
+ */
+export const baoanLogoutContract = "/api/v1/auth/logout";
+
+/**
  * @http POST /api/v1/auth/login within 2s
  *   invalid_credentials: status 401, body { "email": "nobody@example.com", "password": "wrong-password-123" }, fields { error }
  */
 export const baoanLoginGuardContract = "/api/v1/auth/login";
+
+/**
+ * @http POST /api/v1/auth/login/totp within 2s
+ *   invalid_challenge: status 401, body { "challenge_token": "invalid", "code": "000000" }, fields { error }
+ */
+export const baoanLoginTotpGuardContract = "/api/v1/auth/login/totp";
+
+/**
+ * @http POST /api/v1/auth/forgot-password within 2s
+ *   invalid_email: status 400, body { "email": "not-an-email" }, fields { error }
+ */
+export const baoanForgotPasswordGuardContract = "/api/v1/auth/forgot-password";
+
+/**
+ * @http GET /api/v1/auth/reset-password/[token] within 2s
+ *   unknown_token: status 404, fields { error }
+ */
+export const baoanResetPasswordGuardContract = "/api/v1/auth/reset-password/[token]";
+
+/**
+ * @http GET /api/v1/auth/oidc/callback within 2s
+ *   missing_state: status 400, fields { error }
+ */
+export const baoanOidcCallbackGuardContract = "/api/v1/auth/oidc/callback";
+
+/**
+ * @http GET /api/v1/auth/invite/[token] within 2s
+ *   unknown_token_not_found: status 404, fields { error }
+ */
+export const baoanInviteGetGuardContract = "/api/v1/auth/invite/[token]";
+
+/**
+ * @http POST /api/v1/auth/invite/[token]/accept within 2s
+ *   short_password_rejected: status 400, body { "name": "Test User", "password": "short" }, fields { error }
+ */
+export const baoanInviteAcceptGuardContract = "/api/v1/auth/invite/[token]/accept";
+
+/**
+ * @http GET /api/v1/auth/sso/[provider]/login within 2s
+ *   unknown_provider: status 404, fields { error }
+ */
+export const baoanSsoLoginGuardContract = "/api/v1/auth/sso/[provider]/login";
+
+/**
+ * @http GET /api/v1/auth/sso/[provider]/callback within 2s
+ *   unknown_provider: status 404, fields { error }
+ */
+export const baoanSsoCallbackGuardContract = "/api/v1/auth/sso/[provider]/callback";
+
+/**
+ * @http POST /api/v1/radar/webhooks/github/[sourceId] within 2s
+ *   unknown_source: status 404, body { "commits": [] }, fields { error }
+ */
+export const baoanGithubWebhookGuardContract = "/api/v1/radar/webhooks/github/[sourceId]";
+
+/**
+ * @http POST /api/v1/radar/webhooks/gitlab/[sourceId] within 2s
+ *   unknown_source: status 404, body {}, fields { error }
+ */
+export const baoanGitlabWebhookGuardContract = "/api/v1/radar/webhooks/gitlab/[sourceId]";
+
+// ---------------------------------------------------------------------------
+// 2. Protected Account, Profile, 2FA, Session, SSO, SMTP & Team APIs (@http)
+// ---------------------------------------------------------------------------
 
 /**
  * @http GET /api/v1/auth/me within 2s
@@ -40,16 +117,88 @@ export const baoanLoginGuardContract = "/api/v1/auth/login";
 export const baoanMeGuardContract = "/api/v1/auth/me";
 
 /**
+ * @http GET /api/v1/auth/profile within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanProfileGuardContract = "/api/v1/auth/profile";
+
+/**
  * @http POST /api/v1/auth/change-password within 2s
  *   unauthenticated_blocked: status 401, body { "current_password": "old", "new_password": "new-password-123" }, fields { error }
  */
 export const baoanChangePasswordGuardContract = "/api/v1/auth/change-password";
 
 /**
- * @http GET /api/v1/projects within 2s
+ * @http POST /api/v1/auth/totp/setup within 2s
  *   unauthenticated_blocked: status 401, fields { error }
  */
-export const baoanProjectsGuardContract = "/api/v1/projects";
+export const baoanTotpSetupGuardContract = "/api/v1/auth/totp/setup";
+
+/**
+ * @http POST /api/v1/auth/totp/enable within 2s
+ *   unauthenticated_blocked: status 401, body { "code": "000000" }, fields { error }
+ */
+export const baoanTotpEnableGuardContract = "/api/v1/auth/totp/enable";
+
+/**
+ * @http POST /api/v1/auth/totp/disable within 2s
+ *   unauthenticated_blocked: status 401, body { "password": "x", "code": "000000" }, fields { error }
+ */
+export const baoanTotpDisableGuardContract = "/api/v1/auth/totp/disable";
+
+/**
+ * @http POST /api/v1/auth/totp/recovery-codes within 2s
+ *   unauthenticated_blocked: status 401, body { "code": "000000" }, fields { error }
+ */
+export const baoanTotpRecoveryGuardContract = "/api/v1/auth/totp/recovery-codes";
+
+/**
+ * @http GET /api/v1/auth/sessions within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSessionsGuardContract = "/api/v1/auth/sessions";
+
+/**
+ * @http DELETE /api/v1/auth/sessions/[sessionId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSessionRevokeGuardContract = "/api/v1/auth/sessions/[sessionId]";
+
+/**
+ * @http GET /api/v1/auth/sso/[provider]/link within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSsoLinkGuardContract = "/api/v1/auth/sso/[provider]/link";
+
+/**
+ * @http DELETE /api/v1/auth/identities/[provider] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanUnlinkIdentityGuardContract = "/api/v1/auth/identities/[provider]";
+
+/**
+ * @http GET /api/v1/sso/providers within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSsoProvidersGuardContract = "/api/v1/sso/providers";
+
+/**
+ * @http PUT /api/v1/sso/providers/[provider] within 2s
+ *   unauthenticated_blocked: status 401, body { "enabled": false }, fields { error }
+ */
+export const baoanSsoProviderMutateGuardContract = "/api/v1/sso/providers/[provider]";
+
+/**
+ * @http GET /api/v1/settings/smtp within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSmtpSettingsGuardContract = "/api/v1/settings/smtp";
+
+/**
+ * @http POST /api/v1/settings/smtp/test within 2s
+ *   unauthenticated_blocked: status 401, body { "to": "admin@example.com" }, fields { error }
+ */
+export const baoanSmtpTestGuardContract = "/api/v1/settings/smtp/test";
 
 /**
  * @http GET /api/v1/overview within 2s
@@ -70,6 +219,260 @@ export const baoanAuditGuardContract = "/api/v1/audit";
 export const baoanUsersGuardContract = "/api/v1/users";
 
 /**
+ * @http DELETE /api/v1/users/[userId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanUserItemGuardContract = "/api/v1/users/[userId]";
+
+/**
+ * @http GET /api/v1/invites within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanInvitesGuardContract = "/api/v1/invites";
+
+/**
+ * @http DELETE /api/v1/invites/[inviteId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanInviteItemGuardContract = "/api/v1/invites/[inviteId]";
+
+// ---------------------------------------------------------------------------
+// 3. Protected Vault, Sync, Agent Vault & Radar Project APIs (@http)
+// ---------------------------------------------------------------------------
+
+/**
+ * @http GET /api/v1/projects within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanProjectsGuardContract = "/api/v1/projects";
+
+/**
+ * @http GET /api/v1/projects/[projectId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanProjectItemGuardContract = "/api/v1/projects/[projectId]";
+
+/**
+ * @http POST /api/v1/projects/[projectId]/environments within 2s
+ *   unauthenticated_blocked: status 401, body { "name": "qa" }, fields { error }
+ */
+export const baoanProjectEnvsGuardContract = "/api/v1/projects/[projectId]/environments";
+
+/**
+ * @http PATCH /api/v1/projects/[projectId]/environments/[envId] within 2s
+ *   unauthenticated_blocked: status 401, body { "name": "qa" }, fields { error }
+ */
+export const baoanProjectEnvItemGuardContract = "/api/v1/projects/[projectId]/environments/[envId]";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/members within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanProjectMembersGuardContract = "/api/v1/projects/[projectId]/members";
+
+/**
+ * @http DELETE /api/v1/projects/[projectId]/members/[userId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanProjectMemberItemGuardContract = "/api/v1/projects/[projectId]/members/[userId]";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/secrets within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSecretsGuardContract = "/api/v1/projects/[projectId]/secrets";
+
+/**
+ * @http DELETE /api/v1/projects/[projectId]/secrets/[secretId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSecretItemGuardContract = "/api/v1/projects/[projectId]/secrets/[secretId]";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/secrets/[secretId]/versions within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSecretVersionsGuardContract = "/api/v1/projects/[projectId]/secrets/[secretId]/versions";
+
+/**
+ * @http POST /api/v1/projects/[projectId]/secrets/[secretId]/rollback within 2s
+ *   unauthenticated_blocked: status 401, body { "version": 1 }, fields { error }
+ */
+export const baoanSecretRollbackGuardContract = "/api/v1/projects/[projectId]/secrets/[secretId]/rollback";
+
+/**
+ * @http POST /api/v1/projects/[projectId]/secrets/import within 2s
+ *   unauthenticated_blocked: status 401, body { "env": "development", "content": "A=1" }, fields { error }
+ */
+export const baoanSecretsImportGuardContract = "/api/v1/projects/[projectId]/secrets/import";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/secrets/export within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSecretsExportGuardContract = "/api/v1/projects/[projectId]/secrets/export";
+
+/**
+ * @http POST /api/v1/projects/[projectId]/secrets/copy within 2s
+ *   unauthenticated_blocked: status 401, body { "source_env": "development", "target_env": "staging" }, fields { error }
+ */
+export const baoanSecretsCopyGuardContract = "/api/v1/projects/[projectId]/secrets/copy";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/tokens within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanTokensGuardContract = "/api/v1/projects/[projectId]/tokens";
+
+/**
+ * @http DELETE /api/v1/projects/[projectId]/tokens/[tokenId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanTokenItemGuardContract = "/api/v1/projects/[projectId]/tokens/[tokenId]";
+
+/**
+ * @http GET /api/v1/sync/providers within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSyncProvidersGuardContract = "/api/v1/sync/providers";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/sync/connections within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSyncConnectionsGuardContract = "/api/v1/projects/[projectId]/sync/connections";
+
+/**
+ * @http DELETE /api/v1/projects/[projectId]/sync/connections/[connId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSyncConnItemGuardContract = "/api/v1/projects/[projectId]/sync/connections/[connId]";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/syncs within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSyncsGuardContract = "/api/v1/projects/[projectId]/syncs";
+
+/**
+ * @http DELETE /api/v1/projects/[projectId]/syncs/[syncId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSyncItemGuardContract = "/api/v1/projects/[projectId]/syncs/[syncId]";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/syncs/[syncId]/diff within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSyncDiffGuardContract = "/api/v1/projects/[projectId]/syncs/[syncId]/diff";
+
+/**
+ * @http POST /api/v1/projects/[projectId]/syncs/[syncId]/run within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSyncRunGuardContract = "/api/v1/projects/[projectId]/syncs/[syncId]/run";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/syncs/[syncId]/runs within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSyncRunsGuardContract = "/api/v1/projects/[projectId]/syncs/[syncId]/runs";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/agent/bundles within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanAgentBundlesGuardContract = "/api/v1/projects/[projectId]/agent/bundles";
+
+/**
+ * @http DELETE /api/v1/projects/[projectId]/agent/bundles/[bundleId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanAgentBundleItemGuardContract = "/api/v1/projects/[projectId]/agent/bundles/[bundleId]";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/agent/sessions within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanAgentSessionsGuardContract = "/api/v1/projects/[projectId]/agent/sessions";
+
+/**
+ * @http DELETE /api/v1/projects/[projectId]/agent/sessions/[sessionId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanAgentSessionItemGuardContract = "/api/v1/projects/[projectId]/agent/sessions/[sessionId]";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/agent/events within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanAgentEventsGuardContract = "/api/v1/projects/[projectId]/agent/events";
+
+/**
+ * @http POST /api/v1/projects/[projectId]/agent/test within 2s
+ *   unauthenticated_blocked: status 401, body { "session_token": "x", "target_url": "https://example.com" }, fields { error }
+ */
+export const baoanAgentTestGuardContract = "/api/v1/projects/[projectId]/agent/test";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/radar/sources within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanRadarSourcesGuardContract = "/api/v1/projects/[projectId]/radar/sources";
+
+/**
+ * @http DELETE /api/v1/projects/[projectId]/radar/sources/[sourceId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanRadarSourceItemGuardContract = "/api/v1/projects/[projectId]/radar/sources/[sourceId]";
+
+/**
+ * @http POST /api/v1/projects/[projectId]/radar/sources/[sourceId]/scan within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanRadarSourceScanGuardContract = "/api/v1/projects/[projectId]/radar/sources/[sourceId]/scan";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/radar/rules within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanRadarRulesGuardContract = "/api/v1/projects/[projectId]/radar/rules";
+
+/**
+ * @http DELETE /api/v1/projects/[projectId]/radar/rules/[ruleId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanRadarRuleItemGuardContract = "/api/v1/projects/[projectId]/radar/rules/[ruleId]";
+
+/**
+ * @http POST /api/v1/projects/[projectId]/radar/scan within 2s
+ *   unauthenticated_blocked: status 401, body { "content": "x" }, fields { error }
+ */
+export const baoanRadarScanGuardContract = "/api/v1/projects/[projectId]/radar/scan";
+
+/**
+ * @http POST /api/v1/projects/[projectId]/radar/findings/report within 2s
+ *   unauthenticated_blocked: status 401, body { "matches": [] }, fields { error }
+ */
+export const baoanRadarReportGuardContract = "/api/v1/projects/[projectId]/radar/findings/report";
+
+/**
+ * @http GET /api/v1/projects/[projectId]/radar/findings within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanRadarFindingsGuardContract = "/api/v1/projects/[projectId]/radar/findings";
+
+/**
+ * @http PATCH /api/v1/projects/[projectId]/radar/findings/[findingId] within 2s
+ *   unauthenticated_blocked: status 401, body { "status": "resolved" }, fields { error }
+ */
+export const baoanRadarFindingItemGuardContract = "/api/v1/projects/[projectId]/radar/findings/[findingId]";
+
+// ---------------------------------------------------------------------------
+// 4. Real Browser E2E User Journeys (@story + @cleanup)
+// ---------------------------------------------------------------------------
+
+/**
  * @story Guest sees Baoan authentication screen without exposing workspace data
  * @feature Authentication
  * @as guest
@@ -82,7 +485,35 @@ export const baoanUsersGuardContract = "/api/v1/users";
 export const baoanBootStory = "baoan-boot";
 
 /**
- * @story Admin creates a project, navigates core sections, and cleans up automatically
+ * @story Guest opens forgot-password flow and navigates back to sign in
+ * @feature Authentication
+ * @as guest
+ * @target /
+ * @step goto "/"
+ * @step expect visible "forgot-password-btn"
+ * @step click "forgot-password-btn"
+ * @step expect text "Reset your password"
+ * @step click "back-to-signin-btn"
+ * @step expect text "Sign in"
+ */
+export const baoanForgotPasswordStory = "baoan-forgot-password";
+
+/**
+ * @story Guest opens forgot-password permalink directly and navigates back to sign in
+ * @feature Authentication
+ * @as guest
+ * @target /
+ * @step goto "/forgot-password"
+ * @step expect visible "auth-heading"
+ * @step expect text "Reset your password"
+ * @step expect visible "back-to-signin-btn"
+ * @step click "back-to-signin-btn"
+ * @step expect text "Sign in"
+ */
+export const baoanForgotPasswordDeepLinkStory = "baoan-forgot-password-permalink";
+
+/**
+ * @story Admin creates a project, navigates all workspace & team settings tabs, and cleans up automatically
  * @feature Vault
  * @as admin
  * @target /
@@ -99,6 +530,10 @@ export const baoanBootStory = "baoan-boot";
  * @step click "nav-radar"
  * @step click "nav-access"
  * @step click "nav-team"
+ * @step expect visible "team-tab-email"
+ * @step click "team-tab-sso"
+ * @step click "team-tab-email"
+ * @step click "nav-profile"
  * @cleanup api DELETE /api/v1/projects/{{projectId}} -> 200
  */
 export const baoanWorkspaceStory = "baoan-workspace";

@@ -53,16 +53,8 @@ func (s *Server) handleCreateAgentBundle(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.Env == "" {
-		req.Env = "development"
-	}
-	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.Env)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if !p.CanAccessEnv(env.Slug) {
-		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+	env, ok := s.resolveEnvAccess(r.Context(), w, proj.ID, p, req.Env, "development")
+	if !ok {
 		return
 	}
 	b, err := s.agentVault.CreateBundle(r.Context(), proj.ID, env.ID, req.FolderPath, req.Name, req.Description, req.DefaultAction, req.Rules, req.MCPPolicy)
@@ -93,16 +85,8 @@ func (s *Server) handleUpdateAgentBundle(w http.ResponseWriter, r *http.Request)
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.Env == "" {
-		req.Env = "development"
-	}
-	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.Env)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if !p.CanAccessEnv(env.Slug) {
-		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+	env, ok := s.resolveEnvAccess(r.Context(), w, proj.ID, p, req.Env, "development")
+	if !ok {
 		return
 	}
 	b, err := s.agentVault.UpdateBundle(r.Context(), proj.ID, r.PathValue("bundleId"), env.ID, req.FolderPath, req.Name, req.Description, req.DefaultAction, req.Rules, req.MCPPolicy)

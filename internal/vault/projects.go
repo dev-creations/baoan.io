@@ -1,0 +1,383 @@
+package vault
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"regexp"
+	"strings"
+
+	"github.com/dev-creations/baoan.io/internal/crypto"
+	"github.com/dev-creations/baoan.io/internal/store"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+var slugRegex = regexp.MustCompile(`[^a-z0-9-]+`)
+
+const projectStatsColumns = `
+	(SELECT COUNT(*) FROM secrets sec WHERE sec.project_id = p.id) AS secret_count,
+	(SELECT COUNT(*) FROM secret_syncs sy WHERE sy.project_id = p.id) AS sync_count,
+	(SELECT COUNT(*) FROM radar_findings rf WHERE rf.project_id = p.id AND rf.status = 'open') AS finding_count
+`
+
+type Service struct {
+	store  *store.Store
+	cipher *crypto.Cipher
+}
+
+func NewService(st *store.Store, c *crypto.Cipher) *Service {
+	return &Service{store: st, cipher: c}
+}
+
+func Slugify(input string) string {
+	s := strings.ToLower(strings.TrimSpace(input))
+	s = strings.ReplaceAll(s, "_", "-")
+	s = strings.ReplaceAll(s, " ", "-")
+	s = slugRegex.ReplaceAllString(s, "")
+	s = strings.Trim(s, "-")
+	if s == "" {
+		return "project-" + uuid.NewString()[:8]
+	}
+	return s
+}
+
+func NormalizeFolder(p string) string {
+	p = strings.TrimSpace(p)
+	if p == "" || p == "/" {
+		return "/"
+	}
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	p = strings.TrimRight(p, "/")
+	if p == "" {
+		return "/"
+	}
+	return p
+}
+
+// CreateProject creates a new project with a freshly generated AES-256 DEK and default environments.
+func (s *Service) CreateProject(ctx context.Context, name, slug, description, createdBy string) (*store.Project, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("project name is required")
+	}
+	if strings.TrimSpace(slug) == "" {
+		slug = Slugify(name)
+	} else {
+		slug = Slugify(slug)
+	}
+
+	projID := uuid.NewString()
+	dek, err := crypto.GenerateKey()
+	if err != nil {
+		return nil, err
+	}
+	encDEK, dekNonce, err := s.cipher.EncryptWithMaster(dek, crypto.ProjectDEKAAD(projID, 1))
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := s.store.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var creator *string
+	if createdBy != "" {
+		creator = &createdBy
+	}
+
+	p := &store.Project{
+		ID:          projID,
+		Slug:        slug,
+		Name:        name,
+		Description: strings.TrimSpace(description),
+		KeyVersion:  1,
+	}
+	err = tx.QueryRow(ctx, `
+		INSERT INTO projects(id, slug, name, description, encrypted_dek, dek_nonce, key_version, created_by)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+		RETURNING created_at, updated_at
+	`, p.ID, p.Slug, p.Name, p.Description, encDEK, dekNonce, p.KeyVersion, creator).Scan(&p.CreatedAt, &p.UpdatedAt)
+	if err != nil {
+		return nil, fmt.Errorf("create project: %w", err)
+	}
+
+	if createdBy != "" {
+		_, _ = tx.Exec(ctx, `INSERT INTO project_members(project_id, user_id, role) VALUES($1,$2,'owner') ON CONFLICT DO NOTHING`, p.ID, createdBy)
+		p.ProjectRole = "owner"
+	}
+
+	defaultEnvs := []struct{ slug, name string }{
+		{"development", "Development"},
+		{"staging", "Staging"},
+		{"production", "Production"},
+	}
+	for i, e := range defaultEnvs {
+		env := store.Environment{
+			ID:        uuid.NewString(),
+			ProjectID: p.ID,
+			Slug:      e.slug,
+			Name:      e.name,
+			Position:  i,
+		}
+		err = tx.QueryRow(ctx, `
+			INSERT INTO environments(id, project_id, slug, name, position)
+			VALUES($1,$2,$3,$4,$5)
+			RETURNING created_at
+		`, env.ID, env.ProjectID, env.Slug, env.Name, env.Position).Scan(&env.CreatedAt)
+		if err != nil {
+			return nil, err
+		}
+		p.Environments = append(p.Environments, env)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (s *Service) ListProjects(ctx context.Context, userID, globalRole string) ([]store.Project, error) {
+	var (
+		roleExpr string
+		joinSQL  string
+		args     []any
+	)
+	switch strings.ToLower(strings.TrimSpace(globalRole)) {
+	case "owner":
+		roleExpr = "'owner'"
+	case "admin":
+		if strings.TrimSpace(userID) == "" {
+			roleExpr = "'admin'"
+		} else {
+			roleExpr = "CASE WHEN pm.role = 'owner' THEN 'owner' ELSE 'admin' END"
+			joinSQL = "LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = $1"
+			args = []any{userID}
+		}
+	default:
+		if strings.TrimSpace(userID) == "" {
+			return []store.Project{}, nil
+		}
+		roleExpr = "pm.role"
+		joinSQL = "JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = $1"
+		args = []any{userID}
+	}
+
+	query := fmt.Sprintf(`
+		SELECT p.id, p.slug, p.name, p.description, p.key_version, %s AS project_role, p.created_at, p.updated_at,
+		       %s
+		FROM projects p
+		%s
+		ORDER BY p.created_at ASC
+	`, roleExpr, projectStatsColumns, joinSQL)
+
+	rows, err := s.store.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	projects := []store.Project{}
+	for rows.Next() {
+		var p store.Project
+		if err := rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Description, &p.KeyVersion, &p.ProjectRole, &p.CreatedAt, &p.UpdatedAt, &p.SecretCount, &p.SyncCount, &p.FindingCount); err != nil {
+			return nil, err
+		}
+		envs, err := s.ListEnvironments(ctx, p.ID)
+		if err != nil {
+			return nil, err
+		}
+		p.Environments = envs
+		projects = append(projects, p)
+	}
+	return projects, nil
+}
+
+// ListProjectsForToken returns strictly the single project bound to a service token.
+func (s *Service) ListProjectsForToken(ctx context.Context, projectID string) ([]store.Project, error) {
+	if strings.TrimSpace(projectID) == "" {
+		return []store.Project{}, nil
+	}
+	query := fmt.Sprintf(`
+		SELECT p.id, p.slug, p.name, p.description, p.key_version, '' AS project_role, p.created_at, p.updated_at,
+		       %s
+		FROM projects p
+		WHERE p.id = $1
+	`, projectStatsColumns)
+
+	var p store.Project
+	err := s.store.Pool.QueryRow(ctx, query, projectID).Scan(
+		&p.ID, &p.Slug, &p.Name, &p.Description, &p.KeyVersion, &p.ProjectRole,
+		&p.CreatedAt, &p.UpdatedAt, &p.SecretCount, &p.SyncCount, &p.FindingCount,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return []store.Project{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	envs, err := s.ListEnvironments(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	p.Environments = envs
+	return []store.Project{p}, nil
+}
+
+func (s *Service) GetProject(ctx context.Context, idOrSlug string) (*store.Project, error) {
+	var p store.Project
+	err := s.store.Pool.QueryRow(ctx, `
+		SELECT id, slug, name, description, encrypted_dek, dek_nonce, key_version, created_at, updated_at
+		FROM projects
+		WHERE id::text = $1 OR slug = $1
+		LIMIT 1
+	`, idOrSlug).Scan(&p.ID, &p.Slug, &p.Name, &p.Description, &p.EncryptedDEK, &p.DEKNonce, &p.KeyVersion, &p.CreatedAt, &p.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errors.New("project not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	envs, err := s.ListEnvironments(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	p.Environments = envs
+	return &p, nil
+}
+
+func (s *Service) UpdateProject(ctx context.Context, projectID, name, description string) (*store.Project, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("project name is required")
+	}
+	tag, err := s.store.Pool.Exec(ctx, `
+		UPDATE projects SET name = $2, description = $3, updated_at = NOW()
+		WHERE id = $1
+	`, projectID, name, strings.TrimSpace(description))
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, errors.New("project not found")
+	}
+	return s.GetProject(ctx, projectID)
+}
+
+func (s *Service) DeleteProject(ctx context.Context, projectID string) error {
+	_, err := s.store.Pool.Exec(ctx, `DELETE FROM projects WHERE id = $1`, projectID)
+	return err
+}
+
+func (s *Service) ListEnvironments(ctx context.Context, projectID string) ([]store.Environment, error) {
+	rows, err := s.store.Pool.Query(ctx, `
+		SELECT id, project_id, slug, name, position, created_at
+		FROM environments WHERE project_id = $1 ORDER BY position ASC, created_at ASC
+	`, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	envs := []store.Environment{}
+	for rows.Next() {
+		var e store.Environment
+		if err := rows.Scan(&e.ID, &e.ProjectID, &e.Slug, &e.Name, &e.Position, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		envs = append(envs, e)
+	}
+	return envs, nil
+}
+
+func (s *Service) CreateEnvironment(ctx context.Context, projectID, name, slug string) (*store.Environment, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("environment name is required")
+	}
+	if strings.TrimSpace(slug) == "" {
+		slug = Slugify(name)
+	} else {
+		slug = Slugify(slug)
+	}
+	var maxPos int
+	_ = s.store.Pool.QueryRow(ctx, `SELECT COALESCE(MAX(position), -1) FROM environments WHERE project_id = $1`, projectID).Scan(&maxPos)
+	e := &store.Environment{
+		ID:        uuid.NewString(),
+		ProjectID: projectID,
+		Slug:      slug,
+		Name:      name,
+		Position:  maxPos + 1,
+	}
+	err := s.store.Pool.QueryRow(ctx, `
+		INSERT INTO environments(id, project_id, slug, name, position)
+		VALUES($1,$2,$3,$4,$5)
+		RETURNING created_at
+	`, e.ID, e.ProjectID, e.Slug, e.Name, e.Position).Scan(&e.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+func (s *Service) UpdateEnvironment(ctx context.Context, projectID, envID, name string) (*store.Environment, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("environment name is required")
+	}
+	var env store.Environment
+	err := s.store.Pool.QueryRow(ctx, `
+		UPDATE environments SET name = $3
+		WHERE id = $1 AND project_id = $2
+		RETURNING id, project_id, slug, name, position, created_at
+	`, envID, projectID, name).Scan(&env.ID, &env.ProjectID, &env.Slug, &env.Name, &env.Position, &env.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errors.New("environment not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &env, nil
+}
+
+func (s *Service) DeleteEnvironment(ctx context.Context, projectID, envID string) error {
+	var total int
+	if err := s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM environments WHERE project_id = $1`, projectID).Scan(&total); err != nil {
+		return err
+	}
+	if total <= 1 {
+		return errors.New("cannot delete the last remaining environment in a project")
+	}
+	tag, err := s.store.Pool.Exec(ctx, `DELETE FROM environments WHERE id = $1 AND project_id = $2`, envID, projectID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("environment not found")
+	}
+	return nil
+}
+
+func (s *Service) ResolveEnvironment(ctx context.Context, projectID, envIDOrSlug string) (*store.Environment, error) {
+	var e store.Environment
+	err := s.store.Pool.QueryRow(ctx, `
+		SELECT id, project_id, slug, name, position, created_at
+		FROM environments
+		WHERE project_id = $1 AND (id::text = $2 OR slug = $2)
+		LIMIT 1
+	`, projectID, envIDOrSlug).Scan(&e.ID, &e.ProjectID, &e.Slug, &e.Name, &e.Position, &e.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, fmt.Errorf("environment %q not found", envIDOrSlug)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &e, nil
+}
+
+func (s *Service) decryptProjectDEK(p *store.Project) ([]byte, error) {
+	return s.cipher.DecryptWithMaster(p.EncryptedDEK, p.DEKNonce, crypto.ProjectDEKAAD(p.ID, p.KeyVersion))
+}

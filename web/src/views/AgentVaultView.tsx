@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Bot, Check, Copy, Download, KeyRound, Pencil, Play, Plus, RefreshCw, Shield, Trash2, X } from 'lucide-react'
 import { AgentAuditEvent, AgentBundle, AgentSession, api, Project, SecretItem } from '../api'
+import { hasProjectRole } from '../utils/format'
 
 interface Props {
   project: Project
@@ -15,12 +16,9 @@ interface DraftRule {
   header_name: string
 }
 
-const ROLE_RANK: Record<string, number> = { viewer: 1, editor: 2, admin: 3, owner: 4 }
-
 export function AgentVaultView({ project, proxyPort }: Props) {
-  const rank = ROLE_RANK[(project.project_role || '').toLowerCase()] || 0
-  const canEdit = rank >= 2
-  const canAdmin = rank >= 3
+  const canEdit = hasProjectRole(project.project_role, 'editor')
+  const canAdmin = hasProjectRole(project.project_role, 'admin')
 
   const [tab, setTab] = useState<'policies' | 'sessions' | 'activity'>('policies')
   const [bundles, setBundles] = useState<AgentBundle[]>([])

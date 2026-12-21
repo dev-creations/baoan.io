@@ -47,9 +47,8 @@ func (s *Server) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleBeginTOTPSetup(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" {
-		writeErr(w, http.StatusForbidden, "only user sessions can configure 2FA")
+	p, ok := s.requireUserSession(w, r, "only user sessions can configure 2FA")
+	if !ok {
 		return
 	}
 	setup, err := s.auth.BeginTOTPSetup(r.Context(), p.UserID)
@@ -61,9 +60,8 @@ func (s *Server) handleBeginTOTPSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleEnableTOTP(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" {
-		writeErr(w, http.StatusForbidden, "only user sessions can enable 2FA")
+	p, ok := s.requireUserSession(w, r, "only user sessions can enable 2FA")
+	if !ok {
 		return
 	}
 	var req struct {
@@ -83,9 +81,8 @@ func (s *Server) handleEnableTOTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDisableTOTP(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" {
-		writeErr(w, http.StatusForbidden, "only user sessions can disable 2FA")
+	p, ok := s.requireUserSession(w, r, "only user sessions can disable 2FA")
+	if !ok {
 		return
 	}
 	var req struct {
@@ -105,9 +102,8 @@ func (s *Server) handleDisableTOTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRegenerateRecoveryCodes(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" {
-		writeErr(w, http.StatusForbidden, "only user sessions can manage recovery codes")
+	p, ok := s.requireUserSession(w, r, "only user sessions can manage recovery codes")
+	if !ok {
 		return
 	}
 	var req struct {
@@ -127,9 +123,8 @@ func (s *Server) handleRegenerateRecoveryCodes(w http.ResponseWriter, r *http.Re
 }
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" {
-		writeErr(w, http.StatusForbidden, "only user sessions can view active sessions")
+	p, ok := s.requireUserSession(w, r, "only user sessions can view active sessions")
+	if !ok {
 		return
 	}
 	sessions, err := s.auth.ListUserSessions(r.Context(), p.UserID, p.SessionID)
@@ -141,9 +136,8 @@ func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" {
-		writeErr(w, http.StatusForbidden, "only user sessions can revoke sessions")
+	p, ok := s.requireUserSession(w, r, "only user sessions can revoke sessions")
+	if !ok {
 		return
 	}
 	sessID := r.PathValue("sessionId")
@@ -159,9 +153,8 @@ func (s *Server) handleRevokeSession(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRevokeOtherSessions(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" {
-		writeErr(w, http.StatusForbidden, "only user sessions can revoke sessions")
+	p, ok := s.requireUserSession(w, r, "only user sessions can revoke sessions")
+	if !ok {
 		return
 	}
 	n, err := s.auth.RevokeOtherUserSessions(r.Context(), p.UserID, p.SessionID)
@@ -174,9 +167,7 @@ func (s *Server) handleRevokeOtherSessions(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleListInvites(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" || !auth.IsOrgAdmin(p.Role) {
-		writeErr(w, http.StatusForbidden, "organization owner or admin role required")
+	if _, ok := s.requireOrgAdmin(w, r, "organization owner or admin role required"); !ok {
 		return
 	}
 	invites, err := s.auth.ListInvites(r.Context())
@@ -188,9 +179,8 @@ func (s *Server) handleListInvites(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" || !auth.IsOrgAdmin(p.Role) {
-		writeErr(w, http.StatusForbidden, "organization owner or admin role required")
+	p, ok := s.requireOrgAdmin(w, r, "organization owner or admin role required")
+	if !ok {
 		return
 	}
 	var req struct {
@@ -240,9 +230,8 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRevokeInvite(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" || !auth.IsOrgAdmin(p.Role) {
-		writeErr(w, http.StatusForbidden, "organization owner or admin role required")
+	p, ok := s.requireOrgAdmin(w, r, "organization owner or admin role required")
+	if !ok {
 		return
 	}
 	invID := r.PathValue("inviteId")

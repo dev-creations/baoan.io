@@ -7,6 +7,7 @@ import (
 
 	"github.com/dev-creations/baoan.io/internal/crypto"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 )
 
 // MasterKeyRotationReport summarizes the number of encrypted records re-wrapped during a master key rotation.
@@ -18,6 +19,58 @@ type MasterKeyRotationReport struct {
 	SSOProvidersRewrapped    int `json:"sso_providers_rewrapped"`
 	UserTOTPsRewrapped       int `json:"user_totps_rewrapped"`
 	SMTPSettingsRewrapped    int `json:"smtp_settings_rewrapped"`
+}
+
+func rewrapMasterCiphertext(oldCipher, newCipher *crypto.Cipher, ct, nonce, aad []byte, label string) ([]byte, []byte, error) {
+	pt, err := oldCipher.DecryptWithMaster(ct, nonce, aad)
+	if err != nil {
+		return nil, nil, fmt.Errorf("decrypt %s with current master key: %w", label, err)
+	}
+	return newCipher.EncryptWithMaster(pt, aad)
+}
+
+type simpleEncryptedRow struct {
+	key       string
+	ct, nonce []byte
+}
+
+func rotateSimpleTable(
+	ctx context.Context,
+	tx pgx.Tx,
+	oldCipher, newCipher *crypto.Cipher,
+	selectSQL, updateSQL, tableLabel string,
+	aadFor func(key string) []byte,
+) (int, error) {
+	rows, err := tx.Query(ctx, selectSQL)
+	if err != nil {
+		return 0, fmt.Errorf("query %s: %w", tableLabel, err)
+	}
+	var items []simpleEncryptedRow
+	for rows.Next() {
+		var it simpleEncryptedRow
+		if err := rows.Scan(&it.key, &it.ct, &it.nonce); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		items = append(items, it)
+	}
+	rows.Close()
+
+	count := 0
+	for _, it := range items {
+		if len(it.ct) == 0 || len(it.nonce) == 0 {
+			continue
+		}
+		newCT, newNonce, err := rewrapMasterCiphertext(oldCipher, newCipher, it.ct, it.nonce, aadFor(it.key), fmt.Sprintf("%s %s", tableLabel, it.key))
+		if err != nil {
+			return count, err
+		}
+		if _, err := tx.Exec(ctx, updateSQL, it.key, newCT, newNonce); err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
 }
 
 // RotateMasterKey atomically decrypts every master-key-wrapped secret in PostgreSQL using oldCipher
@@ -32,7 +85,7 @@ func (s *Store) RotateMasterKey(ctx context.Context, oldCipher, newCipher *crypt
 
 	rep := &MasterKeyRotationReport{}
 
-	// 1. Project DEKs
+	// 1. Project DEKs (AAD depends on project_id + key_version)
 	{
 		rows, err := tx.Query(ctx, `SELECT id, key_version, encrypted_dek, dek_nonce FROM projects FOR UPDATE`)
 		if err != nil {
@@ -55,12 +108,7 @@ func (s *Store) RotateMasterKey(ctx context.Context, oldCipher, newCipher *crypt
 		rows.Close()
 
 		for _, it := range items {
-			aad := crypto.ProjectDEKAAD(it.id, it.keyVersion)
-			dek, err := oldCipher.DecryptWithMaster(it.ct, it.nonce, aad)
-			if err != nil {
-				return nil, fmt.Errorf("decrypt project %s DEK with current master key: %w", it.id, err)
-			}
-			newCT, newNonce, err := newCipher.EncryptWithMaster(dek, aad)
+			newCT, newNonce, err := rewrapMasterCiphertext(oldCipher, newCipher, it.ct, it.nonce, crypto.ProjectDEKAAD(it.id, it.keyVersion), "project DEK "+it.id)
 			if err != nil {
 				return nil, err
 			}
@@ -71,7 +119,7 @@ func (s *Store) RotateMasterKey(ctx context.Context, oldCipher, newCipher *crypt
 		}
 	}
 
-	// 2. Sync connections
+	// 2. Sync connections (AAD depends on project_id + connection_id)
 	{
 		rows, err := tx.Query(ctx, `SELECT id, project_id, encrypted_config, config_nonce FROM sync_connections FOR UPDATE`)
 		if err != nil {
@@ -93,12 +141,7 @@ func (s *Store) RotateMasterKey(ctx context.Context, oldCipher, newCipher *crypt
 		rows.Close()
 
 		for _, it := range items {
-			aad := crypto.SyncConfigAAD(it.projectID, it.id)
-			pt, err := oldCipher.DecryptWithMaster(it.ct, it.nonce, aad)
-			if err != nil {
-				return nil, fmt.Errorf("decrypt sync connection %s: %w", it.id, err)
-			}
-			newCT, newNonce, err := newCipher.EncryptWithMaster(pt, aad)
+			newCT, newNonce, err := rewrapMasterCiphertext(oldCipher, newCipher, it.ct, it.nonce, crypto.SyncConfigAAD(it.projectID, it.id), "sync connection "+it.id)
 			if err != nil {
 				return nil, err
 			}
@@ -136,12 +179,7 @@ func (s *Store) RotateMasterKey(ctx context.Context, oldCipher, newCipher *crypt
 
 		for _, it := range items {
 			if len(it.whCT) > 0 && len(it.whNonce) > 0 {
-				aad := crypto.RadarWebhookAAD(it.projectID, it.id)
-				pt, err := oldCipher.DecryptWithMaster(it.whCT, it.whNonce, aad)
-				if err != nil {
-					return nil, fmt.Errorf("decrypt radar webhook %s: %w", it.id, err)
-				}
-				newCT, newNonce, err := newCipher.EncryptWithMaster(pt, aad)
+				newCT, newNonce, err := rewrapMasterCiphertext(oldCipher, newCipher, it.whCT, it.whNonce, crypto.RadarWebhookAAD(it.projectID, it.id), "radar webhook "+it.id)
 				if err != nil {
 					return nil, err
 				}
@@ -151,12 +189,7 @@ func (s *Store) RotateMasterKey(ctx context.Context, oldCipher, newCipher *crypt
 				rep.RadarWebhooksRewrapped++
 			}
 			if len(it.tokCT) > 0 && len(it.tokNonc) > 0 {
-				aad := crypto.RadarAccessTokenAAD(it.projectID, it.id)
-				pt, err := oldCipher.DecryptWithMaster(it.tokCT, it.tokNonc, aad)
-				if err != nil {
-					return nil, fmt.Errorf("decrypt radar access token %s: %w", it.id, err)
-				}
-				newCT, newNonce, err := newCipher.EncryptWithMaster(pt, aad)
+				newCT, newNonce, err := rewrapMasterCiphertext(oldCipher, newCipher, it.tokCT, it.tokNonc, crypto.RadarAccessTokenAAD(it.projectID, it.id), "radar access token "+it.id)
 				if err != nil {
 					return nil, err
 				}
@@ -169,135 +202,33 @@ func (s *Store) RotateMasterKey(ctx context.Context, oldCipher, newCipher *crypt
 	}
 
 	// 4. SSO provider client secrets
-	{
-		rows, err := tx.Query(ctx, `
-			SELECT provider, encrypted_client_secret, secret_nonce
-			FROM sso_providers WHERE encrypted_client_secret IS NOT NULL AND secret_nonce IS NOT NULL FOR UPDATE
-		`)
-		if err != nil {
-			return nil, fmt.Errorf("query sso_providers: %w", err)
-		}
-		type item struct {
-			provider  string
-			ct, nonce []byte
-		}
-		var items []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.provider, &it.ct, &it.nonce); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			items = append(items, it)
-		}
-		rows.Close()
-
-		for _, it := range items {
-			if len(it.ct) == 0 || len(it.nonce) == 0 {
-				continue
-			}
-			aad := crypto.SSOProviderAAD(it.provider)
-			pt, err := oldCipher.DecryptWithMaster(it.ct, it.nonce, aad)
-			if err != nil {
-				return nil, fmt.Errorf("decrypt sso provider %s secret: %w", it.provider, err)
-			}
-			newCT, newNonce, err := newCipher.EncryptWithMaster(pt, aad)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := tx.Exec(ctx, `UPDATE sso_providers SET encrypted_client_secret = $2, secret_nonce = $3, updated_at = NOW() WHERE provider = $1`, it.provider, newCT, newNonce); err != nil {
-				return nil, err
-			}
-			rep.SSOProvidersRewrapped++
-		}
+	if rep.SSOProvidersRewrapped, err = rotateSimpleTable(
+		ctx, tx, oldCipher, newCipher,
+		`SELECT provider, encrypted_client_secret, secret_nonce FROM sso_providers WHERE encrypted_client_secret IS NOT NULL AND secret_nonce IS NOT NULL FOR UPDATE`,
+		`UPDATE sso_providers SET encrypted_client_secret = $2, secret_nonce = $3, updated_at = NOW() WHERE provider = $1`,
+		"sso_providers", crypto.SSOProviderAAD,
+	); err != nil {
+		return nil, err
 	}
 
 	// 5. User TOTP secrets
-	{
-		rows, err := tx.Query(ctx, `
-			SELECT id, encrypted_totp_secret, totp_secret_nonce
-			FROM users WHERE encrypted_totp_secret IS NOT NULL AND totp_secret_nonce IS NOT NULL FOR UPDATE
-		`)
-		if err != nil {
-			return nil, fmt.Errorf("query user totp secrets: %w", err)
-		}
-		type item struct {
-			id        string
-			ct, nonce []byte
-		}
-		var items []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.ct, &it.nonce); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			items = append(items, it)
-		}
-		rows.Close()
-
-		for _, it := range items {
-			if len(it.ct) == 0 || len(it.nonce) == 0 {
-				continue
-			}
-			aad := crypto.UserTOTPAAD(it.id)
-			pt, err := oldCipher.DecryptWithMaster(it.ct, it.nonce, aad)
-			if err != nil {
-				return nil, fmt.Errorf("decrypt user %s TOTP secret: %w", it.id, err)
-			}
-			newCT, newNonce, err := newCipher.EncryptWithMaster(pt, aad)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := tx.Exec(ctx, `UPDATE users SET encrypted_totp_secret = $2, totp_secret_nonce = $3, updated_at = NOW() WHERE id = $1`, it.id, newCT, newNonce); err != nil {
-				return nil, err
-			}
-			rep.UserTOTPsRewrapped++
-		}
+	if rep.UserTOTPsRewrapped, err = rotateSimpleTable(
+		ctx, tx, oldCipher, newCipher,
+		`SELECT id, encrypted_totp_secret, totp_secret_nonce FROM users WHERE encrypted_totp_secret IS NOT NULL AND totp_secret_nonce IS NOT NULL FOR UPDATE`,
+		`UPDATE users SET encrypted_totp_secret = $2, totp_secret_nonce = $3, updated_at = NOW() WHERE id = $1`,
+		"users.totp", crypto.UserTOTPAAD,
+	); err != nil {
+		return nil, err
 	}
 
 	// 6. SMTP server credentials
-	{
-		rows, err := tx.Query(ctx, `
-			SELECT id, encrypted_password, password_nonce
-			FROM smtp_settings WHERE encrypted_password IS NOT NULL AND password_nonce IS NOT NULL FOR UPDATE
-		`)
-		if err != nil {
-			return nil, fmt.Errorf("query smtp_settings: %w", err)
-		}
-		type item struct {
-			id        string
-			ct, nonce []byte
-		}
-		var items []item
-		for rows.Next() {
-			var it item
-			if err := rows.Scan(&it.id, &it.ct, &it.nonce); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			items = append(items, it)
-		}
-		rows.Close()
-
-		for _, it := range items {
-			if len(it.ct) == 0 || len(it.nonce) == 0 {
-				continue
-			}
-			aad := crypto.SMTPSettingsAAD()
-			pt, err := oldCipher.DecryptWithMaster(it.ct, it.nonce, aad)
-			if err != nil {
-				return nil, fmt.Errorf("decrypt smtp_settings %s password: %w", it.id, err)
-			}
-			newCT, newNonce, err := newCipher.EncryptWithMaster(pt, aad)
-			if err != nil {
-				return nil, err
-			}
-			if _, err := tx.Exec(ctx, `UPDATE smtp_settings SET encrypted_password = $2, password_nonce = $3, updated_at = NOW() WHERE id = $1`, it.id, newCT, newNonce); err != nil {
-				return nil, err
-			}
-			rep.SMTPSettingsRewrapped++
-		}
+	if rep.SMTPSettingsRewrapped, err = rotateSimpleTable(
+		ctx, tx, oldCipher, newCipher,
+		`SELECT id, encrypted_password, password_nonce FROM smtp_settings WHERE encrypted_password IS NOT NULL AND password_nonce IS NOT NULL FOR UPDATE`,
+		`UPDATE smtp_settings SET encrypted_password = $2, password_nonce = $3, updated_at = NOW() WHERE id = $1`,
+		"smtp_settings", func(_ string) []byte { return crypto.SMTPSettingsAAD() },
+	); err != nil {
+		return nil, err
 	}
 
 	metaB, _ := json.Marshal(rep)

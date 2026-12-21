@@ -56,7 +56,7 @@ func NewServer(
 		sync:            sy,
 		agentVault:      av,
 		radar:           rd,
-		authRateLimiter: newIPRateLimiter(10, 5*time.Minute, cfg.TrustedProxies...),
+		authRateLimiter: newIPRateLimiter(25, 5*time.Minute, cfg.TrustedProxies...),
 		mux:             http.NewServeMux(),
 	}
 	s.routes()
@@ -535,4 +535,51 @@ func (s *Server) resolveProjectAccess(ctx context.Context, r *http.Request, scop
 		proj.ProjectRole = role
 	}
 	return proj, p, http.StatusOK, nil
+}
+
+func (s *Server) requireUserSession(w http.ResponseWriter, r *http.Request, msg string) (*auth.Principal, bool) {
+	p := auth.FromContext(r.Context())
+	if p == nil || p.Type != "user" {
+		writeErr(w, http.StatusForbidden, msg)
+		return nil, false
+	}
+	return p, true
+}
+
+func (s *Server) requireOrgAdmin(w http.ResponseWriter, r *http.Request, msg string) (*auth.Principal, bool) {
+	p := auth.FromContext(r.Context())
+	if p == nil || p.Type != "user" || !auth.IsOrgAdmin(p.Role) {
+		writeErr(w, http.StatusForbidden, msg)
+		return nil, false
+	}
+	return p, true
+}
+
+func (s *Server) resolveEnvAccess(ctx context.Context, w http.ResponseWriter, projID string, p *auth.Principal, envParam, defaultEnv string) (*store.Environment, bool) {
+	if envParam == "" {
+		envParam = defaultEnv
+	}
+	env, err := s.vault.ResolveEnvironment(ctx, projID, envParam)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return nil, false
+	}
+	if !p.CanAccessEnv(env.Slug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+		return nil, false
+	}
+	return env, true
+}
+
+func (s *Server) resolveSecretEnvAccess(ctx context.Context, w http.ResponseWriter, projID string, p *auth.Principal, secretID string) bool {
+	envSlug, err := s.vault.GetSecretEnvSlug(ctx, projID, secretID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return false
+	}
+	if !p.CanAccessEnv(envSlug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+envSlug)
+		return false
+	}
+	return true
 }
