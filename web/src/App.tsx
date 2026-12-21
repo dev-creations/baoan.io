@@ -161,7 +161,7 @@ export default function App() {
               <div className="brand-icon"><Shield size={15} /></div>
               <span>Baoan</span>
             </div>
-            <h1 className="auth-title">{needsSetup ? 'Create admin account' : 'Sign in'}</h1>
+            <h1 className="auth-title" data-testid="auth-heading">{needsSetup ? 'Create admin account' : 'Sign in'}</h1>
             <p className="auth-sub">
               {needsSetup
                 ? 'Set up your organization’s first administrator account.'
@@ -234,6 +234,7 @@ export default function App() {
             <span>Project</span>
             <button
               className="btn-ghost"
+              data-testid="new-project-btn"
               style={{ border: 'none', padding: '2px 4px', borderRadius: 4, fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 3 }}
               onClick={() => { setProjErr(''); setShowNewProj(true) }}
             >
@@ -263,18 +264,18 @@ export default function App() {
         {activeProject && (
           <nav className="nav" aria-label="Primary navigation">
             <div className="nav-group-label">Workspace</div>
-            <button className={`nav-btn ${section === 'vault' ? 'active' : ''}`} onClick={() => navigate('vault')}>
+            <button data-testid="nav-vault" className={`nav-btn ${section === 'vault' ? 'active' : ''}`} onClick={() => navigate('vault')}>
               <span className="nav-btn-left"><KeyRound size={15} /> Secrets</span>
               {activeProject.secret_count > 0 && <span className="nav-meta">{activeProject.secret_count}</span>}
             </button>
-            <button className={`nav-btn ${section === 'syncs' ? 'active' : ''}`} onClick={() => navigate('syncs')}>
+            <button data-testid="nav-syncs" className={`nav-btn ${section === 'syncs' ? 'active' : ''}`} onClick={() => navigate('syncs')}>
               <span className="nav-btn-left"><RefreshCw size={15} /> Syncs</span>
               {activeProject.sync_count > 0 && <span className="nav-meta">{activeProject.sync_count}</span>}
             </button>
-            <button className={`nav-btn ${section === 'agent' ? 'active' : ''}`} onClick={() => navigate('agent')}>
+            <button data-testid="nav-agent" className={`nav-btn ${section === 'agent' ? 'active' : ''}`} onClick={() => navigate('agent')}>
               <span className="nav-btn-left"><Bot size={15} /> Agent Vault</span>
             </button>
-            <button className={`nav-btn ${section === 'radar' ? 'active' : ''}`} onClick={() => navigate('radar')}>
+            <button data-testid="nav-radar" className={`nav-btn ${section === 'radar' ? 'active' : ''}`} onClick={() => navigate('radar')}>
               <span className="nav-btn-left"><Radar size={15} /> Secret Scanning</span>
               {activeProject.open_finding_count > 0 && (
                 <span className="nav-meta alert">{activeProject.open_finding_count}</span>
@@ -282,11 +283,11 @@ export default function App() {
             </button>
 
             <div className="nav-group-label" style={{ marginTop: 8 }}>Administration</div>
-            <button className={`nav-btn ${section === 'access' ? 'active' : ''}`} onClick={() => navigate('access')}>
+            <button data-testid="nav-access" className={`nav-btn ${section === 'access' ? 'active' : ''}`} onClick={() => navigate('access')}>
               <span className="nav-btn-left"><SlidersHorizontal size={15} /> Access &amp; Audit</span>
             </button>
             {userRole === 'admin' && (
-              <button className={`nav-btn ${section === 'team' ? 'active' : ''}`} onClick={() => navigate('team')}>
+              <button data-testid="nav-team" className={`nav-btn ${section === 'team' ? 'active' : ''}`} onClick={() => navigate('team')}>
                 <span className="nav-btn-left"><Users size={15} /> Team</span>
               </button>
             )}
@@ -414,11 +415,11 @@ export default function App() {
                 {projErr && <div className="alert err" style={{ marginBottom: 0 }}>{projErr}</div>}
                 <div className="field">
                   <label className="label">Project name</label>
-                  <input className="input" required autoFocus placeholder="e.g. Core API" value={projName} onChange={(e) => setProjName(e.target.value)} />
+                  <input data-testid="project-name-input" className="input" required autoFocus placeholder="e.g. Core API" value={projName} onChange={(e) => setProjName(e.target.value)} />
                 </div>
                 <div className="field">
                   <label className="label">Description <span className="hint">(optional)</span></label>
-                  <input className="input" placeholder="Backend services and workers" value={projDesc} onChange={(e) => setProjDesc(e.target.value)} />
+                  <input data-testid="project-desc-input" className="input" placeholder="Backend services and workers" value={projDesc} onChange={(e) => setProjDesc(e.target.value)} />
                 </div>
                 <p className="hint">
                   Includes Development, Staging, and Production environments by default.
@@ -426,7 +427,7 @@ export default function App() {
               </div>
               <div className="drawer-foot">
                 <button type="button" className="btn" onClick={() => setShowNewProj(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Create project</button>
+                <button data-testid="project-create-submit" type="submit" className="btn btn-primary">Create project</button>
               </div>
             </form>
           </div>

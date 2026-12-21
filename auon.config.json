@@ -8,8 +8,13 @@
   },
   "plugins": {
     "runtime": {
-      "adapter": "auto",
-      "modules": {}
+      "adapter": "go-http",
+      "modules": {
+        "go.http_routes": true,
+        "go.auth_mux": true,
+        "go.web_spa": true,
+        "go.native_comments": true
+      }
     },
     "engines": [
       {
@@ -40,7 +45,7 @@
       }
     ],
     "auth": {
-      "plugin": "custom-cookie",
+      "plugin": "better-auth",
       "enabled": true,
       "base_url": "http://localhost:8080",
       "sign_in_path": "/api/v1/auth/login",
