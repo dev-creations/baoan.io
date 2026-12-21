@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { Check, Copy, Key, Pencil, Plus, RefreshCw, Trash2, UserPlus, Users, X } from 'lucide-react'
 import { api, AuditLog, Environment, Project, ProjectMember, ServiceToken, UserAccount } from '../api'
+import { formatRole } from '../utils/format'
 
 interface Props {
   project: Project
@@ -9,8 +10,6 @@ interface Props {
   onRefreshProjects: () => void
   onProjectDeleted: () => void
 }
-
-const formatRole = (role?: string) => (role ? role.charAt(0).toUpperCase() + role.slice(1) : 'Member')
 
 const SCOPE_OPTIONS = [
   { id: 'secrets:read', label: 'Read secrets' },

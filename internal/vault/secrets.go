@@ -1,0 +1,331 @@
+package vault
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/dev-creations/baoan.io/internal/crypto"
+	"github.com/dev-creations/baoan.io/internal/store"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+// UpsertSecret creates a secret or appends a new encrypted version, and triggers auto-sync jobs.
+func (s *Service) UpsertSecret(ctx context.Context, projectID, envID, folderPath, key, value, description, comment, actorLabel string) (*store.Secret, error) {
+	key = strings.TrimSpace(key)
+	if key == "" {
+		return nil, errors.New("secret key is required")
+	}
+	folderPath = NormalizeFolder(folderPath)
+
+	proj, err := s.GetProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	dek, err := s.decryptProjectDEK(proj)
+	if err != nil {
+		return nil, err
+	}
+
+	tx, err := s.store.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	var sec store.Secret
+	err = tx.QueryRow(ctx, `
+		SELECT id, project_id, environment_id, folder_path, key, description, current_version, created_at, updated_at
+		FROM secrets
+		WHERE project_id = $1 AND environment_id = $2 AND folder_path = $3 AND key = $4
+		FOR UPDATE
+	`, proj.ID, envID, folderPath, key).Scan(
+		&sec.ID, &sec.ProjectID, &sec.EnvironmentID, &sec.FolderPath, &sec.Key, &sec.Description, &sec.CurrentVersion, &sec.CreatedAt, &sec.UpdatedAt,
+	)
+
+	nextVersion := 1
+	if errors.Is(err, pgx.ErrNoRows) {
+		sec = store.Secret{
+			ID:             uuid.NewString(),
+			ProjectID:      proj.ID,
+			EnvironmentID:  envID,
+			FolderPath:     folderPath,
+			Key:            key,
+			Description:    strings.TrimSpace(description),
+			CurrentVersion: 1,
+		}
+		err = tx.QueryRow(ctx, `
+			INSERT INTO secrets(id, project_id, environment_id, folder_path, key, description, current_version)
+			VALUES($1,$2,$3,$4,$5,$6,$7)
+			RETURNING created_at, updated_at
+		`, sec.ID, sec.ProjectID, sec.EnvironmentID, sec.FolderPath, sec.Key, sec.Description, sec.CurrentVersion).Scan(&sec.CreatedAt, &sec.UpdatedAt)
+		if err != nil {
+			return nil, err
+		}
+	} else if err != nil {
+		return nil, err
+	} else {
+		nextVersion = sec.CurrentVersion + 1
+		if description != "" {
+			sec.Description = strings.TrimSpace(description)
+		}
+		err = tx.QueryRow(ctx, `
+			UPDATE secrets
+			SET current_version = $2, description = $3, updated_at = NOW()
+			WHERE id = $1
+			RETURNING updated_at
+		`, sec.ID, nextVersion, sec.Description).Scan(&sec.UpdatedAt)
+		if err != nil {
+			return nil, err
+		}
+		sec.CurrentVersion = nextVersion
+	}
+
+	aad := crypto.SecretAAD(proj.ID, envID, key, nextVersion)
+	ct, nonce, err := crypto.EncryptAESGCM(dek, []byte(value), aad)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(ctx, `
+		INSERT INTO secret_versions(id, secret_id, version, ciphertext, nonce, key_version, comment, created_by)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+	`, uuid.NewString(), sec.ID, nextVersion, ct, nonce, proj.KeyVersion, strings.TrimSpace(comment), actorLabel)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	sec.Value = value
+
+	s.enqueueAutoSyncs(ctx, proj.ID, envID, folderPath)
+	return &sec, nil
+}
+
+// ListSecrets returns all decrypted secrets for a project/environment (and optional folder filter).
+func (s *Service) ListSecrets(ctx context.Context, projectID, envID, folderPath string) ([]store.Secret, error) {
+	proj, err := s.GetProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	dek, err := s.decryptProjectDEK(proj)
+	if err != nil {
+		return nil, err
+	}
+
+	query := `
+		SELECT s.id, s.project_id, s.environment_id, s.folder_path, s.key, s.description,
+		       s.current_version, s.created_at, s.updated_at, sv.ciphertext, sv.nonce
+		FROM secrets s
+		JOIN secret_versions sv ON sv.secret_id = s.id AND sv.version = s.current_version
+		WHERE s.project_id = $1 AND s.environment_id = $2
+	`
+	args := []any{proj.ID, envID}
+	if folderPath != "" && folderPath != "*" {
+		query += ` AND s.folder_path = $3`
+		args = append(args, NormalizeFolder(folderPath))
+	}
+	query += ` ORDER BY s.folder_path ASC, s.key ASC`
+
+	rows, err := s.store.Pool.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []store.Secret{}
+	for rows.Next() {
+		var sec store.Secret
+		var ct, nonce []byte
+		if err := rows.Scan(
+			&sec.ID, &sec.ProjectID, &sec.EnvironmentID, &sec.FolderPath, &sec.Key,
+			&sec.Description, &sec.CurrentVersion, &sec.CreatedAt, &sec.UpdatedAt, &ct, &nonce,
+		); err != nil {
+			return nil, err
+		}
+		pt, err := crypto.DecryptAESGCM(dek, ct, nonce, crypto.SecretAAD(proj.ID, envID, sec.Key, sec.CurrentVersion))
+		if err != nil {
+			return nil, fmt.Errorf("decrypt secret %s: %w", sec.Key, err)
+		}
+		sec.Value = string(pt)
+		out = append(out, sec)
+	}
+	return out, nil
+}
+
+// GetSecretsMap returns key->value for a given project, environment, and folder (used by Sync Engine & Agent Vault).
+func (s *Service) GetSecretsMap(ctx context.Context, projectID, envID, folderPath string) (map[string]string, error) {
+	list, err := s.ListSecrets(ctx, projectID, envID, folderPath)
+	if err != nil {
+		return nil, err
+	}
+	m := make(map[string]string, len(list))
+	for _, sec := range list {
+		m[sec.Key] = sec.Value
+	}
+	return m, nil
+}
+
+// GetSecretEnvSlug returns the environment slug owning secretID within projectID.
+func (s *Service) GetSecretEnvSlug(ctx context.Context, projectID, secretID string) (string, error) {
+	var slug string
+	err := s.store.Pool.QueryRow(ctx, `
+		SELECT e.slug
+		FROM secrets s
+		JOIN environments e ON e.id = s.environment_id
+		WHERE s.id = $1 AND s.project_id = $2
+	`, secretID, projectID).Scan(&slug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", errors.New("secret not found")
+	}
+	return slug, err
+}
+
+func (s *Service) DeleteSecret(ctx context.Context, projectID, secretID string) error {
+	var envID, folderPath string
+	err := s.store.Pool.QueryRow(ctx, `
+		DELETE FROM secrets WHERE id = $1 AND project_id = $2
+		RETURNING environment_id, folder_path
+	`, secretID, projectID).Scan(&envID, &folderPath)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errors.New("secret not found")
+	}
+	if err != nil {
+		return err
+	}
+	s.enqueueAutoSyncs(ctx, projectID, envID, folderPath)
+	return nil
+}
+
+func (s *Service) ListSecretVersions(ctx context.Context, projectID, secretID string) ([]store.SecretVersion, error) {
+	proj, err := s.GetProject(ctx, projectID)
+	if err != nil {
+		return nil, err
+	}
+	dek, err := s.decryptProjectDEK(proj)
+	if err != nil {
+		return nil, err
+	}
+
+	var envID, key string
+	if err := s.store.Pool.QueryRow(ctx, `SELECT environment_id, key FROM secrets WHERE id = $1 AND project_id = $2`, secretID, proj.ID).Scan(&envID, &key); err != nil {
+		return nil, errors.New("secret not found")
+	}
+
+	rows, err := s.store.Pool.Query(ctx, `
+		SELECT id, secret_id, version, ciphertext, nonce, key_version, comment, created_by, created_at
+		FROM secret_versions WHERE secret_id = $1 ORDER BY version DESC
+	`, secretID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	versions := []store.SecretVersion{}
+	for rows.Next() {
+		var v store.SecretVersion
+		var ct, nonce []byte
+		if err := rows.Scan(&v.ID, &v.SecretID, &v.Version, &ct, &nonce, &v.KeyVersion, &v.Comment, &v.CreatedBy, &v.CreatedAt); err != nil {
+			return nil, err
+		}
+		pt, err := crypto.DecryptAESGCM(dek, ct, nonce, crypto.SecretAAD(proj.ID, envID, key, v.Version))
+		if err != nil {
+			return nil, err
+		}
+		v.Value = string(pt)
+		versions = append(versions, v)
+	}
+	return versions, nil
+}
+
+func (s *Service) RollbackSecret(ctx context.Context, projectID, secretID string, targetVersion int, actorLabel string) (*store.Secret, error) {
+	versions, err := s.ListSecretVersions(ctx, projectID, secretID)
+	if err != nil {
+		return nil, err
+	}
+	var targetVal string
+	found := false
+	for _, v := range versions {
+		if v.Version == targetVersion {
+			targetVal = v.Value
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, fmt.Errorf("version %d not found", targetVersion)
+	}
+
+	var envID, folderPath, key, desc string
+	if err := s.store.Pool.QueryRow(ctx, `SELECT environment_id, folder_path, key, description FROM secrets WHERE id = $1 AND project_id = $2`, secretID, projectID).Scan(&envID, &folderPath, &key, &desc); err != nil {
+		return nil, err
+	}
+	return s.UpsertSecret(ctx, projectID, envID, folderPath, key, targetVal, desc, fmt.Sprintf("Rollback to v%d", targetVersion), actorLabel)
+}
+
+// CopySecrets copies secrets from sourceEnvID into targetEnvID (optionally restricted to selected keys).
+func (s *Service) CopySecrets(ctx context.Context, projectID, sourceEnvID, targetEnvID, folderPath string, keys []string, overwrite bool, actor string) (copied int, skipped int, err error) {
+	if sourceEnvID == targetEnvID {
+		return 0, 0, errors.New("source and target environments must differ")
+	}
+	if folderPath == "" {
+		folderPath = "*"
+	}
+	srcSecrets, err := s.ListSecrets(ctx, projectID, sourceEnvID, folderPath)
+	if err != nil {
+		return 0, 0, err
+	}
+	dstSecrets, err := s.ListSecrets(ctx, projectID, targetEnvID, folderPath)
+	if err != nil {
+		return 0, 0, err
+	}
+	existing := make(map[string]bool, len(dstSecrets))
+	for _, ds := range dstSecrets {
+		existing[ds.FolderPath+"::"+ds.Key] = true
+	}
+	keyFilter := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		if tk := strings.TrimSpace(k); tk != "" {
+			keyFilter[tk] = true
+		}
+	}
+	for _, sec := range srcSecrets {
+		if len(keyFilter) > 0 && !keyFilter[sec.Key] {
+			continue
+		}
+		if !overwrite && existing[sec.FolderPath+"::"+sec.Key] {
+			skipped++
+			continue
+		}
+		if _, err := s.UpsertSecret(ctx, projectID, targetEnvID, sec.FolderPath, sec.Key, sec.Value, sec.Description, "Copied from another environment", actor); err != nil {
+			return copied, skipped, err
+		}
+		copied++
+	}
+	return copied, skipped, nil
+}
+
+func (s *Service) enqueueAutoSyncs(ctx context.Context, projectID, envID, folderPath string) {
+	rows, err := s.store.Pool.Query(ctx, `
+		SELECT id FROM secret_syncs
+		WHERE project_id = $1 AND environment_id = $2
+		  AND (folder_path = $3 OR folder_path = '*')
+		  AND enabled = TRUE AND auto_sync = TRUE
+	`, projectID, envID, folderPath)
+	if err != nil {
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var syncID string
+		if err := rows.Scan(&syncID); err == nil {
+			_ = s.store.EnqueueJob(ctx, "sync.run", map[string]string{
+				"sync_id": syncID,
+				"trigger": "auto",
+			})
+		}
+	}
+}

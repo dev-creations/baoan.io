@@ -115,13 +115,8 @@ func (s *Server) handleCreateSync(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.Env)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if !p.CanAccessEnv(env.Slug) {
-		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+	env, ok := s.resolveEnvAccess(r.Context(), w, proj.ID, p, req.Env, "")
+	if !ok {
 		return
 	}
 	sy, err := s.sync.CreateSync(r.Context(), proj.ID, env.ID, req.FolderPath, req.ConnectionID, req.Name, req.TargetConfig, req.AutoSync, req.DeleteRemoved)
@@ -153,13 +148,8 @@ func (s *Server) handleUpdateSync(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.Env)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if !p.CanAccessEnv(env.Slug) {
-		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+	env, ok := s.resolveEnvAccess(r.Context(), w, proj.ID, p, req.Env, "")
+	if !ok {
 		return
 	}
 	enabled := true

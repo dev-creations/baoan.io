@@ -1,18 +1,16 @@
 import React, { useEffect, useState } from 'react'
 import { ArrowLeft, ArrowRight, GitCompare, History, Pencil, Play, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { api, Project, SecretSync, SyncConnection, SyncProviderMeta, SyncRun } from '../api'
+import { hasProjectRole } from '../utils/format'
 
 interface Props {
   project: Project
   onRefreshOverview: () => void
 }
 
-const ROLE_RANK: Record<string, number> = { viewer: 1, editor: 2, admin: 3, owner: 4 }
-
 export function SyncsView({ project, onRefreshOverview }: Props) {
-  const rank = ROLE_RANK[(project.project_role || '').toLowerCase()] || 0
-  const canEdit = rank >= 2
-  const canAdmin = rank >= 3
+  const canEdit = hasProjectRole(project.project_role, 'editor')
+  const canAdmin = hasProjectRole(project.project_role, 'admin')
 
   const [tab, setTab] = useState<'syncs' | 'connections'>('syncs')
   const [providers, setProviders] = useState<SyncProviderMeta[]>([])

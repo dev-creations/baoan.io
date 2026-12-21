@@ -220,17 +220,8 @@ func (s *Server) handleListSecrets(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err.Error())
 		return
 	}
-	envParam := r.URL.Query().Get("env")
-	if envParam == "" {
-		envParam = "development"
-	}
-	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, envParam)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if !p.CanAccessEnv(env.Slug) {
-		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+	env, ok := s.resolveEnvAccess(r.Context(), w, proj.ID, p, r.URL.Query().Get("env"), "development")
+	if !ok {
 		return
 	}
 	folder := r.URL.Query().Get("folder")
@@ -263,16 +254,8 @@ func (s *Server) handleUpsertSecret(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.Env == "" {
-		req.Env = "development"
-	}
-	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.Env)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if !p.CanAccessEnv(env.Slug) {
-		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+	env, ok := s.resolveEnvAccess(r.Context(), w, proj.ID, p, req.Env, "development")
+	if !ok {
 		return
 	}
 	sec, err := s.vault.UpsertSecret(r.Context(), proj.ID, env.ID, req.FolderPath, req.Key, req.Value, req.Description, req.Comment, p.ActorLabel())
@@ -296,13 +279,7 @@ func (s *Server) handleDeleteSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secID := r.PathValue("secretId")
-	envSlug, err := s.vault.GetSecretEnvSlug(r.Context(), proj.ID, secID)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if !p.CanAccessEnv(envSlug) {
-		writeErr(w, http.StatusForbidden, "token not authorized for environment "+envSlug)
+	if !s.resolveSecretEnvAccess(r.Context(), w, proj.ID, p, secID) {
 		return
 	}
 	if err := s.vault.DeleteSecret(r.Context(), proj.ID, secID); err != nil {
@@ -320,13 +297,7 @@ func (s *Server) handleListSecretVersions(w http.ResponseWriter, r *http.Request
 		return
 	}
 	secID := r.PathValue("secretId")
-	envSlug, err := s.vault.GetSecretEnvSlug(r.Context(), proj.ID, secID)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if !p.CanAccessEnv(envSlug) {
-		writeErr(w, http.StatusForbidden, "token not authorized for environment "+envSlug)
+	if !s.resolveSecretEnvAccess(r.Context(), w, proj.ID, p, secID) {
 		return
 	}
 	versions, err := s.vault.ListSecretVersions(r.Context(), proj.ID, secID)
@@ -344,13 +315,7 @@ func (s *Server) handleRollbackSecret(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	secID := r.PathValue("secretId")
-	envSlug, err := s.vault.GetSecretEnvSlug(r.Context(), proj.ID, secID)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if !p.CanAccessEnv(envSlug) {
-		writeErr(w, http.StatusForbidden, "token not authorized for environment "+envSlug)
+	if !s.resolveSecretEnvAccess(r.Context(), w, proj.ID, p, secID) {
 		return
 	}
 	var req struct {
@@ -389,16 +354,8 @@ func (s *Server) handleImportSecrets(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	if req.Env == "" {
-		req.Env = "development"
-	}
-	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.Env)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if !p.CanAccessEnv(env.Slug) {
-		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+	env, ok := s.resolveEnvAccess(r.Context(), w, proj.ID, p, req.Env, "development")
+	if !ok {
 		return
 	}
 	parsed, err := vault.ParseImport(req.Content, req.Format)
@@ -424,17 +381,8 @@ func (s *Server) handleExportSecrets(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, code, err.Error())
 		return
 	}
-	envParam := r.URL.Query().Get("env")
-	if envParam == "" {
-		envParam = "development"
-	}
-	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, envParam)
-	if err != nil {
-		writeErr(w, http.StatusNotFound, err.Error())
-		return
-	}
-	if !p.CanAccessEnv(env.Slug) {
-		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+	env, ok := s.resolveEnvAccess(r.Context(), w, proj.ID, p, r.URL.Query().Get("env"), "development")
+	if !ok {
 		return
 	}
 	folder := r.URL.Query().Get("folder")

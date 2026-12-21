@@ -1,13 +1,12 @@
 import React, { useEffect, useState } from 'react'
 import { Check, Copy, Download, Eye, EyeOff, GitCompare, History, KeyRound, Pencil, Plus, RotateCcw, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { api, Project, SecretItem, SecretVersion } from '../api'
+import { hasProjectRole } from '../utils/format'
 
 interface Props {
   project: Project
   onRefreshProjects: () => void
 }
-
-const ROLE_RANK: Record<string, number> = { viewer: 1, editor: 2, admin: 3, owner: 4 }
 
 function generateSecretValue(mode: 'hex' | 'base64url' | 'password' | 'token'): string {
   const bytes = new Uint8Array(32)
@@ -31,8 +30,7 @@ function generateSecretValue(mode: 'hex' | 'base64url' | 'password' | 'token'): 
 }
 
 export function VaultView({ project, onRefreshProjects }: Props) {
-  const rank = ROLE_RANK[(project.project_role || '').toLowerCase()] || 0
-  const canEdit = rank >= 2
+  const canEdit = hasProjectRole(project.project_role, 'editor')
 
   const [envSlug, setEnvSlug] = useState(project.environments?.[0]?.slug || 'development')
   const [secrets, setSecrets] = useState<SecretItem[]>([])

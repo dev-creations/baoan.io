@@ -15,9 +15,7 @@ import (
 )
 
 func (s *Server) handleGetSMTPSettings(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" || !auth.IsOrgAdmin(p.Role) {
-		writeErr(w, http.StatusForbidden, "organization owner or admin role required to view SMTP settings")
+	if _, ok := s.requireOrgAdmin(w, r, "organization owner or admin role required to view SMTP settings"); !ok {
 		return
 	}
 	if s.mailer == nil {
@@ -33,9 +31,8 @@ func (s *Server) handleGetSMTPSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleUpdateSMTPSettings(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" || !auth.IsOrgAdmin(p.Role) {
-		writeErr(w, http.StatusForbidden, "organization owner or admin role required to configure SMTP")
+	p, ok := s.requireOrgAdmin(w, r, "organization owner or admin role required to configure SMTP")
+	if !ok {
 		return
 	}
 	if s.mailer == nil {
@@ -64,9 +61,8 @@ func (s *Server) handleUpdateSMTPSettings(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleDeleteSMTPSettings(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" || !auth.IsOrgAdmin(p.Role) {
-		writeErr(w, http.StatusForbidden, "organization owner or admin role required to remove SMTP settings")
+	p, ok := s.requireOrgAdmin(w, r, "organization owner or admin role required to remove SMTP settings")
+	if !ok {
 		return
 	}
 	if s.mailer == nil {
@@ -82,9 +78,8 @@ func (s *Server) handleDeleteSMTPSettings(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Server) handleTestSMTPSettings(w http.ResponseWriter, r *http.Request) {
-	p := auth.FromContext(r.Context())
-	if p == nil || p.Type != "user" || !auth.IsOrgAdmin(p.Role) {
-		writeErr(w, http.StatusForbidden, "organization owner or admin role required to test SMTP")
+	p, ok := s.requireOrgAdmin(w, r, "organization owner or admin role required to test SMTP")
+	if !ok {
 		return
 	}
 	if s.mailer == nil {
@@ -108,10 +103,6 @@ func (s *Server) handleTestSMTPSettings(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
-	if s.mailer == nil || !s.mailer.IsEnabled(r.Context()) {
-		writeErr(w, http.StatusServiceUnavailable, "password reset emails are unavailable because SMTP is not configured")
-		return
-	}
 	var req struct {
 		Email string `json:"email"`
 	}
@@ -122,6 +113,10 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 	email := strings.ToLower(strings.TrimSpace(req.Email))
 	if email == "" || !strings.Contains(email, "@") {
 		writeErr(w, http.StatusBadRequest, "valid email is required")
+		return
+	}
+	if s.mailer == nil || !s.mailer.IsEnabled(r.Context()) {
+		writeErr(w, http.StatusServiceUnavailable, "password reset emails are unavailable because SMTP is not configured")
 		return
 	}
 

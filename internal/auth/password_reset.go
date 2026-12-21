@@ -15,6 +15,9 @@ import (
 
 var ErrUserNotFound = errors.New("user not found")
 
+// @state PasswordResetLifecycle
+// @always reset_completed == true => sessions_revoked == true
+// @always reset_completed == true => token_single_use == true
 // CreatePasswordReset generates a single-use expiring password reset token (stored as SHA-256 hash only)
 // and invalidates any previously issued unused reset tokens for the same user.
 func (s *Service) CreatePasswordReset(ctx context.Context, email string, ttl time.Duration) (*store.User, string, time.Time, error) {

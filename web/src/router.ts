@@ -42,6 +42,18 @@ export interface ParsedRoute {
   teamTab?: TeamTab
 }
 
+/**
+ * Parses a Baoan SPA URL pathname into its active section, project slug, or public auth token.
+ *
+ * @case root_route: ("/") => {"projectSlug":null,"section":"vault"}
+ * @case team_email_route: ("/team/email") => {"projectSlug":null,"section":"team","teamTab":"email"}
+ * @case team_sso_route: ("/team/sso") => {"projectSlug":null,"section":"team","teamTab":"sso"}
+ * @case profile_route: ("/profile") => {"projectSlug":null,"section":"profile"}
+ * @case project_radar_route: ("/projects/core-api/secret-scanning") => {"projectSlug":"core-api","section":"radar"}
+ * @case invite_route: ("/invite/bn_inv_abc") => {"projectSlug":null,"section":"vault","inviteToken":"bn_inv_abc"}
+ * @case forgot_password_route: ("/forgot-password") => {"projectSlug":null,"section":"vault","forgotPassword":true}
+ * @case reset_password_route: ("/reset-password/bn_rst_xyz") => {"projectSlug":null,"section":"vault","resetToken":"bn_rst_xyz"}
+ */
 export function parseLocation(pathname: string): ParsedRoute {
   const parts = pathname.split('/').filter(Boolean)
   if (parts.length === 0) {
@@ -89,6 +101,15 @@ export function parseLocation(pathname: string): ParsedRoute {
   return { projectSlug: null, section: 'vault' }
 }
 
+/**
+ * Builds the canonical permalink path for a Baoan workspace section and optional project slug.
+ *
+ * @case build_team: ("team") => "/team"
+ * @case build_profile: ("profile") => "/profile"
+ * @case build_project_secrets: ("vault", "core-api") => "/projects/core-api/secrets"
+ * @case build_project_radar: ("radar", "core-api") => "/projects/core-api/secret-scanning"
+ * @case build_no_project: ("vault", null) => "/"
+ */
 export function buildPath(section: Section, projectSlug?: string | null): string {
   if (section === 'team') {
     return '/team'

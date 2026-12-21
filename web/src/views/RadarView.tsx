@@ -1,18 +1,16 @@
 import React, { useEffect, useState } from 'react'
 import { Check, CheckCircle2, Copy, EyeOff, Lock, Pencil, Plus, Radar, RefreshCw, SearchCode, Trash2, X } from 'lucide-react'
 import { api, Project, RadarFinding, RadarRule, RadarSource } from '../api'
+import { hasProjectRole } from '../utils/format'
 
 interface Props {
   project: Project
   onRefreshOverview: () => void
 }
 
-const ROLE_RANK: Record<string, number> = { viewer: 1, editor: 2, admin: 3, owner: 4 }
-
 export function RadarView({ project, onRefreshOverview }: Props) {
-  const rank = ROLE_RANK[(project.project_role || '').toLowerCase()] || 0
-  const canEdit = rank >= 2
-  const canAdmin = rank >= 3
+  const canEdit = hasProjectRole(project.project_role, 'editor')
+  const canAdmin = hasProjectRole(project.project_role, 'admin')
 
   const [tab, setTab] = useState<'findings' | 'sources' | 'scanner' | 'rules'>('findings')
   const [findings, setFindings] = useState<RadarFinding[]>([])
