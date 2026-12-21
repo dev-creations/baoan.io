@@ -59,6 +59,19 @@ type Config struct {
 	OIDCClientSecret string
 	OIDCRedirectURL  string
 	OIDCDisplayName  string
+
+	// Optional Outbound SMTP & Email Alerts (env overrides UI/DB settings when BAOAN_SMTP_HOST is set)
+	SMTPHost                 string
+	SMTPPort                 int
+	SMTPUsername             string
+	SMTPPassword             string
+	SMTPFromEmail            string
+	SMTPFromName             string
+	SMTPTLSMode              string
+	SMTPSkipTLSVerify        bool
+	SMTPAlertRadarFindings   bool
+	SMTPAlertSyncFailures    bool
+	SMTPAlertExtraRecipients string
 }
 
 func Load() (*Config, error) {
@@ -100,6 +113,17 @@ func Load() (*Config, error) {
 		OIDCClientSecret:          strings.TrimSpace(os.Getenv("BAOAN_OIDC_CLIENT_SECRET")),
 		OIDCRedirectURL:           strings.TrimSpace(os.Getenv("BAOAN_OIDC_REDIRECT_URL")),
 		OIDCDisplayName:           strings.TrimSpace(os.Getenv("BAOAN_OIDC_DISPLAY_NAME")),
+		SMTPHost:                  strings.TrimSpace(os.Getenv("BAOAN_SMTP_HOST")),
+		SMTPPort:                  getEnvInt("BAOAN_SMTP_PORT", 587),
+		SMTPUsername:              strings.TrimSpace(os.Getenv("BAOAN_SMTP_USERNAME")),
+		SMTPPassword:              os.Getenv("BAOAN_SMTP_PASSWORD"),
+		SMTPFromEmail:             strings.TrimSpace(os.Getenv("BAOAN_SMTP_FROM_EMAIL")),
+		SMTPFromName:              getEnv("BAOAN_SMTP_FROM_NAME", "Baoan"),
+		SMTPTLSMode:               strings.ToLower(getEnv("BAOAN_SMTP_TLS_MODE", "starttls")),
+		SMTPSkipTLSVerify:         getEnvBool("BAOAN_SMTP_SKIP_TLS_VERIFY", false),
+		SMTPAlertRadarFindings:    getEnvBool("BAOAN_SMTP_ALERT_RADAR", true),
+		SMTPAlertSyncFailures:     getEnvBool("BAOAN_SMTP_ALERT_SYNC_FAILURE", true),
+		SMTPAlertExtraRecipients:  strings.TrimSpace(os.Getenv("BAOAN_SMTP_ALERT_EXTRA_RECIPIENTS")),
 	}
 
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
@@ -194,11 +218,27 @@ func (c *Config) GitLabEnvEnabled() bool {
 	return c.GitLabClientID != "" && c.GitLabClientSecret != ""
 }
 
+func (c *Config) SMTPEnvConfigured() bool {
+	return c.SMTPHost != "" && c.SMTPFromEmail != ""
+}
+
 func getEnv(key, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		return v
 	}
 	return fallback
+}
+
+func getEnvInt(key string, fallback int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return fallback
+	}
+	return n
 }
 
 func getEnvBool(key string, fallback bool) bool {

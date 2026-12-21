@@ -31,10 +31,15 @@ export const SECTION_TITLES: Record<Section, string> = {
   profile: 'Profile',
 }
 
+export type TeamTab = 'users' | 'sso' | 'email'
+
 export interface ParsedRoute {
   projectSlug: string | null
   section: Section
   inviteToken?: string | null
+  resetToken?: string | null
+  forgotPassword?: boolean
+  teamTab?: TeamTab
 }
 
 export function parseLocation(pathname: string): ParsedRoute {
@@ -51,8 +56,22 @@ export function parseLocation(pathname: string): ParsedRoute {
     }
     return { projectSlug: null, section: 'vault', inviteToken: tok }
   }
+  if (parts[0] === 'forgot-password') {
+    return { projectSlug: null, section: 'vault', forgotPassword: true }
+  }
+  if (parts[0] === 'reset-password' && parts[1]) {
+    let tok = parts[1]
+    try {
+      tok = decodeURIComponent(parts[1])
+    } catch {
+      // keep raw
+    }
+    return { projectSlug: null, section: 'vault', resetToken: tok }
+  }
   if (parts[0] === 'team') {
-    return { projectSlug: null, section: 'team' }
+    const sub = parts[1]?.toLowerCase()
+    const teamTab: TeamTab = sub === 'sso' ? 'sso' : sub === 'email' ? 'email' : 'users'
+    return { projectSlug: null, section: 'team', teamTab }
   }
   if (parts[0] === 'profile') {
     return { projectSlug: null, section: 'profile' }

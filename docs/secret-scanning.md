@@ -11,6 +11,7 @@ Baoan scans text and Git commit histories using:
 - **Shannon entropy filtering** and **placeholder heuristics** to minimize false positives.
 - **Custom project rules** (RE2 regular expressions with optional entropy threshold and severity) configurable under **Secret Scanning → Rules**.
 - **Safe storage:** Findings are deduplicated by SHA-256 fingerprint and store only a redacted preview (e.g., `sk_l****OpQr`) — raw leaked credentials are never written to the findings table.
+- **Email alerts:** When outbound SMTP is enabled under **Team → Email & Alerts**, newly discovered findings trigger a batched alert email (containing redacted previews only) to organization owners/admins, project owners/admins, and optional extra security recipients. Re-scanning already-known findings does not trigger duplicate alerts.
 
 To suppress an intentional test fixture on a single line, add the inline comment `baoan:ignore`.
 

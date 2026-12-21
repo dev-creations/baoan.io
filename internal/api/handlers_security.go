@@ -194,10 +194,11 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Email    string `json:"email"`
-		Name     string `json:"name"`
-		Role     string `json:"role"`
-		TTLHours int    `json:"ttl_hours"`
+		Email     string `json:"email"`
+		Name      string `json:"name"`
+		Role      string `json:"role"`
+		TTLHours  int    `json:"ttl_hours"`
+		SendEmail *bool  `json:"send_email"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
@@ -209,14 +210,32 @@ func (s *Server) handleCreateInvite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	inviteURL := fmt.Sprintf("%s/invite/%s", s.publicBaseURL(r), url.PathEscape(plainToken))
+
+	wantEmail := s.mailer != nil && s.mailer.IsEnabled(r.Context())
+	if req.SendEmail != nil {
+		wantEmail = *req.SendEmail
+	}
+	emailSent := false
+	emailErr := ""
+	if wantEmail && s.mailer != nil {
+		if err := s.mailer.SendInvite(r.Context(), inv.Email, inv.Name, inv.Role, p.ActorLabel(), inviteURL, inv.ExpiresAt); err != nil {
+			emailErr = err.Error()
+		} else {
+			emailSent = true
+		}
+	}
+
 	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "user.invite.create", "user_invite", inv.ID, nil, map[string]any{
-		"email": inv.Email,
-		"role":  inv.Role,
+		"email":      inv.Email,
+		"role":       inv.Role,
+		"email_sent": emailSent,
 	}, p.IPAddress)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"invite":       inv,
 		"invite_token": plainToken,
 		"invite_url":   inviteURL,
+		"email_sent":   emailSent,
+		"email_error":  emailErr,
 	})
 }
 

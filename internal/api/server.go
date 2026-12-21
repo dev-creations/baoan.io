@@ -13,6 +13,7 @@ import (
 	"github.com/dev-creations/baoan.io/internal/agentvault"
 	"github.com/dev-creations/baoan.io/internal/auth"
 	"github.com/dev-creations/baoan.io/internal/config"
+	"github.com/dev-creations/baoan.io/internal/mailer"
 	"github.com/dev-creations/baoan.io/internal/radar"
 	"github.com/dev-creations/baoan.io/internal/store"
 	bsync "github.com/dev-creations/baoan.io/internal/sync"
@@ -28,8 +29,14 @@ type Server struct {
 	sync       *bsync.Service
 	agentVault      *agentvault.Service
 	radar           *radar.Service
+	mailer          *mailer.Service
 	authRateLimiter *ipRateLimiter
 	mux             *http.ServeMux
+}
+
+// SetMailer attaches the optional outbound SMTP & email alerting service.
+func (s *Server) SetMailer(m *mailer.Service) {
+	s.mailer = m
 }
 
 func NewServer(
@@ -69,6 +76,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/auth/login/totp", s.authRateLimiter.Middleware(s.handleLoginTOTP))
 	s.mux.HandleFunc("GET /api/v1/auth/invite/{token}", s.authRateLimiter.Middleware(s.handleGetInvitePublic))
 	s.mux.HandleFunc("POST /api/v1/auth/invite/{token}/accept", s.authRateLimiter.Middleware(s.handleAcceptInvite))
+	s.mux.HandleFunc("POST /api/v1/auth/forgot-password", s.authRateLimiter.Middleware(s.handleForgotPassword))
+	s.mux.HandleFunc("GET /api/v1/auth/reset-password/{token}", s.authRateLimiter.Middleware(s.handleGetPasswordResetPublic))
+	s.mux.HandleFunc("POST /api/v1/auth/reset-password/{token}", s.authRateLimiter.Middleware(s.handleCompletePasswordReset))
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /api/v1/auth/oidc/login", s.handleOIDCLogin)
 	s.mux.HandleFunc("GET /api/v1/auth/oidc/callback", s.handleOIDCCallback)
@@ -100,6 +110,10 @@ func (s *Server) routes() {
 	authed.HandleFunc("GET /api/v1/sso/providers", s.handleListSSOProviders)
 	authed.HandleFunc("PUT /api/v1/sso/providers/{provider}", s.handleUpsertSSOProvider)
 	authed.HandleFunc("DELETE /api/v1/sso/providers/{provider}", s.handleDeleteSSOProvider)
+	authed.HandleFunc("GET /api/v1/settings/smtp", s.handleGetSMTPSettings)
+	authed.HandleFunc("PUT /api/v1/settings/smtp", s.handleUpdateSMTPSettings)
+	authed.HandleFunc("DELETE /api/v1/settings/smtp", s.handleDeleteSMTPSettings)
+	authed.HandleFunc("POST /api/v1/settings/smtp/test", s.handleTestSMTPSettings)
 	authed.HandleFunc("GET /api/v1/overview", s.handleOverview)
 	authed.HandleFunc("GET /api/v1/audit", s.handleListAuditLogs)
 
@@ -297,6 +311,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"authenticated": authErr == nil,
 		"oidc_enabled":  len(providers) > 0,
 		"sso_providers": providers,
+		"smtp_enabled":  s.mailer != nil && s.mailer.IsEnabled(r.Context()),
 	})
 }
 

@@ -17,6 +17,7 @@ type MasterKeyRotationReport struct {
 	RadarTokensRewrapped     int `json:"radar_tokens_rewrapped"`
 	SSOProvidersRewrapped    int `json:"sso_providers_rewrapped"`
 	UserTOTPsRewrapped       int `json:"user_totps_rewrapped"`
+	SMTPSettingsRewrapped    int `json:"smtp_settings_rewrapped"`
 }
 
 // RotateMasterKey atomically decrypts every master-key-wrapped secret in PostgreSQL using oldCipher
@@ -252,6 +253,50 @@ func (s *Store) RotateMasterKey(ctx context.Context, oldCipher, newCipher *crypt
 				return nil, err
 			}
 			rep.UserTOTPsRewrapped++
+		}
+	}
+
+	// 6. SMTP server credentials
+	{
+		rows, err := tx.Query(ctx, `
+			SELECT id, encrypted_password, password_nonce
+			FROM smtp_settings WHERE encrypted_password IS NOT NULL AND password_nonce IS NOT NULL FOR UPDATE
+		`)
+		if err != nil {
+			return nil, fmt.Errorf("query smtp_settings: %w", err)
+		}
+		type item struct {
+			id        string
+			ct, nonce []byte
+		}
+		var items []item
+		for rows.Next() {
+			var it item
+			if err := rows.Scan(&it.id, &it.ct, &it.nonce); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			items = append(items, it)
+		}
+		rows.Close()
+
+		for _, it := range items {
+			if len(it.ct) == 0 || len(it.nonce) == 0 {
+				continue
+			}
+			aad := crypto.SMTPSettingsAAD()
+			pt, err := oldCipher.DecryptWithMaster(it.ct, it.nonce, aad)
+			if err != nil {
+				return nil, fmt.Errorf("decrypt smtp_settings %s password: %w", it.id, err)
+			}
+			newCT, newNonce, err := newCipher.EncryptWithMaster(pt, aad)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := tx.Exec(ctx, `UPDATE smtp_settings SET encrypted_password = $2, password_nonce = $3, updated_at = NOW() WHERE id = $1`, it.id, newCT, newNonce); err != nil {
+				return nil, err
+			}
+			rep.SMTPSettingsRewrapped++
 		}
 	}
 

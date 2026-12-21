@@ -78,6 +78,23 @@ type SSOProviderConfig struct {
 	UpdatedAt             time.Time `json:"updated_at,omitempty"`
 }
 
+type SMTPSettings struct {
+	Enabled              bool      `json:"enabled"`
+	Host                 string    `json:"host"`
+	Port                 int       `json:"port"`
+	Username             string    `json:"username"`
+	HasPassword          bool      `json:"has_password"`
+	FromEmail            string    `json:"from_email"`
+	FromName             string    `json:"from_name"`
+	TLSMode              string    `json:"tls_mode"` // "starttls" | "tls" | "none"
+	SkipTLSVerify        bool      `json:"skip_tls_verify"`
+	AlertRadarFindings   bool      `json:"alert_radar_findings"`
+	AlertSyncFailures    bool      `json:"alert_sync_failures"`
+	AlertExtraRecipients string    `json:"alert_extra_recipients"`
+	Source               string    `json:"source"` // "env" | "database" | "unconfigured"
+	UpdatedAt            time.Time `json:"updated_at,omitempty"`
+}
+
 type ProjectMember struct {
 	ProjectID  string    `json:"project_id"`
 	UserID     string    `json:"user_id"`

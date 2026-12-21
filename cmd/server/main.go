@@ -21,6 +21,7 @@ import (
 	"github.com/dev-creations/baoan.io/internal/auth"
 	"github.com/dev-creations/baoan.io/internal/config"
 	"github.com/dev-creations/baoan.io/internal/crypto"
+	"github.com/dev-creations/baoan.io/internal/mailer"
 	"github.com/dev-creations/baoan.io/internal/radar"
 	"github.com/dev-creations/baoan.io/internal/sandbox"
 	"github.com/dev-creations/baoan.io/internal/store"
@@ -77,6 +78,8 @@ func main() {
 	vaultSvc := vault.NewService(st, cipher)
 	syncSvc := bsync.NewService(st, cipher, vaultSvc, cfg.DataDir, cfg.SyncAllowPrivateUpstream)
 	radarSvc := radar.NewService(st, cipher, cfg.SyncAllowPrivateUpstream)
+	mailerSvc := mailer.NewService(st, cipher, cfg)
+	worker.WireEmailAlertHooks(st, radarSvc, syncSvc, mailerSvc)
 
 	repoScanner, sandboxDriver, err := sandbox.NewRepoScanner(cfg)
 	if err != nil {
@@ -92,8 +95,8 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Start Postgres-backed async worker (auto-syncs & Radar repo scans)
-	bgWorker := worker.New(st, syncSvc, radarSvc)
+	// Start Postgres-backed async worker (auto-syncs, Radar repo scans, and email alerts)
+	bgWorker := worker.New(st, syncSvc, radarSvc, mailerSvc)
 	go bgWorker.Run(ctx)
 
 	// Start Agent Vault MITM / MCP Proxy
@@ -112,6 +115,7 @@ func main() {
 
 	// Start Control Plane API + Embedded Dashboard UI
 	apiSrv := api.NewServer(cfg, st, authSvc, vaultSvc, syncSvc, agentSvc, radarSvc)
+	apiSrv.SetMailer(mailerSvc)
 	httpServer := &http.Server{
 		Addr:              ":" + cfg.Port,
 		Handler:           apiSrv.Handler(),

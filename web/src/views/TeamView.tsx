@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react'
-import { Check, Copy, Link2, Plus, Settings, Trash2, Users, X } from 'lucide-react'
-import { api, SSOProviderConfig, UserAccount, UserInvite } from '../api'
+import { Check, Copy, Link2, Mail, Plus, Send, Settings, Trash2, Users, X } from 'lucide-react'
+import { api, SMTPSettings, SSOProviderConfig, UserAccount, UserInvite } from '../api'
 import { ProviderIcon } from '../components/ProviderIcon'
+import { TeamTab } from '../router'
 
 interface Props {
   currentUserId: string
+  currentUserEmail?: string
   currentUserRole: string
-  initialTab?: 'users' | 'sso'
+  initialTab?: TeamTab
+  onSMTPChanged?: (enabled: boolean) => void
 }
 
 const formatRole = (r: string) => (r ? r.charAt(0).toUpperCase() + r.slice(1) : 'Member')
@@ -36,13 +39,14 @@ const PROVIDER_META: Record<string, { desc: string; setupHint: string; baseLabel
   },
 }
 
-export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' }: Props) {
+export function TeamView({ currentUserId, currentUserEmail = '', currentUserRole, initialTab = 'users', onSMTPChanged }: Props) {
   const isOrgOwner = currentUserRole === 'owner'
   const canManageSSO = currentUserRole === 'owner' || currentUserRole === 'admin'
-  const [tab, setTab] = useState<'users' | 'sso'>(canManageSSO ? initialTab : 'users')
+  const [tab, setTab] = useState<TeamTab>(canManageSSO ? initialTab : 'users')
   const [users, setUsers] = useState<UserAccount[]>([])
   const [invites, setInvites] = useState<UserInvite[]>([])
   const [ssoProviders, setSsoProviders] = useState<SSOProviderConfig[]>([])
+  const [smtpCfg, setSmtpCfg] = useState<SMTPSettings | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -52,8 +56,10 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
   const [invName, setInvName] = useState('')
   const [invRole, setInvRole] = useState('member')
   const [invTTL, setInvTTL] = useState(48)
+  const [invSendEmail, setInvSendEmail] = useState(true)
+  const [invBusy, setInvBusy] = useState(false)
   const [invErr, setInvErr] = useState('')
-  const [createdInviteURL, setCreatedInviteURL] = useState('')
+  const [createdInvite, setCreatedInvite] = useState<{ url: string; email: string; emailSent: boolean; emailError: string } | null>(null)
 
   // Direct create user drawer
   const [showCreate, setShowCreate] = useState(false)
@@ -61,7 +67,30 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [role, setRole] = useState('member')
+  const [sendWelcomeEmail, setSendWelcomeEmail] = useState(true)
+  const [createBusy, setCreateBusy] = useState(false)
   const [createErr, setCreateErr] = useState('')
+
+  // SMTP & Alerts form state
+  const [smtpEnabled, setSmtpEnabled] = useState(false)
+  const [smtpHost, setSmtpHost] = useState('')
+  const [smtpPort, setSmtpPort] = useState(587)
+  const [smtpUsername, setSmtpUsername] = useState('')
+  const [smtpPassword, setSmtpPassword] = useState('')
+  const [smtpClearPassword, setSmtpClearPassword] = useState(false)
+  const [smtpFromEmail, setSmtpFromEmail] = useState('')
+  const [smtpFromName, setSmtpFromName] = useState('Baoan')
+  const [smtpTLSMode, setSmtpTLSMode] = useState<'starttls' | 'tls' | 'none'>('starttls')
+  const [smtpSkipVerify, setSmtpSkipVerify] = useState(false)
+  const [alertRadar, setAlertRadar] = useState(true)
+  const [alertSync, setAlertSync] = useState(true)
+  const [alertExtra, setAlertExtra] = useState('')
+  const [smtpBusy, setSmtpBusy] = useState(false)
+  const [smtpErr, setSmtpErr] = useState('')
+  const [testTo, setTestTo] = useState(currentUserEmail)
+  const [testBusy, setTestBusy] = useState(false)
+  const [testErr, setTestErr] = useState('')
+  const [testOk, setTestOk] = useState('')
 
   // Configure SSO drawer
   const [editingProvider, setEditingProvider] = useState<SSOProviderConfig | null>(null)
@@ -80,6 +109,30 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
     }
   }, [initialTab, canManageSSO])
 
+  const hydrateSMTPForm = (cfg: SMTPSettings) => {
+    setSmtpCfg(cfg)
+    setSmtpEnabled(cfg.enabled)
+    setSmtpHost(cfg.host || '')
+    setSmtpPort(cfg.port || 587)
+    setSmtpUsername(cfg.username || '')
+    setSmtpPassword('')
+    setSmtpClearPassword(false)
+    setSmtpFromEmail(cfg.from_email || '')
+    setSmtpFromName(cfg.from_name || 'Baoan')
+    setSmtpTLSMode(cfg.tls_mode || 'starttls')
+    setSmtpSkipVerify(!!cfg.skip_tls_verify)
+    setAlertRadar(cfg.alert_radar_findings)
+    setAlertSync(cfg.alert_sync_failures)
+    setAlertExtra(cfg.alert_extra_recipients || '')
+    onSMTPChanged?.(cfg.enabled && !!cfg.host && !!cfg.from_email)
+  }
+
+  useEffect(() => {
+    if (currentUserEmail && !testTo) {
+      setTestTo(currentUserEmail)
+    }
+  }, [currentUserEmail])
+
   const load = async () => {
     setError('')
     try {
@@ -87,7 +140,9 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
       setUsers(u)
       setInvites(inv)
       if (canManageSSO) {
-        setSsoProviders(await api.listSSOProviders())
+        const [provs, smtp] = await Promise.all([api.listSSOProviders(), api.getSMTPSettings()])
+        setSsoProviders(provs)
+        hydrateSMTPForm(smtp)
       }
     } catch (e) {
       setError((e as Error).message)
@@ -98,25 +153,36 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
     load()
   }, [canManageSSO])
 
+  const smtpActive = !!(smtpCfg?.enabled && smtpCfg.host && smtpCfg.from_email)
+
   const handleCreateInvite = async (e: React.FormEvent) => {
     e.preventDefault()
     setInvErr('')
     setNotice('')
+    setInvBusy(true)
     try {
       const res = await api.createInvite({
         email: invEmail,
         name: invName,
         role: isOrgOwner ? invRole : 'member',
         ttl_hours: invTTL,
+        send_email: smtpActive && invSendEmail,
       })
       setShowInvite(false)
       setInvEmail('')
       setInvName('')
       setInvRole('member')
-      setCreatedInviteURL(res.invite_url)
+      setCreatedInvite({
+        url: res.invite_url,
+        email: res.invite.email,
+        emailSent: !!res.email_sent,
+        emailError: res.email_error || '',
+      })
       await load()
     } catch (err) {
       setInvErr((err as Error).message)
+    } finally {
+      setInvBusy(false)
     }
   }
 
@@ -124,17 +190,95 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
     e.preventDefault()
     setCreateErr('')
     setNotice('')
+    setCreateBusy(true)
     try {
-      await api.createUser({ email, name, password, role: isOrgOwner ? role : 'member' })
+      const res = await api.createUser({
+        email,
+        name,
+        password,
+        role: isOrgOwner ? role : 'member',
+        send_welcome_email: smtpActive && sendWelcomeEmail,
+      })
       setShowCreate(false)
       setName('')
       setEmail('')
       setPassword('')
       setRole('member')
-      setNotice('User account created.')
+      if (res.email_sent) {
+        setNotice(`User account created and welcome email sent to ${res.email}.`)
+      } else if (res.email_error) {
+        setNotice(`User account created for ${res.email}, but welcome email failed: ${res.email_error}`)
+      } else {
+        setNotice('User account created.')
+      }
       await load()
     } catch (err) {
       setCreateErr((err as Error).message)
+    } finally {
+      setCreateBusy(false)
+    }
+  }
+
+  const handleSaveSMTP = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setSmtpErr('')
+    setNotice('')
+    setTestOk('')
+    setTestErr('')
+    setSmtpBusy(true)
+    try {
+      const saved = await api.updateSMTPSettings({
+        enabled: smtpEnabled,
+        host: smtpHost,
+        port: Number(smtpPort) || 587,
+        username: smtpUsername,
+        password: smtpPassword,
+        clear_password: smtpClearPassword,
+        from_email: smtpFromEmail,
+        from_name: smtpFromName,
+        tls_mode: smtpTLSMode,
+        skip_tls_verify: smtpSkipVerify,
+        alert_radar_findings: alertRadar,
+        alert_sync_failures: alertSync,
+        alert_extra_recipients: alertExtra,
+      })
+      hydrateSMTPForm(saved)
+      setNotice('SMTP & email alert settings saved.')
+    } catch (err) {
+      setSmtpErr((err as Error).message)
+    } finally {
+      setSmtpBusy(false)
+    }
+  }
+
+  const handleRemoveSMTP = async () => {
+    if (!confirm('Remove stored SMTP settings? Outbound emails (invitations, password resets, and security alerts) will be disabled.')) return
+    setSmtpErr('')
+    setNotice('')
+    setSmtpBusy(true)
+    try {
+      await api.deleteSMTPSettings()
+      setNotice('SMTP settings removed.')
+      await load()
+    } catch (err) {
+      setSmtpErr((err as Error).message)
+    } finally {
+      setSmtpBusy(false)
+    }
+  }
+
+  const handleTestSMTP = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setTestErr('')
+    setTestOk('')
+    setTestBusy(true)
+    try {
+      const res = await api.testSMTPSettings(testTo.trim() || undefined)
+      setTestOk(`Test email sent to ${res.to}.`)
+    } catch (err) {
+      setTestErr((err as Error).message)
+    } finally {
+      setTestBusy(false)
     }
   }
 
@@ -234,15 +378,31 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
         <div>
           <h1 className="page-title">Team</h1>
           <p className="page-desc">
-            Manage organization accounts{canManageSSO ? ' and Single Sign-On providers' : ''}. Owners hold full control over all projects and roles; admins access all projects; members access projects they are explicitly assigned to.
+            Manage organization accounts{canManageSSO ? ', Single Sign-On providers, and outbound SMTP email alerts' : ''}. Owners hold full control over all projects and roles; admins access all projects; members access projects they are explicitly assigned to.
           </p>
         </div>
         {tab === 'users' && (
           <div className="row">
-            <button className="btn" onClick={() => { setCreateErr(''); setRole('member'); setShowCreate(true) }}>
+            <button
+              className="btn"
+              onClick={() => {
+                setCreateErr('')
+                setRole('member')
+                setSendWelcomeEmail(smtpActive)
+                setShowCreate(true)
+              }}
+            >
               <Plus size={14} /> Create manually
             </button>
-            <button className="btn btn-primary" onClick={() => { setInvErr(''); setInvRole('member'); setShowInvite(true) }}>
+            <button
+              className="btn btn-primary"
+              onClick={() => {
+                setInvErr('')
+                setInvRole('member')
+                setInvSendEmail(smtpActive)
+                setShowInvite(true)
+              }}
+            >
               <Link2 size={14} /> Invite user
             </button>
           </div>
@@ -251,11 +411,32 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
 
       {canManageSSO && (
         <div className="seg-tabs">
-          <button className={`seg-tab ${tab === 'users' ? 'active' : ''}`} onClick={() => setTab('users')}>
+          <button
+            className={`seg-tab ${tab === 'users' ? 'active' : ''}`}
+            onClick={() => {
+              setTab('users')
+              window.history.replaceState(null, '', '/team')
+            }}
+          >
             Users <span className="tab-count">{users.length}</span>
           </button>
-          <button className={`seg-tab ${tab === 'sso' ? 'active' : ''}`} onClick={() => setTab('sso')}>
+          <button
+            className={`seg-tab ${tab === 'sso' ? 'active' : ''}`}
+            onClick={() => {
+              setTab('sso')
+              window.history.replaceState(null, '', '/team/sso')
+            }}
+          >
             SSO Providers <span className="tab-count">{enabledCount}</span>
+          </button>
+          <button
+            className={`seg-tab ${tab === 'email' ? 'active' : ''}`}
+            onClick={() => {
+              setTab('email')
+              window.history.replaceState(null, '', '/team/email')
+            }}
+          >
+            Email &amp; Alerts <span className="tab-count">{smtpActive ? 'On' : 'Off'}</span>
           </button>
         </div>
       )}
@@ -263,21 +444,27 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
       {error && <div className="alert err">{error}</div>}
       {notice && <div className="alert ok">{notice}</div>}
 
-      {createdInviteURL && (
-        <div className="alert ok">
+      {createdInvite && (
+        <div className={`alert ${createdInvite.emailError ? 'info' : 'ok'}`}>
           <div className="row-between">
-            <span style={{ fontWeight: 500 }}>One-time invite link created — share it with the user (shown once):</span>
+            <span style={{ fontWeight: 500 }}>
+              {createdInvite.emailSent
+                ? `Invitation email sent to ${createdInvite.email}. One-time link (also copyable below):`
+                : createdInvite.emailError
+                  ? `Invite link created for ${createdInvite.email}, but email delivery failed (${createdInvite.emailError}) — copy link below:`
+                  : 'One-time invite link created — share it with the user (shown once):'}
+            </span>
             <div className="row">
-              <button className="btn btn-sm" onClick={() => copyText('invite-url', createdInviteURL)}>
+              <button className="btn btn-sm" onClick={() => copyText('invite-url', createdInvite.url)}>
                 {copiedId === 'invite-url' ? <Check size={12} /> : <Copy size={12} />}
                 {copiedId === 'invite-url' ? 'Copied' : 'Copy link'}
               </button>
-              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setCreatedInviteURL('')}>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setCreatedInvite(null)}>
                 <X size={14} />
               </button>
             </div>
           </div>
-          <div className="code-box">{createdInviteURL}</div>
+          <div className="code-box">{createdInvite.url}</div>
         </div>
       )}
 
@@ -443,6 +630,250 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
         </div>
       )}
 
+      {tab === 'email' && canManageSSO && (
+        <div className="form-stack" style={{ gap: 20 }}>
+          <div className="card">
+            <div className="card-header">
+              <div className="row" style={{ gap: 8 }}>
+                <Mail size={15} />
+                <span className="card-title">SMTP &amp; Notification Alerts</span>
+                {smtpActive ? (
+                  <span className="status-dot ok">Enabled</span>
+                ) : (
+                  <span className="status-dot">Not configured</span>
+                )}
+                {smtpCfg?.source === 'env' && <span className="tag">Env</span>}
+              </div>
+              <span className="hint">SMTP passwords are encrypted at rest with AES-256-GCM.</span>
+            </div>
+            <form onSubmit={handleSaveSMTP}>
+              <div className="card-body form-stack">
+                {smtpErr && <div className="alert err" style={{ marginBottom: 0 }}>{smtpErr}</div>}
+                {smtpCfg?.source === 'env' && (
+                  <div className="alert info" style={{ marginBottom: 0 }}>
+                    SMTP configuration is managed via <code className="mono">BAOAN_SMTP_*</code> environment variables. Update your deployment environment to change these settings.
+                  </div>
+                )}
+
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={smtpEnabled}
+                    disabled={smtpCfg?.source === 'env'}
+                    onChange={(e) => setSmtpEnabled(e.target.checked)}
+                  />
+                  <span>Enable outbound SMTP email delivery (invitations, password resets, and security alerts)</span>
+                </label>
+
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="label">SMTP host</label>
+                    <input
+                      className="input mono"
+                      required={smtpEnabled}
+                      disabled={smtpCfg?.source === 'env'}
+                      placeholder="smtp.postmarkapp.com or smtp.gmail.com"
+                      value={smtpHost}
+                      onChange={(e) => setSmtpHost(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="label">Port</label>
+                    <input
+                      className="input mono"
+                      type="number"
+                      min={1}
+                      max={65535}
+                      required={smtpEnabled}
+                      disabled={smtpCfg?.source === 'env'}
+                      value={smtpPort}
+                      onChange={(e) => setSmtpPort(Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="label">Encryption (TLS mode)</label>
+                    <select
+                      className="select-clean"
+                      disabled={smtpCfg?.source === 'env'}
+                      value={smtpTLSMode}
+                      onChange={(e) => {
+                        const mode = e.target.value as 'starttls' | 'tls' | 'none'
+                        setSmtpTLSMode(mode)
+                        if (mode === 'tls' && smtpPort === 587) setSmtpPort(465)
+                        if (mode === 'starttls' && smtpPort === 465) setSmtpPort(587)
+                      }}
+                    >
+                      <option value="starttls">STARTTLS (Recommended · Port 587)</option>
+                      <option value="tls">Implicit TLS / SMTPS (Port 465)</option>
+                      <option value="none">None (Unencrypted local relay)</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="label">Username <span className="hint">(optional)</span></label>
+                    <input
+                      className="input mono"
+                      disabled={smtpCfg?.source === 'env'}
+                      placeholder="apikey or user@domain.com"
+                      value={smtpUsername}
+                      onChange={(e) => setSmtpUsername(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="field">
+                  <label className="label">
+                    Password <span className="hint">{smtpCfg?.has_password ? '(stored encrypted)' : '(optional for open relays)'}</span>
+                  </label>
+                  <input
+                    className="input mono"
+                    type="password"
+                    disabled={smtpCfg?.source === 'env' || smtpClearPassword}
+                    placeholder={smtpCfg?.has_password ? 'Leave blank to keep existing password' : 'SMTP password or app token'}
+                    value={smtpPassword}
+                    onChange={(e) => setSmtpPassword(e.target.value)}
+                  />
+                  {smtpCfg?.has_password && smtpCfg.source !== 'env' && (
+                    <label className="checkbox-row" style={{ marginTop: 4 }}>
+                      <input
+                        type="checkbox"
+                        checked={smtpClearPassword}
+                        onChange={(e) => {
+                          setSmtpClearPassword(e.target.checked)
+                          if (e.target.checked) setSmtpPassword('')
+                        }}
+                      />
+                      <span className="hint">Remove saved SMTP password</span>
+                    </label>
+                  )}
+                </div>
+
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="label">From email</label>
+                    <input
+                      className="input mono"
+                      type="email"
+                      required={smtpEnabled}
+                      disabled={smtpCfg?.source === 'env'}
+                      placeholder="baoan@company.com"
+                      value={smtpFromEmail}
+                      onChange={(e) => setSmtpFromEmail(e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label className="label">From display name</label>
+                    <input
+                      className="input"
+                      disabled={smtpCfg?.source === 'env'}
+                      placeholder="Baoan"
+                      value={smtpFromName}
+                      onChange={(e) => setSmtpFromName(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                {smtpTLSMode !== 'none' && (
+                  <label className="checkbox-row">
+                    <input
+                      type="checkbox"
+                      checked={smtpSkipVerify}
+                      disabled={smtpCfg?.source === 'env'}
+                      onChange={(e) => setSmtpSkipVerify(e.target.checked)}
+                    />
+                    <span className="hint">Skip TLS certificate verification (self-signed internal relay only)</span>
+                  </label>
+                )}
+
+                <div className="divider" />
+
+                <div style={{ fontWeight: 500, fontSize: 13 }}>Security &amp; operational alerts</div>
+                <p className="hint" style={{ margin: '-6px 0 2px' }}>
+                  Alerts are sent to all organization owners &amp; admins as well as the affected project’s owners &amp; admins. Secret values are always redacted.
+                </p>
+
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={alertRadar}
+                    disabled={smtpCfg?.source === 'env'}
+                    onChange={(e) => setAlertRadar(e.target.checked)}
+                  />
+                  <span>Secret Scanning findings — notify admins &amp; owners when new exposed credentials are detected</span>
+                </label>
+
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={alertSync}
+                    disabled={smtpCfg?.source === 'env'}
+                    onChange={(e) => setAlertSync(e.target.checked)}
+                  />
+                  <span>Secret Sync failures — notify admins &amp; owners when a sync fails</span>
+                </label>
+
+                <div className="field">
+                  <label className="label">Additional alert recipients <span className="hint">(optional, comma-separated)</span></label>
+                  <input
+                    className="input mono"
+                    disabled={smtpCfg?.source === 'env'}
+                    placeholder="security@company.com, oncall@company.com"
+                    value={alertExtra}
+                    onChange={(e) => setAlertExtra(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              {smtpCfg?.source !== 'env' && (
+                <div className="drawer-foot" style={{ justifyContent: 'space-between' }}>
+                  <div>
+                    {smtpCfg?.source === 'database' && (
+                      <button type="button" className="btn btn-danger" disabled={smtpBusy} onClick={handleRemoveSMTP}>
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                  <button type="submit" className="btn btn-primary" disabled={smtpBusy}>
+                    {smtpBusy ? 'Saving…' : 'Save settings'}
+                  </button>
+                </div>
+              )}
+            </form>
+          </div>
+
+          {smtpActive && (
+            <div className="card">
+              <div className="card-header">
+                <span className="card-title">Send test email</span>
+                <span className="hint">Verify your SMTP connection and sender configuration.</span>
+              </div>
+              <form className="card-body form-stack" onSubmit={handleTestSMTP}>
+                {testErr && <div className="alert err" style={{ marginBottom: 0 }}>{testErr}</div>}
+                {testOk && <div className="alert ok" style={{ marginBottom: 0 }}>{testOk}</div>}
+                <div className="row" style={{ alignItems: 'flex-end', gap: 10 }}>
+                  <div className="field" style={{ flex: 1 }}>
+                    <label className="label">Recipient email</label>
+                    <input
+                      className="input mono"
+                      type="email"
+                      required
+                      placeholder="you@company.com"
+                      value={testTo}
+                      onChange={(e) => setTestTo(e.target.value)}
+                    />
+                  </div>
+                  <button type="submit" className="btn btn-primary" disabled={testBusy}>
+                    <Send size={13} /> {testBusy ? 'Sending…' : 'Send test email'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Invite User Drawer */}
       {showInvite && (
         <div className="overlay" onClick={() => setShowInvite(false)}>
@@ -483,10 +914,36 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
                     </select>
                   </div>
                 </div>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={smtpActive && invSendEmail}
+                    disabled={!smtpActive}
+                    onChange={(e) => setInvSendEmail(e.target.checked)}
+                  />
+                  <span>Send invitation email automatically</span>
+                </label>
+                {!smtpActive && canManageSSO && (
+                  <p className="hint" style={{ marginTop: -8 }}>
+                    SMTP is not configured yet.{' '}
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => {
+                        setShowInvite(false)
+                        setTab('email')
+                      }}
+                    >
+                      Configure SMTP →
+                    </button>
+                  </p>
+                )}
               </div>
               <div className="drawer-foot">
                 <button type="button" className="btn" onClick={() => setShowInvite(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Create invite link</button>
+                <button type="submit" className="btn btn-primary" disabled={invBusy}>
+                  {invBusy ? 'Sending…' : smtpActive && invSendEmail ? 'Create & send invite' : 'Create invite link'}
+                </button>
               </div>
             </form>
           </div>
@@ -528,10 +985,26 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
                     <span className="hint">Only organization owners can assign admin or owner roles.</span>
                   )}
                 </div>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={smtpActive && sendWelcomeEmail}
+                    disabled={!smtpActive}
+                    onChange={(e) => setSendWelcomeEmail(e.target.checked)}
+                  />
+                  <span>Send welcome email with one-time password setup link</span>
+                </label>
+                {smtpActive && sendWelcomeEmail && (
+                  <span className="hint" style={{ marginTop: -8 }}>
+                    Plaintext passwords are never emailed — the recipient gets a 24-hour link to set their own password.
+                  </span>
+                )}
               </div>
               <div className="drawer-foot">
                 <button type="button" className="btn" onClick={() => setShowCreate(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Create user</button>
+                <button type="submit" className="btn btn-primary" disabled={createBusy}>
+                  {createBusy ? 'Creating…' : 'Create user'}
+                </button>
               </div>
             </form>
           </div>

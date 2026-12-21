@@ -146,6 +146,11 @@ func UserTOTPAAD(userID string) []byte {
 	return []byte(fmt.Sprintf("baoan:user-totp:%s", userID))
 }
 
+// SMTPSettingsAAD binds the encrypted SMTP password to the singleton SMTP settings row.
+func SMTPSettingsAAD() []byte {
+	return []byte("baoan:smtp-settings:default")
+}
+
 // HashPassword hashes a user password with Argon2id (64 MiB, 3 iterations, 1 thread).
 func HashPassword(password string) (string, error) {
 	if len(password) < 8 {
