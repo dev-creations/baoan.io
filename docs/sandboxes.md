@@ -3,7 +3,7 @@
 Baoan ships as **two hardened, purpose-built Docker images** (`devcreations/baoan` distroless server without shell/`git` + `devcreations/baoan-scanner` isolated Alpine+`git` scanner) and supports switchable sandbox runtimes for both **Radar repository scanning** and **Agent Vault AI agent execution** — seamlessly switching between a single VPS/Coolify host and a multi-tenant Kubernetes cluster (with optional gVisor/Kata kernel isolation).
 
 > **Ready-to-deploy recipes:**
-> - [Coolify Deployment Recipe (Compose Stack & Separate Scanner App)](recipes/coolify.md)
+> - [Coolify Deployment Recipe (Rolling-Update Docker Images & Compose Quickstart)](recipes/coolify.md)
 > - [Kubernetes Deployment Recipe (Kustomize, NetworkPolicies & gVisor/Kata)](recipes/kubernetes.md)
 
 ---
@@ -34,7 +34,7 @@ BAOAN_SANDBOX_SIDECAR_TOKEN=<openssl rand -hex 32>
 docker compose --profile sandbox up -d
 ```
 
-The `scanner` container has no published host ports, no database credentials, no `BAOAN_MASTER_KEY`, and no `/data` mount. It only accepts authenticated `POST /scan` requests from `baoan-server` over the internal network and returns redacted findings.
+The `scanner` container has no published host ports, no database credentials, no `BAOAN_MASTER_KEY`, and no `/data` mount. It only accepts authenticated `POST /scan` requests from `baoan-server` over the internal network (for private repositories, the repository's read-only token is passed per-scan in memory via ephemeral `GIT_CONFIG_*` environment variables and never persisted) and returns redacted findings.
 
 ### Kubernetes (`kubernetes` + optional gVisor/Kata)
 

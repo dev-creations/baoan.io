@@ -52,7 +52,7 @@ BAOAN_COOKIE_SECURE=true
 docker compose up -d
 ```
 
-3. Open Baoan in your browser (`https://secrets.example.com` or `http://localhost:8080`) and create the first administrator account using the setup screen.
+3. Open Baoan in your browser (`https://secrets.example.com` or `http://localhost:8080`) and create the first owner account using the setup screen.
 
 ---
 
@@ -63,7 +63,7 @@ Baoan publishes **two minimal multi-arch Docker Hub images** on every release:
 - **`devcreations/baoan-scanner`**: Isolated, zero-secret Radar Git scanner sidecar / Kubernetes Job image.
 
 Use our copy-paste deployment recipes to get running in minutes:
-- **[Coolify Deployment Recipe](recipes/coolify.md)** — Ready-to-paste all-in-one Coolify Docker Compose stack (`deploy/coolify/docker-compose.yml` with PostgreSQL 19 + `baoan` + isolated `baoan-scanner`), plus instructions for running `baoan-scanner` as a separate Coolify app or worker host.
+- **[Coolify Deployment Recipe](recipes/coolify.md)** — Recommended individual Docker Image resources for **zero-downtime rolling updates** (`devcreations/baoan` + `devcreations/baoan-scanner` + PostgreSQL 19), plus an optional single-resource Compose quickstart (`deploy/coolify/docker-compose.yml`).
 - **[Kubernetes Deployment Recipe](recipes/kubernetes.md)** — Complete Kustomize stack (`kubectl apply -k deploy/kubernetes/`) with PostgreSQL 19, `PodSecurity: restricted` ephemeral scanner Jobs, strict `NetworkPolicy` isolation, and optional gVisor/Kata `RuntimeClass`.
 
 > **Note:** Keep Baoan's own bootstrap variables (`BAOAN_DATABASE_URL`, `BAOAN_MASTER_KEY`, and `BAOAN_SANDBOX_SIDECAR_TOKEN`) configured directly in Coolify/Kubernetes rather than synced from Baoan itself to avoid a circular dependency during restarts.
@@ -95,6 +95,9 @@ Use our copy-paste deployment recipes to get running in minutes:
 | `BAOAN_SMTP_HOST` / `BAOAN_SMTP_PORT` / `BAOAN_SMTP_FROM_EMAIL` | — | Optional outbound SMTP server (alternative to UI configuration under **Team → Email & Alerts**) |
 | `BAOAN_SMTP_USERNAME` / `BAOAN_SMTP_PASSWORD` / `BAOAN_SMTP_TLS_MODE` | `starttls` | Optional SMTP credentials and TLS mode (`starttls`, `tls`, or `none`; `BAOAN_SMTP_SKIP_TLS_VERIFY=false`) |
 | `BAOAN_SMTP_ALERT_RADAR` / `BAOAN_SMTP_ALERT_SYNC_FAILURE` | `true` | Enable/disable email alerts to admins & owners for Secret Scanning findings and sync failures (`BAOAN_SMTP_ALERT_EXTRA_RECIPIENTS` for extra addresses) |
+| `BAOAN_SANDBOX_DRIVER` | `subprocess` | Switchable Radar remote repo scan runtime: `subprocess` (local dev), `sidecar` (VPS/Coolify), or `kubernetes` (ephemeral K8s Jobs) |
+| `BAOAN_SANDBOX_SIDECAR_URL` / `BAOAN_SANDBOX_SIDECAR_TOKEN` | — | Internal URL (e.g. `http://baoan-scanner:8090`) and shared Bearer secret for `BAOAN_SANDBOX_DRIVER=sidecar` |
+| `BAOAN_SANDBOX_K8S_NAMESPACE` / `BAOAN_SANDBOX_K8S_IMAGE` | `baoan-sandboxes` / `devcreations/baoan-scanner:latest` | Target namespace and scanner image for `BAOAN_SANDBOX_DRIVER=kubernetes` (`BAOAN_SANDBOX_K8S_RUNTIME_CLASS` for optional `gvisor`/`kata`) |
 
 ---
 

@@ -40,10 +40,12 @@ kubectl -n baoan create secret generic baoan-bootstrap \
 
 ## 2. Set Your Published Images
 
-Update the image names in [`deploy/kubernetes/baoan-deployment.yaml`](../../deploy/kubernetes/baoan-deployment.yaml) (or override them in your own Kustomize overlay):
+Update the image names and `BAOAN_PUBLIC_URL` in [`deploy/kubernetes/baoan-deployment.yaml`](../../deploy/kubernetes/baoan-deployment.yaml) (or override them in your own Kustomize overlay):
 
-- Server image: `devcreations/baoan:0.5.0` (or `:latest`)
-- Scanner Job image (`BAOAN_SANDBOX_K8S_IMAGE`): `devcreations/baoan-scanner:0.5.0` (or `:latest`)
+- Server image: `devcreations/baoan:0.7.0` (or `:latest`)
+- Scanner Job image (`BAOAN_SANDBOX_K8S_IMAGE`): `devcreations/baoan-scanner:0.7.0` (or `:latest`)
+- `BAOAN_PUBLIC_URL`: your external HTTPS URL (e.g. `https://secrets.example.com`) — used for SSO callbacks, team invite/reset links, and email alerts
+- `BAOAN_TRUSTED_PROXIES`: your Ingress controller / pod CIDR (default `10.0.0.0/8,172.16.0.0/12`)
 
 *(Optional)* If your cluster has gVisor or Kata Containers installed, set:
 
@@ -110,7 +112,7 @@ spec:
                   number: 8080
 ```
 
-Open `https://secrets.example.com` and create your first administrator account.
+Open `https://secrets.example.com` and create the first account (automatically granted the organization **`owner`** role). From the UI you can immediately enable **2FA (TOTP)** in **Profile**, configure **SMTP & Security Alerts** under **Team → Email & Alerts**, and enable **Google / GitHub / GitLab / Custom OIDC SSO** under **Team → SSO Providers** without restarting pods.
 
 ---
 
@@ -148,3 +150,28 @@ Because `deploy/kubernetes/baoan-sandbox-networkpolicies.yaml` blocks all other 
    ```
    The Job runs `devcreations/baoan-scanner` with `automountServiceAccountToken: false`, `readOnlyRootFilesystem: true`, and zero Baoan secrets, and is deleted automatically upon completion.
 2. **Verify `NetworkPolicy` enforcement:** Confirm a scanner pod cannot reach PostgreSQL (`baoan-postgres.baoan.svc.cluster.local:5432`) or cloud metadata (`169.254.169.254`).
+
+---
+
+## 7. Rotating `BAOAN_MASTER_KEY`
+
+To atomically re-wrap all project DEKs, sync credentials, Radar tokens, SSO secrets, TOTP secrets, and SMTP credentials to a new master key:
+
+```bash
+# 1. Scale down baoan-server during rotation
+kubectl -n baoan scale deployment/baoan-server --replicas=0
+
+# 2. Generate a new 32-byte key and run a one-shot rotation pod
+NEW_KEY="$(openssl rand -hex 32)"
+kubectl -n baoan run baoan-rotate-key --rm -it --restart=Never \
+  --image=devcreations/baoan:latest \
+  --env="BAOAN_DATABASE_URL=$(kubectl -n baoan get secret baoan-bootstrap -o jsonpath='{.data.database_url}' | base64 -d)" \
+  --env="BAOAN_MASTER_KEY=$(kubectl -n baoan get secret baoan-bootstrap -o jsonpath='{.data.master_key}' | base64 -d)" \
+  --env="BAOAN_NEW_MASTER_KEY=${NEW_KEY}" \
+  -- --rotate-master-key
+
+# 3. Patch baoan-bootstrap with the new master_key and scale back up
+kubectl -n baoan patch secret baoan-bootstrap --type=merge \
+  -p "{\"stringData\":{\"master_key\":\"${NEW_KEY}\"}}"
+kubectl -n baoan scale deployment/baoan-server --replicas=1
+```

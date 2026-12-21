@@ -24,6 +24,8 @@ To suppress an intentional test fixture on a single line, add the inline comment
 3. For **private repositories**, paste a read-only personal/project access token (`ghp_...` / `glpat-...`) into **Access token**. The token is stored AES-256-GCM encrypted in PostgreSQL, never returned in API responses, and passed to `git` exclusively via ephemeral environment variables (`GIT_CONFIG_*`) — never in CLI arguments or `.git/config`.
 4. Copy the generated **Webhook URL** and **Webhook Secret**. Existing repositories can also be edited at any time to rotate or clear access tokens or change branches.
 
+> **Isolated Scanner Requirement in Production:** The distroless `devcreations/baoan` server image intentionally omits `git`. Configure `BAOAN_SANDBOX_DRIVER=sidecar` (with `devcreations/baoan-scanner` on VPS/Coolify) or `BAOAN_SANDBOX_DRIVER=kubernetes` (ephemeral `batch/v1` Jobs) to run remote repository scans safely without exposing database credentials or `BAOAN_MASTER_KEY` to `git`. See [Sandboxes](sandboxes.md).
+
 ### GitHub Webhook Setup
 - **Payload URL:** `https://secrets.example.com/api/v1/radar/webhooks/github/<source-id>`
 - **Content type:** `application/json`

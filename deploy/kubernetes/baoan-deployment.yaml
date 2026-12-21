@@ -54,6 +54,12 @@ spec:
               value: "/data"
             - name: BAOAN_COOKIE_SECURE
               value: "true"
+            # Set to your external Ingress URL (used for SSO callbacks, invites, password resets, and alert emails)
+            - name: BAOAN_PUBLIC_URL
+              value: "https://secrets.example.com"
+            # Trust cluster/ingress reverse proxy CIDRs for accurate X-Forwarded-For rate limiting & audit logs
+            - name: BAOAN_TRUSTED_PROXIES
+              value: "10.0.0.0/8,172.16.0.0/12"
             - name: BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM
               value: "false"
             - name: BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM
