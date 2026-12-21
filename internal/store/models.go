@@ -105,13 +105,21 @@ type ProjectMember struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
+type CoolifyEnvTarget struct {
+	Label        string `json:"label,omitempty"`
+	ResourceType string `json:"resource_type"` // application | service
+	ResourceUUID string `json:"resource_uuid"`
+	IsPreview    bool   `json:"is_preview,omitempty"`
+}
+
 type Environment struct {
-	ID        string    `json:"id"`
-	ProjectID string    `json:"project_id"`
-	Slug      string    `json:"slug"`
-	Name      string    `json:"name"`
-	Position  int       `json:"position"`
-	CreatedAt time.Time `json:"created_at"`
+	ID             string             `json:"id"`
+	ProjectID      string             `json:"project_id"`
+	Slug           string             `json:"slug"`
+	Name           string             `json:"name"`
+	Position       int                `json:"position"`
+	CoolifyTargets []CoolifyEnvTarget `json:"coolify_targets"`
+	CreatedAt      time.Time          `json:"created_at"`
 }
 
 type Secret struct {
@@ -167,7 +175,8 @@ type AuditLog struct {
 
 type SyncConnection struct {
 	ID              string         `json:"id"`
-	ProjectID       string         `json:"project_id"`
+	ProjectID       string         `json:"project_id,omitempty"`
+	Scope           string         `json:"scope"` // organization | project
 	Name            string         `json:"name"`
 	Provider        string         `json:"provider"`
 	EncryptedConfig []byte         `json:"-"`
@@ -180,11 +189,12 @@ type SyncConnection struct {
 type SecretSync struct {
 	ID              string         `json:"id"`
 	ProjectID       string         `json:"project_id"`
-	EnvironmentID   string         `json:"environment_id"`
+	EnvironmentID   string         `json:"environment_id,omitempty"`
 	EnvironmentSlug string         `json:"environment_slug,omitempty"`
 	FolderPath      string         `json:"folder_path"`
 	ConnectionID    string         `json:"connection_id"`
 	ConnectionName  string         `json:"connection_name,omitempty"`
+	ConnectionScope string         `json:"connection_scope,omitempty"`
 	Provider        string         `json:"provider,omitempty"`
 	Name            string         `json:"name"`
 	TargetConfig    map[string]any `json:"target_config"`

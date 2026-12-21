@@ -121,9 +121,13 @@ func SecretAAD(projectID, envID, keyName string, version int) []byte {
 	return []byte(fmt.Sprintf("baoan:secret:%s:%s:%s:v%d", projectID, envID, keyName, version))
 }
 
-// SyncConfigAAD binds encrypted sync connection credentials to their project and connection ID.
+// SyncConfigAAD binds encrypted sync connection credentials to their scope (project ID or "org") and connection ID.
 func SyncConfigAAD(projectID, connectionID string) []byte {
-	return []byte(fmt.Sprintf("baoan:sync-conn:%s:%s", projectID, connectionID))
+	scope := projectID
+	if scope == "" {
+		scope = "org"
+	}
+	return []byte(fmt.Sprintf("baoan:sync-conn:%s:%s", scope, connectionID))
 }
 
 // RadarWebhookAAD binds an encrypted Radar webhook secret to its project and source ID.

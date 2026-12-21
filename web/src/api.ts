@@ -10,12 +10,20 @@ export interface OverviewStats {
   sync_limit: string
 }
 
+export interface CoolifyEnvTarget {
+  label?: string
+  resource_type: 'application' | 'service'
+  resource_uuid: string
+  is_preview?: boolean
+}
+
 export interface Environment {
   id: string
   project_id: string
   slug: string
   name: string
   position: number
+  coolify_targets?: CoolifyEnvTarget[]
 }
 
 export interface Project {
@@ -183,6 +191,8 @@ export interface SyncProviderMeta {
 
 export interface SyncConnection {
   id: string
+  project_id?: string
+  scope: 'organization' | 'project'
   name: string
   provider: string
   config_preview?: Record<string, unknown>
@@ -192,11 +202,12 @@ export interface SyncConnection {
 export interface SecretSync {
   id: string
   name: string
-  environment_id: string
+  environment_id?: string
   environment_slug: string
   folder_path: string
   connection_id: string
   connection_name: string
+  connection_scope?: 'organization' | 'project'
   provider: string
   target_config: Record<string, unknown>
   auto_sync: boolean
@@ -491,9 +502,9 @@ export const api = {
   updateProject: (id: string, body: { name: string; description?: string }) =>
     req<Project>(`/api/v1/projects/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteProject: (id: string) => req(`/api/v1/projects/${id}`, { method: 'DELETE' }),
-  createEnvironment: (projectId: string, body: { name: string; slug?: string }) =>
+  createEnvironment: (projectId: string, body: { name: string; slug?: string; coolify_targets?: CoolifyEnvTarget[] }) =>
     req<Environment>(`/api/v1/projects/${projectId}/environments`, { method: 'POST', body: JSON.stringify(body) }),
-  updateEnvironment: (projectId: string, envId: string, body: { name: string }) =>
+  updateEnvironment: (projectId: string, envId: string, body: { name?: string; coolify_targets?: CoolifyEnvTarget[] }) =>
     req<Environment>(`/api/v1/projects/${projectId}/environments/${envId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteEnvironment: (projectId: string, envId: string) =>
     req(`/api/v1/projects/${projectId}/environments/${envId}`, { method: 'DELETE' }),
@@ -514,8 +525,15 @@ export const api = {
     req<{ copied: number; skipped: number }>(`/api/v1/projects/${projectId}/secrets/copy`, { method: 'POST', body: JSON.stringify(body) }),
 
   listSyncProviders: () => req<SyncProviderMeta[]>('/api/v1/sync/providers'),
+  listOrgSyncConnections: () => req<SyncConnection[]>('/api/v1/sync/connections'),
+  createOrgSyncConnection: (body: { name: string; provider: string; config: Record<string, unknown> }) =>
+    req<SyncConnection>('/api/v1/sync/connections', { method: 'POST', body: JSON.stringify(body) }),
+  updateOrgSyncConnection: (connId: string, body: { name?: string; config?: Record<string, unknown> }) =>
+    req<SyncConnection>(`/api/v1/sync/connections/${connId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteOrgSyncConnection: (connId: string) =>
+    req(`/api/v1/sync/connections/${connId}`, { method: 'DELETE' }),
   listSyncConnections: (projectId: string) => req<SyncConnection[]>(`/api/v1/projects/${projectId}/sync/connections`),
-  createSyncConnection: (projectId: string, body: { name: string; provider: string; config: Record<string, unknown> }) =>
+  createSyncConnection: (projectId: string, body: { name: string; provider: string; scope?: 'project' | 'organization'; config: Record<string, unknown> }) =>
     req<SyncConnection>(`/api/v1/projects/${projectId}/sync/connections`, { method: 'POST', body: JSON.stringify(body) }),
   updateSyncConnection: (projectId: string, connId: string, body: { name?: string; config?: Record<string, unknown> }) =>
     req<SyncConnection>(`/api/v1/projects/${projectId}/sync/connections/${connId}`, { method: 'PATCH', body: JSON.stringify(body) }),

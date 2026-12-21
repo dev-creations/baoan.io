@@ -119,9 +119,9 @@ func (s *Store) RotateMasterKey(ctx context.Context, oldCipher, newCipher *crypt
 		}
 	}
 
-	// 2. Sync connections (AAD depends on project_id + connection_id)
+	// 2. Sync connections (AAD depends on project_id or "org" + connection_id)
 	{
-		rows, err := tx.Query(ctx, `SELECT id, project_id, encrypted_config, config_nonce FROM sync_connections FOR UPDATE`)
+		rows, err := tx.Query(ctx, `SELECT id, COALESCE(project_id::text, ''), encrypted_config, config_nonce FROM sync_connections FOR UPDATE`)
 		if err != nil {
 			return nil, fmt.Errorf("query sync_connections: %w", err)
 		}

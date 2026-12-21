@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/dev-creations/baoan.io/internal/auth"
+	"github.com/dev-creations/baoan.io/internal/store"
 	"github.com/dev-creations/baoan.io/internal/vault"
 )
 
@@ -116,19 +117,20 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var req struct {
-		Name string `json:"name"`
-		Slug string `json:"slug"`
+		Name           string                   `json:"name"`
+		Slug           string                   `json:"slug"`
+		CoolifyTargets []store.CoolifyEnvTarget `json:"coolify_targets"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	env, err := s.vault.CreateEnvironment(r.Context(), proj.ID, req.Name, req.Slug)
+	env, err := s.vault.CreateEnvironmentWithTargets(r.Context(), proj.ID, req.Name, req.Slug, req.CoolifyTargets)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "environment.create", "environment", env.ID, &proj.ID, map[string]any{"slug": env.Slug}, p.IPAddress)
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "environment.create", "environment", env.ID, &proj.ID, map[string]any{"slug": env.Slug, "coolify_targets": len(env.CoolifyTargets)}, p.IPAddress)
 	writeJSON(w, http.StatusCreated, env)
 }
 
@@ -138,19 +140,37 @@ func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request)
 		writeErr(w, code, err.Error())
 		return
 	}
+	envID := r.PathValue("envId")
+	curEnv, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, envID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "environment not found")
+		return
+	}
+	if !p.CanAccessEnv(curEnv.Slug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+curEnv.Slug)
+		return
+	}
 	var req struct {
-		Name string `json:"name"`
+		Name           *string                   `json:"name"`
+		CoolifyTargets *[]store.CoolifyEnvTarget `json:"coolify_targets"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	env, err := s.vault.UpdateEnvironment(r.Context(), proj.ID, r.PathValue("envId"), req.Name)
+	if req.Name == nil && req.CoolifyTargets == nil {
+		writeErr(w, http.StatusBadRequest, "name or coolify_targets is required")
+		return
+	}
+	env, err := s.vault.UpdateEnvironmentSettings(r.Context(), proj.ID, curEnv.ID, req.Name, req.CoolifyTargets)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "environment.update", "environment", env.ID, &proj.ID, map[string]any{"name": env.Name}, p.IPAddress)
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "environment.update", "environment", env.ID, &proj.ID, map[string]any{
+		"name":            env.Name,
+		"coolify_targets": len(env.CoolifyTargets),
+	}, p.IPAddress)
 	writeJSON(w, http.StatusOK, env)
 }
 

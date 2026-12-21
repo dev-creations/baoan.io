@@ -156,6 +156,10 @@ func (s *Server) routes() {
 
 	// Unlimited Sync Engine
 	authed.HandleFunc("GET /api/v1/sync/providers", s.handleListSyncProviders)
+	authed.HandleFunc("GET /api/v1/sync/connections", s.handleListOrgSyncConnections)
+	authed.HandleFunc("POST /api/v1/sync/connections", s.handleCreateOrgSyncConnection)
+	authed.HandleFunc("PATCH /api/v1/sync/connections/{connId}", s.handleUpdateOrgSyncConnection)
+	authed.HandleFunc("DELETE /api/v1/sync/connections/{connId}", s.handleDeleteOrgSyncConnection)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/sync/connections", s.handleListSyncConnections)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/sync/connections", s.handleCreateSyncConnection)
 	authed.HandleFunc("PATCH /api/v1/projects/{projectId}/sync/connections/{connId}", s.handleUpdateSyncConnection)
