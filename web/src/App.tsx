@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react'
 import {
   Bot,
   FolderPlus,
-  Key,
   KeyRound,
   Lock,
   LogOut,
@@ -15,32 +14,47 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { api, OverviewStats, Project } from './api'
+import { api, OverviewStats, Project, PublicSSOProvider } from './api'
 import { VaultView } from './views/VaultView'
 import { SyncsView } from './views/SyncsView'
 import { AgentVaultView } from './views/AgentVaultView'
 import { RadarView } from './views/RadarView'
 import { TokensAuditView } from './views/TokensAuditView'
 import { TeamView } from './views/TeamView'
+import { ProfileView } from './views/ProfileView'
+import { ProviderIcon } from './components/ProviderIcon'
+import { buildPath, parseLocation, Section, SECTION_TITLES } from './router'
 
-type Section = 'vault' | 'syncs' | 'agent' | 'radar' | 'access' | 'team'
+const PROVIDER_NAMES: Record<string, string> = {
+  google: 'Google',
+  github: 'GitHub',
+  gitlab: 'GitLab',
+  oidc: 'SSO',
+}
+
+function getInitials(name: string, email: string): string {
+  const src = (name || email || '?').trim()
+  const parts = src.split(/\s+/).filter(Boolean)
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+  }
+  return src.slice(0, 2).toUpperCase()
+}
 
 export default function App() {
   const [booting, setBooting] = useState(true)
   const [needsSetup, setNeedsSetup] = useState(false)
   const [authed, setAuthed] = useState(false)
-  const [oidcEnabled, setOidcEnabled] = useState(false)
+  const [ssoProviders, setSsoProviders] = useState<PublicSSOProvider[]>([])
   const [userId, setUserId] = useState('')
   const [userName, setUserName] = useState('')
   const [userEmail, setUserEmail] = useState('')
   const [userRole, setUserRole] = useState('member')
 
-  // Password change dialog
-  const [showChangePw, setShowChangePw] = useState(false)
-  const [curPw, setCurPw] = useState('')
-  const [newPw, setNewPw] = useState('')
-  const [pwMsg, setPwMsg] = useState('')
-  const [pwErr, setPwErr] = useState('')
+  // Profile / SSO callback flash banners
+  const [profileNotice, setProfileNotice] = useState('')
+  const [profileError, setProfileError] = useState('')
+  const [teamTab, setTeamTab] = useState<'users' | 'sso'>('users')
 
   // Auth form
   const [email, setEmail] = useState('')
@@ -49,8 +63,9 @@ export default function App() {
   const [authError, setAuthError] = useState('')
   const [authBusy, setAuthBusy] = useState(false)
 
-  // Workspace
-  const [section, setSection] = useState<Section>('vault')
+  // Workspace (initialized from current URL permalink)
+  const initialRoute = parseLocation(window.location.pathname)
+  const [section, setSection] = useState<Section>(initialRoute.section)
   const [overview, setOverview] = useState<OverviewStats | null>(null)
   const [projects, setProjects] = useState<Project[]>([])
   const [selectedProjectId, setSelectedProjectId] = useState('')
@@ -65,15 +80,49 @@ export default function App() {
   const bootstrap = async () => {
     setBooting(true)
     try {
+      const params = new URLSearchParams(window.location.search)
+      const ssoErr = params.get('sso_error')
+      const ssoLinked = params.get('sso_linked')
+      if (ssoErr || ssoLinked) {
+        const cleanPath = window.location.pathname || '/'
+        window.history.replaceState(null, '', cleanPath)
+        if (cleanPath.startsWith('/profile')) {
+          if (ssoErr) setProfileError(ssoErr)
+          if (ssoLinked) {
+            const label = PROVIDER_NAMES[ssoLinked] || ssoLinked
+            setProfileNotice(`${label} connected to your account.`)
+          }
+        } else if (ssoErr) {
+          setAuthError(ssoErr)
+        }
+      }
+
       const st = await api.authStatus()
       setNeedsSetup(st.needs_setup)
       setAuthed(st.authenticated)
-      setOidcEnabled(st.oidc_enabled)
+      const providers =
+        st.sso_providers && st.sso_providers.length > 0
+          ? st.sso_providers
+          : st.oidc_enabled
+            ? [{ id: 'oidc', name: 'SSO' }]
+            : []
+      setSsoProviders(providers)
       if (st.authenticated) {
         await loadWorkspace()
       }
     } finally {
       setBooting(false)
+    }
+  }
+
+  const syncURL = (nextSection: Section, projectSlug?: string | null, replace = false) => {
+    const target = buildPath(nextSection, projectSlug)
+    if (window.location.pathname !== target) {
+      if (replace) {
+        window.history.replaceState(null, '', target)
+      } else {
+        window.history.pushState(null, '', target)
+      }
     }
   }
 
@@ -85,12 +134,56 @@ export default function App() {
     setUserRole(me.Role || 'member')
     setOverview(ov)
     setProjects(projs)
-    setSelectedProjectId((prev) => (prev && projs.some((p) => p.id === prev) ? prev : projs[0]?.id || ''))
+
+    const meIsOrgAdmin = me.Role === 'owner' || me.Role === 'admin'
+    const route = parseLocation(window.location.pathname)
+    const effectiveSection: Section = route.section === 'team' && !meIsOrgAdmin ? 'vault' : route.section
+    setSection(effectiveSection)
+
+    const fromURL = route.projectSlug ? projs.find((p) => p.slug === route.projectSlug) : undefined
+    let chosen: Project | undefined = fromURL
+    if (!chosen) {
+      chosen = projs.find((p) => p.id === selectedProjectId) || projs[0]
+    }
+    setSelectedProjectId(chosen?.id || '')
+    syncURL(effectiveSection, chosen?.slug, true)
   }
 
   useEffect(() => {
     bootstrap()
   }, [])
+
+  const isOrgOwner = userRole === 'owner'
+  const isOrgAdmin = userRole === 'owner' || userRole === 'admin'
+
+  useEffect(() => {
+    const onPopState = () => {
+      const route = parseLocation(window.location.pathname)
+      const effectiveSection: Section = route.section === 'team' && !isOrgAdmin ? 'vault' : route.section
+      setSection(effectiveSection)
+      if (route.projectSlug) {
+        const matched = projects.find((p) => p.slug === route.projectSlug)
+        if (matched) setSelectedProjectId(matched.id)
+      }
+      setMobileMenuOpen(false)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [projects, isOrgAdmin])
+
+  const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0] || null
+
+  useEffect(() => {
+    if (!authed) {
+      document.title = 'Baoan'
+      return
+    }
+    const label = SECTION_TITLES[section]
+    document.title =
+      section === 'team' || section === 'profile' || !activeProject
+        ? `${label} · Baoan`
+        : `${label} — ${activeProject.name} · Baoan`
+  }, [authed, section, activeProject])
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -120,6 +213,7 @@ export default function App() {
       setProjName('')
       setProjDesc('')
       setShowNewProj(false)
+      syncURL('vault', created.slug)
       await loadWorkspace()
       setSelectedProjectId(created.id)
       setSection('vault')
@@ -127,22 +221,6 @@ export default function App() {
       setProjErr((err as Error).message)
     }
   }
-
-  const handleChangePassword = async (e: React.FormEvent) => {
-    e.preventDefault()
-    setPwErr('')
-    setPwMsg('')
-    try {
-      await api.changePassword({ current_password: curPw, new_password: newPw })
-      setCurPw('')
-      setNewPw('')
-      setPwMsg('Password updated. All other active sessions have been signed out.')
-    } catch (err) {
-      setPwErr((err as Error).message)
-    }
-  }
-
-  const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0] || null
 
   if (booting) {
     return (
@@ -161,10 +239,10 @@ export default function App() {
               <div className="brand-icon"><Shield size={15} /></div>
               <span>Baoan</span>
             </div>
-            <h1 className="auth-title" data-testid="auth-heading">{needsSetup ? 'Create admin account' : 'Sign in'}</h1>
+            <h1 className="auth-title" data-testid="auth-heading">{needsSetup ? 'Create owner account' : 'Sign in'}</h1>
             <p className="auth-sub">
               {needsSetup
-                ? 'Set up your organization’s first administrator account.'
+                ? 'Set up your organization’s first owner account.'
                 : 'Enter your credentials to access your workspace.'}
             </p>
           </div>
@@ -191,21 +269,46 @@ export default function App() {
             </button>
           </form>
 
-          {oidcEnabled && !needsSetup && (
-            <div style={{ marginTop: 14 }}>
-              <a className="btn" style={{ width: '100%', height: 38 }} href="/api/v1/auth/oidc/login">
-                Continue with SSO
-              </a>
-            </div>
+          {ssoProviders.length > 0 && !needsSetup && (
+            <>
+              <div className="auth-divider"><span>or continue with</span></div>
+              <div className="sso-auth-stack">
+                {ssoProviders.map((prov) => (
+                  <a
+                    key={prov.id}
+                    className="btn sso-login-btn"
+                    href={`/api/v1/auth/sso/${encodeURIComponent(prov.id)}/login`}
+                  >
+                    <ProviderIcon provider={prov.id} size={15} />
+                    <span>Continue with {prov.name}</span>
+                  </a>
+                ))}
+              </div>
+            </>
           )}
         </div>
       </div>
     )
   }
 
-  const navigate = (next: Section) => {
+  const navigate = (next: Section, e?: React.MouseEvent<HTMLAnchorElement>) => {
+    if (e) {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) {
+        return
+      }
+      e.preventDefault()
+    }
     setSection(next)
     setMobileMenuOpen(false)
+    syncURL(next, activeProject?.slug)
+  }
+
+  const handleSelectProject = (projectId: string) => {
+    setSelectedProjectId(projectId)
+    const nextProj = projects.find((p) => p.id === projectId)
+    const nextSection: Section = section === 'team' || section === 'profile' ? 'vault' : section
+    setSection(nextSection)
+    syncURL(nextSection, nextProj?.slug)
   }
 
   return (
@@ -247,7 +350,7 @@ export default function App() {
                 className="select-clean"
                 aria-label="Select project"
                 value={activeProject?.id || ''}
-                onChange={(e) => setSelectedProjectId(e.target.value)}
+                onChange={(e) => handleSelectProject(e.target.value)}
               >
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>{p.name}</option>
@@ -264,78 +367,137 @@ export default function App() {
         {activeProject && (
           <nav className="nav" aria-label="Primary navigation">
             <div className="nav-group-label">Workspace</div>
-            <button data-testid="nav-vault" className={`nav-btn ${section === 'vault' ? 'active' : ''}`} onClick={() => navigate('vault')}>
+            <a
+              data-testid="nav-vault"
+              href={buildPath('vault', activeProject.slug)}
+              className={`nav-btn ${section === 'vault' ? 'active' : ''}`}
+              onClick={(e) => navigate('vault', e)}
+            >
               <span className="nav-btn-left"><KeyRound size={15} /> Secrets</span>
               {activeProject.secret_count > 0 && <span className="nav-meta">{activeProject.secret_count}</span>}
-            </button>
-            <button data-testid="nav-syncs" className={`nav-btn ${section === 'syncs' ? 'active' : ''}`} onClick={() => navigate('syncs')}>
+            </a>
+            <a
+              data-testid="nav-syncs"
+              href={buildPath('syncs', activeProject.slug)}
+              className={`nav-btn ${section === 'syncs' ? 'active' : ''}`}
+              onClick={(e) => navigate('syncs', e)}
+            >
               <span className="nav-btn-left"><RefreshCw size={15} /> Syncs</span>
               {activeProject.sync_count > 0 && <span className="nav-meta">{activeProject.sync_count}</span>}
-            </button>
-            <button data-testid="nav-agent" className={`nav-btn ${section === 'agent' ? 'active' : ''}`} onClick={() => navigate('agent')}>
+            </a>
+            <a
+              data-testid="nav-agent"
+              href={buildPath('agent', activeProject.slug)}
+              className={`nav-btn ${section === 'agent' ? 'active' : ''}`}
+              onClick={(e) => navigate('agent', e)}
+            >
               <span className="nav-btn-left"><Bot size={15} /> Agent Vault</span>
-            </button>
-            <button data-testid="nav-radar" className={`nav-btn ${section === 'radar' ? 'active' : ''}`} onClick={() => navigate('radar')}>
+            </a>
+            <a
+              data-testid="nav-radar"
+              href={buildPath('radar', activeProject.slug)}
+              className={`nav-btn ${section === 'radar' ? 'active' : ''}`}
+              onClick={(e) => navigate('radar', e)}
+            >
               <span className="nav-btn-left"><Radar size={15} /> Secret Scanning</span>
               {activeProject.open_finding_count > 0 && (
                 <span className="nav-meta alert">{activeProject.open_finding_count}</span>
               )}
-            </button>
+            </a>
 
             <div className="nav-group-label" style={{ marginTop: 8 }}>Administration</div>
-            <button data-testid="nav-access" className={`nav-btn ${section === 'access' ? 'active' : ''}`} onClick={() => navigate('access')}>
+            <a
+              data-testid="nav-access"
+              href={buildPath('access', activeProject.slug)}
+              className={`nav-btn ${section === 'access' ? 'active' : ''}`}
+              onClick={(e) => navigate('access', e)}
+            >
               <span className="nav-btn-left"><SlidersHorizontal size={15} /> Access &amp; Audit</span>
-            </button>
-            {userRole === 'admin' && (
-              <button data-testid="nav-team" className={`nav-btn ${section === 'team' ? 'active' : ''}`} onClick={() => navigate('team')}>
+            </a>
+            {isOrgAdmin && (
+              <a
+                data-testid="nav-team"
+                href={buildPath('team')}
+                className={`nav-btn ${section === 'team' ? 'active' : ''}`}
+                onClick={(e) => {
+                  setTeamTab('users')
+                  navigate('team', e)
+                }}
+              >
                 <span className="nav-btn-left"><Users size={15} /> Team</span>
-              </button>
+              </a>
             )}
           </nav>
         )}
 
-        {!activeProject && userRole === 'admin' && (
+        {!activeProject && isOrgAdmin && (
           <nav className="nav" aria-label="Organization navigation">
             <div className="nav-group-label">Administration</div>
-            <button className={`nav-btn ${section === 'team' ? 'active' : ''}`} onClick={() => navigate('team')}>
+            <a
+              data-testid="nav-team"
+              href={buildPath('team')}
+              className={`nav-btn ${section === 'team' ? 'active' : ''}`}
+              onClick={(e) => {
+                setTeamTab('users')
+                navigate('team', e)
+              }}
+            >
               <span className="nav-btn-left"><Users size={15} /> Team</span>
-            </button>
+            </a>
           </nav>
         )}
 
         <div className="sidebar-bottom">
-          <div className="user-chip">
-            <span className="user-name">{userName || userEmail}</span>
-            {userName && <span className="user-email">{userEmail}</span>}
-          </div>
-          <div className="row" style={{ gap: 2, flexWrap: 'nowrap' }}>
-            <button
-              className="btn btn-ghost btn-icon-sm"
-              title="Change password"
-              aria-label="Change password"
-              onClick={() => { setPwErr(''); setPwMsg(''); setCurPw(''); setNewPw(''); setShowChangePw(true) }}
-            >
-              <Key size={14} />
-            </button>
-            <button
-              className="btn btn-ghost btn-icon-sm"
-              title="Sign out"
-              aria-label="Sign out"
-              onClick={async () => {
-                await api.logout()
-                setAuthed(false)
-              }}
-            >
-              <LogOut size={14} />
-            </button>
-          </div>
+          <a
+            data-testid="nav-profile"
+            href={buildPath('profile')}
+            className={`sidebar-profile-link ${section === 'profile' ? 'active' : ''}`}
+            title="Profile & security settings"
+            onClick={(e) => navigate('profile', e)}
+          >
+            <span className="avatar-badge" aria-hidden="true">
+              {getInitials(userName, userEmail)}
+            </span>
+            <span className="user-chip">
+              <span className="user-name">{userName || userEmail}</span>
+              {userName && <span className="user-email">{userEmail}</span>}
+            </span>
+          </a>
+          <button
+            className="btn btn-ghost btn-icon-sm"
+            title="Sign out"
+            aria-label="Sign out"
+            onClick={async () => {
+              await api.logout()
+              setProfileNotice('')
+              setProfileError('')
+              setAuthed(false)
+            }}
+          >
+            <LogOut size={14} />
+          </button>
         </div>
       </aside>
 
       <main className="main">
         <div className="container">
-          {section === 'team' && userRole === 'admin' ? (
-            <TeamView currentUserId={userId} />
+          {section === 'profile' ? (
+            <ProfileView
+              canManageSSO={isOrgAdmin}
+              initialNotice={profileNotice}
+              initialError={profileError}
+              onProfileUpdated={(updatedName) => setUserName(updatedName)}
+              onOpenSSOConfig={
+                isOrgAdmin
+                  ? () => {
+                      setTeamTab('sso')
+                      navigate('team')
+                    }
+                  : undefined
+              }
+            />
+          ) : section === 'team' && isOrgAdmin ? (
+            <TeamView currentUserId={userId} currentUserRole={userRole} initialTab={teamTab} />
           ) : !activeProject ? (
             <div className="card" style={{ marginTop: 32 }}>
               <div className="empty" style={{ padding: '72px 24px' }}>
@@ -358,8 +520,10 @@ export default function App() {
               {section === 'access' && (
                 <TokensAuditView
                   project={activeProject}
-                  isOrgAdmin={userRole === 'admin'}
+                  isOrgAdmin={isOrgAdmin}
+                  isOrgOwner={isOrgOwner}
                   onProjectDeleted={async () => {
+                    syncURL('vault', null, true)
                     await loadWorkspace()
                     setSection('vault')
                   }}
@@ -369,37 +533,6 @@ export default function App() {
           )}
         </div>
       </main>
-
-      {showChangePw && (
-        <div className="dialog-overlay" onClick={() => setShowChangePw(false)}>
-          <div className="dialog" onClick={(e) => e.stopPropagation()}>
-            <div className="drawer-head">
-              <div className="drawer-title">Change password</div>
-              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowChangePw(false)}>
-                <X size={15} />
-              </button>
-            </div>
-            <form onSubmit={handleChangePassword}>
-              <div className="card-body form-stack">
-                {pwErr && <div className="alert err" style={{ marginBottom: 0 }}>{pwErr}</div>}
-                {pwMsg && <div className="alert ok" style={{ marginBottom: 0 }}>{pwMsg}</div>}
-                <div className="field">
-                  <label className="label">Current password</label>
-                  <input className="input" type="password" required autoFocus value={curPw} onChange={(e) => setCurPw(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label className="label">New password</label>
-                  <input className="input" type="password" required minLength={8} placeholder="At least 8 characters" value={newPw} onChange={(e) => setNewPw(e.target.value)} />
-                </div>
-              </div>
-              <div className="drawer-foot">
-                <button type="button" className="btn" onClick={() => setShowChangePw(false)}>Close</button>
-                <button type="submit" className="btn btn-primary">Update password</button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
 
       {showNewProj && (
         <div className="dialog-overlay" onClick={() => setShowNewProj(false)}>

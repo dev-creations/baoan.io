@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 
 	"github.com/dev-creations/baoan.io/internal/crypto"
@@ -10,10 +11,42 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// RoleSatisfies checks whether a project role meets the required privilege level (admin > editor > viewer).
+const orgRoleLockKey int64 = 749182364512099
+
+// StatusError carries an HTTP status code alongside a user-facing error message.
+type StatusError struct {
+	Code    int
+	Message string
+}
+
+func (e *StatusError) Error() string { return e.Message }
+
+// HTTPStatusForError returns the HTTP status code attached to err, or fallback if none.
+func HTTPStatusForError(err error, fallback int) int {
+	var se *StatusError
+	if errors.As(err, &se) && se.Code > 0 {
+		return se.Code
+	}
+	return fallback
+}
+
+// IsOrgOwner reports whether an organization role is owner.
+func IsOrgOwner(role string) bool {
+	return strings.EqualFold(strings.TrimSpace(role), "owner")
+}
+
+// IsOrgAdmin reports whether an organization role is owner or admin.
+func IsOrgAdmin(role string) bool {
+	r := strings.ToLower(strings.TrimSpace(role))
+	return r == "owner" || r == "admin"
+}
+
+// RoleSatisfies checks whether a project role meets the required privilege level (owner > admin > editor > viewer).
 func RoleSatisfies(actual, required string) bool {
 	rank := func(r string) int {
 		switch strings.ToLower(strings.TrimSpace(r)) {
+		case "owner":
+			return 4
 		case "admin":
 			return 3
 		case "editor":
@@ -30,7 +63,8 @@ func RoleSatisfies(actual, required string) bool {
 func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
 	rows, err := s.store.Pool.Query(ctx, `
 		SELECT id, email, name, role, oidc_sub, created_at
-		FROM users ORDER BY created_at ASC
+		FROM users
+		ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, created_at ASC
 	`)
 	if err != nil {
 		return nil, err
@@ -48,52 +82,95 @@ func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
 	return out, nil
 }
 
-func (s *Service) UpdateUserRole(ctx context.Context, userID, role string) error {
-	if role != "admin" && role != "member" {
-		return errors.New("role must be admin or member")
+func (s *Service) UpdateUserRole(ctx context.Context, userID, role, actingRole string) error {
+	role = strings.ToLower(strings.TrimSpace(role))
+	if role != "owner" && role != "admin" && role != "member" {
+		return &StatusError{Code: http.StatusBadRequest, Message: "role must be owner, admin, or member"}
 	}
-	if role == "member" {
-		var otherAdmins int
-		if err := s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin' AND id <> $1`, userID).Scan(&otherAdmins); err != nil {
-			return err
-		}
-		if otherAdmins == 0 {
-			return errors.New("cannot demote the last organization administrator")
-		}
-	}
-	tag, err := s.store.Pool.Exec(ctx, `UPDATE users SET role = $2, updated_at = NOW() WHERE id = $1`, userID, role)
+
+	tx, err := s.store.Pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
-		return errors.New("user not found")
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, orgRoleLockKey); err != nil {
+		return err
 	}
-	return nil
+
+	var currentRole string
+	err = tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1`, userID).Scan(&currentRole)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &StatusError{Code: http.StatusNotFound, Message: "user not found"}
+	}
+	if err != nil {
+		return err
+	}
+
+	if !IsOrgOwner(actingRole) {
+		if currentRole == "owner" || currentRole == "admin" || role == "owner" || role == "admin" {
+			return &StatusError{Code: http.StatusForbidden, Message: "only organization owners can manage owner or admin roles"}
+		}
+	}
+
+	if currentRole == "owner" && role != "owner" {
+		var otherOwners int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE role = 'owner' AND id <> $1`, userID).Scan(&otherOwners); err != nil {
+			return err
+		}
+		if otherOwners == 0 {
+			return &StatusError{Code: http.StatusBadRequest, Message: "cannot demote the last organization owner"}
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `UPDATE users SET role = $2, updated_at = NOW() WHERE id = $1`, userID, role); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
-func (s *Service) DeleteUser(ctx context.Context, targetUserID, actingUserID string) error {
+func (s *Service) DeleteUser(ctx context.Context, targetUserID, actingUserID, actingRole string) error {
 	if targetUserID == actingUserID {
-		return errors.New("you cannot delete your own account")
+		return &StatusError{Code: http.StatusBadRequest, Message: "you cannot delete your own account"}
 	}
+
+	tx, err := s.store.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, orgRoleLockKey); err != nil {
+		return err
+	}
+
 	var targetRole string
-	err := s.store.Pool.QueryRow(ctx, `SELECT role FROM users WHERE id = $1`, targetUserID).Scan(&targetRole)
+	err = tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1`, targetUserID).Scan(&targetRole)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errors.New("user not found")
+		return &StatusError{Code: http.StatusNotFound, Message: "user not found"}
 	}
 	if err != nil {
 		return err
 	}
-	if targetRole == "admin" {
-		var otherAdmins int
-		if err := s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin' AND id <> $1`, targetUserID).Scan(&otherAdmins); err != nil {
+
+	if !IsOrgOwner(actingRole) && (targetRole == "owner" || targetRole == "admin") {
+		return &StatusError{Code: http.StatusForbidden, Message: "only organization owners can delete owner or admin accounts"}
+	}
+
+	if targetRole == "owner" {
+		var otherOwners int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE role = 'owner' AND id <> $1`, targetUserID).Scan(&otherOwners); err != nil {
 			return err
 		}
-		if otherAdmins == 0 {
-			return errors.New("cannot delete the last organization administrator")
+		if otherOwners == 0 {
+			return &StatusError{Code: http.StatusBadRequest, Message: "cannot delete the last organization owner"}
 		}
 	}
-	_, err = s.store.Pool.Exec(ctx, `DELETE FROM users WHERE id = $1`, targetUserID)
-	return err
+
+	if _, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, targetUserID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }
 
 func (s *Service) ChangePassword(ctx context.Context, userID, currentPassword, newPassword, keepSessionToken string) error {
@@ -120,20 +197,92 @@ func (s *Service) ChangePassword(ctx context.Context, userID, currentPassword, n
 	return nil
 }
 
-// GetProjectRole resolves a user's effective role on a project. Global admins always hold "admin".
+// UserProfile represents the authenticated user's self-service profile view.
+type UserProfile struct {
+	ID                 string               `json:"id"`
+	Email              string               `json:"email"`
+	Name               string               `json:"name"`
+	Role               string               `json:"role"`
+	HasPassword        bool                 `json:"has_password"`
+	CreatedAt          string               `json:"created_at"`
+	Identities         []store.UserIdentity `json:"identities"`
+	AvailableProviders []PublicSSOProvider  `json:"available_providers"`
+}
+
+func (s *Service) GetUserProfile(ctx context.Context, userID string) (*UserProfile, error) {
+	var prof UserProfile
+	var createdAt store.User
+	err := s.store.Pool.QueryRow(ctx, `
+		SELECT id, email, name, role, (password_hash <> ''), created_at
+		FROM users WHERE id = $1
+	`, userID).Scan(&prof.ID, &prof.Email, &prof.Name, &prof.Role, &prof.HasPassword, &createdAt.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, &StatusError{Code: http.StatusNotFound, Message: "user not found"}
+	}
+	if err != nil {
+		return nil, err
+	}
+	prof.CreatedAt = createdAt.CreatedAt.Format("2006-01-02T15:04:05Z07:00")
+
+	identities, err := s.ListUserIdentities(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	prof.Identities = identities
+
+	providers, err := s.ListEnabledSSOProviders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	prof.AvailableProviders = providers
+	return &prof, nil
+}
+
+func (s *Service) UpdateUserProfile(ctx context.Context, userID, name string) (*store.User, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, &StatusError{Code: http.StatusBadRequest, Message: "name is required"}
+	}
+	if len(name) > 120 {
+		return nil, &StatusError{Code: http.StatusBadRequest, Message: "name must be 120 characters or fewer"}
+	}
+	var u store.User
+	err := s.store.Pool.QueryRow(ctx, `
+		UPDATE users SET name = $2, updated_at = NOW()
+		WHERE id = $1
+		RETURNING id, email, name, role, created_at
+	`, userID, name).Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, &StatusError{Code: http.StatusNotFound, Message: "user not found"}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+// GetProjectRole resolves a user's effective role on a project.
+// Organization owners hold break-glass "owner" access on all projects.
+// Organization admins hold at least "admin" on all projects, or "owner" if explicitly assigned as project owner.
 func (s *Service) GetProjectRole(ctx context.Context, projectID, userID, globalRole string) (string, error) {
-	if globalRole == "admin" {
-		return "admin", nil
+	if IsOrgOwner(globalRole) {
+		return "owner", nil
 	}
 	var role string
 	err := s.store.Pool.QueryRow(ctx, `
 		SELECT role FROM project_members WHERE project_id = $1 AND user_id = $2
 	`, projectID, userID).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if IsOrgAdmin(globalRole) {
+			return "admin", nil
+		}
 		return "", nil
 	}
 	if err != nil {
 		return "", err
+	}
+	if IsOrgAdmin(globalRole) && !RoleSatisfies(role, "admin") {
+		return "admin", nil
 	}
 	return role, nil
 }
@@ -144,7 +293,7 @@ func (s *Service) ListProjectMembers(ctx context.Context, projectID string) ([]s
 		FROM project_members pm
 		JOIN users u ON u.id = pm.user_id
 		WHERE pm.project_id = $1
-		ORDER BY pm.created_at ASC
+		ORDER BY CASE pm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'editor' THEN 2 ELSE 3 END, pm.created_at ASC
 	`, projectID)
 	if err != nil {
 		return nil, err
@@ -162,26 +311,66 @@ func (s *Service) ListProjectMembers(ctx context.Context, projectID string) ([]s
 	return out, nil
 }
 
-func (s *Service) UpsertProjectMember(ctx context.Context, projectID, emailOrUserID, role string) (*store.ProjectMember, error) {
+func (s *Service) UpsertProjectMember(ctx context.Context, projectID, emailOrUserID, role, actingProjectRole string) (*store.ProjectMember, error) {
 	role = strings.ToLower(strings.TrimSpace(role))
-	if role != "admin" && role != "editor" && role != "viewer" {
-		return nil, errors.New("project role must be admin, editor, or viewer")
+	if role != "owner" && role != "admin" && role != "editor" && role != "viewer" {
+		return nil, &StatusError{Code: http.StatusBadRequest, Message: "project role must be owner, admin, editor, or viewer"}
 	}
+	if role == "owner" && !strings.EqualFold(strings.TrimSpace(actingProjectRole), "owner") {
+		return nil, &StatusError{Code: http.StatusForbidden, Message: "only project owners can assign the owner role"}
+	}
+
+	tx, err := s.store.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, projectID); err != nil {
+		return nil, err
+	}
+
 	lookup := strings.ToLower(strings.TrimSpace(emailOrUserID))
 	var m store.ProjectMember
-	err := s.store.Pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		SELECT id, email, name, role FROM users WHERE id::text = $1 OR email = $1 LIMIT 1
 	`, lookup).Scan(&m.UserID, &m.Email, &m.Name, &m.GlobalRole)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, errors.New("user not found — create the user in Team first")
+		return nil, &StatusError{Code: http.StatusNotFound, Message: "user not found — create the user in Team first"}
 	}
 	if err != nil {
 		return nil, err
 	}
+
+	var existingRole string
+	err = tx.QueryRow(ctx, `
+		SELECT role FROM project_members WHERE project_id = $1 AND user_id = $2
+	`, projectID, m.UserID).Scan(&existingRole)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+
+	if existingRole == "owner" {
+		if !strings.EqualFold(strings.TrimSpace(actingProjectRole), "owner") {
+			return nil, &StatusError{Code: http.StatusForbidden, Message: "only project owners can modify an existing project owner"}
+		}
+		if role != "owner" {
+			var otherOwners int
+			if err := tx.QueryRow(ctx, `
+				SELECT COUNT(*) FROM project_members WHERE project_id = $1 AND role = 'owner' AND user_id <> $2
+			`, projectID, m.UserID).Scan(&otherOwners); err != nil {
+				return nil, err
+			}
+			if otherOwners == 0 {
+				return nil, &StatusError{Code: http.StatusBadRequest, Message: "cannot demote the last project owner — assign another owner first"}
+			}
+		}
+	}
+
 	m.ProjectID = projectID
 	m.Role = role
 
-	err = s.store.Pool.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO project_members(project_id, user_id, role)
 		VALUES($1, $2, $3)
 		ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role
@@ -190,10 +379,51 @@ func (s *Service) UpsertProjectMember(ctx context.Context, projectID, emailOrUse
 	if err != nil {
 		return nil, err
 	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
 	return &m, nil
 }
 
-func (s *Service) RemoveProjectMember(ctx context.Context, projectID, userID string) error {
-	_, err := s.store.Pool.Exec(ctx, `DELETE FROM project_members WHERE project_id = $1 AND user_id = $2`, projectID, userID)
-	return err
+func (s *Service) RemoveProjectMember(ctx context.Context, projectID, userID, actingProjectRole string) error {
+	tx, err := s.store.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, projectID); err != nil {
+		return err
+	}
+
+	var existingRole string
+	err = tx.QueryRow(ctx, `
+		SELECT role FROM project_members WHERE project_id = $1 AND user_id = $2
+	`, projectID, userID).Scan(&existingRole)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return tx.Commit(ctx)
+	}
+	if err != nil {
+		return err
+	}
+
+	if existingRole == "owner" {
+		if !strings.EqualFold(strings.TrimSpace(actingProjectRole), "owner") {
+			return &StatusError{Code: http.StatusForbidden, Message: "only project owners can remove a project owner"}
+		}
+		var otherOwners int
+		if err := tx.QueryRow(ctx, `
+			SELECT COUNT(*) FROM project_members WHERE project_id = $1 AND role = 'owner' AND user_id <> $2
+		`, projectID, userID).Scan(&otherOwners); err != nil {
+			return err
+		}
+		if otherOwners == 0 {
+			return &StatusError{Code: http.StatusBadRequest, Message: "cannot remove the last project owner — assign another owner first"}
+		}
+	}
+
+	if _, err := tx.Exec(ctx, `DELETE FROM project_members WHERE project_id = $1 AND user_id = $2`, projectID, userID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
 }

@@ -60,7 +60,7 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
-	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*", "admin")
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*", "owner")
 	if err != nil {
 		writeErr(w, code, err.Error())
 		return

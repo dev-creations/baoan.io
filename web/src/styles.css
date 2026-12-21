@@ -241,6 +241,8 @@ button {
   color: var(--text-secondary);
   font-weight: 500;
   text-align: left;
+  text-decoration: none;
+  cursor: pointer;
   transition: background-color 120ms ease, color 120ms ease;
 }
 
@@ -282,14 +284,48 @@ button {
 
 .sidebar-bottom {
   margin-top: auto;
-  padding-top: 12px;
+  padding-top: 10px;
   border-top: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding-left: 6px;
-  padding-right: 4px;
+  gap: 6px;
+}
+
+.sidebar-profile-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  text-decoration: none;
+  color: inherit;
+  transition: background-color 120ms ease;
+}
+
+.sidebar-profile-link:hover {
+  background: var(--bg-hover);
+}
+
+.sidebar-profile-link.active {
+  background: var(--bg-active);
+}
+
+.avatar-badge {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
 }
 
 .user-chip {
@@ -972,6 +1008,80 @@ tbody tr:hover td {
 .auth-sub {
   font-size: 13px;
   color: var(--text-secondary);
+}
+
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0 14px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.auth-divider::before,
+.auth-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--border-subtle);
+}
+
+.sso-auth-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sso-login-btn {
+  width: 100%;
+  height: 38px;
+  gap: 9px;
+}
+
+/* Connected SSO & Provider Lists */
+.sso-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.sso-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: wrap;
+}
+
+.sso-row:first-child {
+  padding-top: 2px;
+}
+
+.sso-row:last-child {
+  padding-bottom: 2px;
+  border-bottom: none;
+}
+
+.sso-row-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.sso-icon-box {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  display: grid;
+  place-items: center;
+  color: var(--text-primary);
+  flex-shrink: 0;
 }
 
 /* Step indicator inside drawers */

@@ -7,6 +7,42 @@ import (
 	"github.com/dev-creations/baoan.io/internal/auth"
 )
 
+func (s *Server) handleGetProfile(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only user sessions have a profile")
+		return
+	}
+	prof, err := s.auth.GetUserProfile(r.Context(), p.UserID)
+	if err != nil {
+		writeErr(w, auth.HTTPStatusForError(err, http.StatusInternalServerError), err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, prof)
+}
+
+func (s *Server) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
+	p := auth.FromContext(r.Context())
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only user sessions can update their profile")
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	u, err := s.auth.UpdateUserProfile(r.Context(), p.UserID, req.Name)
+	if err != nil {
+		writeErr(w, auth.HTTPStatusForError(err, http.StatusBadRequest), err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "user.profile.update", "user", p.UserID, nil, map[string]any{"name": u.Name}, p.IPAddress)
+	writeJSON(w, http.StatusOK, u)
+}
+
 func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	if p.Type != "user" {
@@ -19,6 +55,10 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if len(req.NewPassword) < 8 {
+		writeErr(w, http.StatusBadRequest, "new password must be at least 8 characters")
 		return
 	}
 	var keepToken string
@@ -38,8 +78,8 @@ func (s *Server) handleChangePassword(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
-	if p.Type != "user" || p.Role != "admin" {
-		writeErr(w, http.StatusForbidden, "organization admin role required")
+	if p.Type != "user" || !auth.IsOrgAdmin(p.Role) {
+		writeErr(w, http.StatusForbidden, "organization owner or admin role required")
 		return
 	}
 	users, err := s.auth.ListUsers(r.Context())
@@ -52,8 +92,8 @@ func (s *Server) handleListUsers(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
-	if p.Type != "user" || p.Role != "admin" {
-		writeErr(w, http.StatusForbidden, "organization admin role required")
+	if p.Type != "user" || !auth.IsOrgAdmin(p.Role) {
+		writeErr(w, http.StatusForbidden, "organization owner or admin role required")
 		return
 	}
 	var req struct {
@@ -70,7 +110,19 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "password must be at least 8 characters")
 		return
 	}
-	u, err := s.auth.CreateUser(r.Context(), req.Email, req.Name, req.Password, req.Role, nil)
+	role := strings.ToLower(strings.TrimSpace(req.Role))
+	if role == "" {
+		role = "member"
+	}
+	if role != "owner" && role != "admin" && role != "member" {
+		writeErr(w, http.StatusBadRequest, "role must be owner, admin, or member")
+		return
+	}
+	if !auth.IsOrgOwner(p.Role) && role != "member" {
+		writeErr(w, http.StatusForbidden, "only organization owners can assign admin or owner roles")
+		return
+	}
+	u, err := s.auth.CreateUser(r.Context(), req.Email, req.Name, req.Password, role, nil)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -81,8 +133,8 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
-	if p.Type != "user" || p.Role != "admin" {
-		writeErr(w, http.StatusForbidden, "organization admin role required")
+	if p.Type != "user" || !auth.IsOrgAdmin(p.Role) {
+		writeErr(w, http.StatusForbidden, "organization owner or admin role required")
 		return
 	}
 	var req struct {
@@ -93,23 +145,23 @@ func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	uid := r.PathValue("userId")
-	if err := s.auth.UpdateUserRole(r.Context(), uid, req.Role); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+	if err := s.auth.UpdateUserRole(r.Context(), uid, req.Role, p.Role); err != nil {
+		writeErr(w, auth.HTTPStatusForError(err, http.StatusBadRequest), err.Error())
 		return
 	}
-	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "user.role.update", "user", uid, nil, map[string]any{"role": req.Role}, p.IPAddress)
-	writeJSON(w, http.StatusOK, map[string]string{"role": req.Role})
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "user.role.update", "user", uid, nil, map[string]any{"role": strings.ToLower(strings.TrimSpace(req.Role))}, p.IPAddress)
+	writeJSON(w, http.StatusOK, map[string]string{"role": strings.ToLower(strings.TrimSpace(req.Role))})
 }
 
 func (s *Server) handleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
-	if p.Type != "user" || p.Role != "admin" {
-		writeErr(w, http.StatusForbidden, "organization admin role required")
+	if p.Type != "user" || !auth.IsOrgAdmin(p.Role) {
+		writeErr(w, http.StatusForbidden, "organization owner or admin role required")
 		return
 	}
 	uid := r.PathValue("userId")
-	if err := s.auth.DeleteUser(r.Context(), uid, p.UserID); err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+	if err := s.auth.DeleteUser(r.Context(), uid, p.UserID, p.Role); err != nil {
+		writeErr(w, auth.HTTPStatusForError(err, http.StatusBadRequest), err.Error())
 		return
 	}
 	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "user.delete", "user", uid, nil, nil, p.IPAddress)
@@ -157,9 +209,9 @@ func (s *Server) handleUpsertProjectMember(w http.ResponseWriter, r *http.Reques
 	if target == "" {
 		target = strings.TrimSpace(req.Email)
 	}
-	m, err := s.auth.UpsertProjectMember(r.Context(), proj.ID, target, req.Role)
+	m, err := s.auth.UpsertProjectMember(r.Context(), proj.ID, target, req.Role, proj.ProjectRole)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, err.Error())
+		writeErr(w, auth.HTTPStatusForError(err, http.StatusBadRequest), err.Error())
 		return
 	}
 	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "project.member.upsert", "project_member", m.UserID, &proj.ID, map[string]any{"email": m.Email, "role": m.Role}, p.IPAddress)
@@ -177,8 +229,8 @@ func (s *Server) handleRemoveProjectMember(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	uid := r.PathValue("userId")
-	if err := s.auth.RemoveProjectMember(r.Context(), proj.ID, uid); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+	if err := s.auth.RemoveProjectMember(r.Context(), proj.ID, uid, proj.ProjectRole); err != nil {
+		writeErr(w, auth.HTTPStatusForError(err, http.StatusInternalServerError), err.Error())
 		return
 	}
 	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "project.member.remove", "project_member", uid, &proj.ID, nil, p.IPAddress)

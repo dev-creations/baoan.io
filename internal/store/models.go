@@ -32,13 +32,37 @@ type Project struct {
 	FindingCount int           `json:"open_finding_count,omitempty"`
 }
 
+type UserIdentity struct {
+	ID               string    `json:"id"`
+	UserID           string    `json:"user_id"`
+	Provider         string    `json:"provider"`
+	ProviderSubject  string    `json:"-"`
+	ProviderEmail    string    `json:"provider_email"`
+	ProviderUsername string    `json:"provider_username"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+type SSOProviderConfig struct {
+	Provider              string    `json:"provider"`
+	DisplayName           string    `json:"display_name"`
+	Enabled               bool      `json:"enabled"`
+	IssuerURL             string    `json:"issuer_url"`
+	ClientID              string    `json:"client_id"`
+	EncryptedClientSecret []byte    `json:"-"`
+	SecretNonce           []byte    `json:"-"`
+	HasClientSecret       bool      `json:"has_client_secret"`
+	Source                string    `json:"source"` // "env" | "database" | "unconfigured"
+	CallbackURL           string    `json:"callback_url,omitempty"`
+	UpdatedAt             time.Time `json:"updated_at,omitempty"`
+}
+
 type ProjectMember struct {
 	ProjectID  string    `json:"project_id"`
 	UserID     string    `json:"user_id"`
 	Email      string    `json:"email"`
 	Name       string    `json:"name"`
 	GlobalRole string    `json:"global_role"`
-	Role       string    `json:"role"` // admin | editor | viewer
+	Role       string    `json:"role"` // owner | admin | editor | viewer
 	CreatedAt  time.Time `json:"created_at"`
 }
 

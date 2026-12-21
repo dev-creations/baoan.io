@@ -24,15 +24,18 @@ export function VaultView({ project, onRefreshProjects }: Props) {
   const [folder, setFolder] = useState('/')
   const [desc, setDesc] = useState('')
   const [comment, setComment] = useState('')
+  const [editorErr, setEditorErr] = useState('')
 
   // Import drawer
   const [showImport, setShowImport] = useState(false)
   const [importFormat, setImportFormat] = useState('auto')
   const [importContent, setImportContent] = useState('')
+  const [importErr, setImportErr] = useState('')
 
   // Add env dialog
   const [showAddEnv, setShowAddEnv] = useState(false)
   const [newEnvName, setNewEnvName] = useState('')
+  const [envErr, setEnvErr] = useState('')
 
   // Versions drawer
   const [versionSecret, setVersionSecret] = useState<SecretItem | null>(null)
@@ -68,6 +71,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
     setFolder('/')
     setDesc('')
     setComment('')
+    setEditorErr('')
     setShowEditor(true)
   }
 
@@ -78,12 +82,13 @@ export function VaultView({ project, onRefreshProjects }: Props) {
     setFolder(s.folder_path)
     setDesc(s.description)
     setComment('')
+    setEditorErr('')
     setShowEditor(true)
   }
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
-    setError('')
+    setEditorErr('')
     try {
       await api.upsertSecret(project.id, {
         env: envSlug,
@@ -97,7 +102,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
       await loadSecrets()
       onRefreshProjects()
     } catch (err) {
-      setError((err as Error).message)
+      setEditorErr((err as Error).message)
     }
   }
 
@@ -123,7 +128,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
 
   const handleImport = async (e: React.FormEvent) => {
     e.preventDefault()
-    setError('')
+    setImportErr('')
     try {
       await api.importSecrets(project.id, {
         env: envSlug,
@@ -136,17 +141,22 @@ export function VaultView({ project, onRefreshProjects }: Props) {
       await loadSecrets()
       onRefreshProjects()
     } catch (err) {
-      setError((err as Error).message)
+      setImportErr((err as Error).message)
     }
   }
 
   const handleCreateEnv = async (e: React.FormEvent) => {
     e.preventDefault()
-    const created = await api.createEnvironment(project.id, { name: newEnvName })
-    setNewEnvName('')
-    setShowAddEnv(false)
-    onRefreshProjects()
-    setEnvSlug(created.slug)
+    setEnvErr('')
+    try {
+      const created = await api.createEnvironment(project.id, { name: newEnvName })
+      setNewEnvName('')
+      setShowAddEnv(false)
+      onRefreshProjects()
+      setEnvSlug(created.slug)
+    } catch (err) {
+      setEnvErr((err as Error).message)
+    }
   }
 
   const activeEnv = project.environments?.find((e) => e.slug === envSlug)
@@ -165,7 +175,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
           <p className="page-desc">Manage environment variables and credentials for {project.name}.</p>
         </div>
         <div className="row">
-          <button className="btn" onClick={() => setShowImport(true)}>
+          <button className="btn" onClick={() => { setImportErr(''); setShowImport(true) }}>
             <Upload size={14} /> Import
           </button>
           <a
@@ -190,7 +200,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
               {e.name}
             </button>
           ))}
-          <button className="seg-tab" title="Add environment" onClick={() => setShowAddEnv(true)}>
+          <button className="seg-tab" title="Add environment" onClick={() => { setEnvErr(''); setShowAddEnv(true) }}>
             <Plus size={13} />
           </button>
         </div>
@@ -224,7 +234,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
               </p>
               {!search && (
                 <div className="row" style={{ marginTop: 6 }}>
-                  <button className="btn" onClick={() => setShowImport(true)}>Import file</button>
+                  <button className="btn" onClick={() => { setImportErr(''); setShowImport(true) }}>Import file</button>
                   <button className="btn btn-primary" onClick={openNew}><Plus size={14} /> Add secret</button>
                 </div>
               )}
@@ -314,6 +324,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
             </div>
             <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleSave}>
               <div className="drawer-body form-stack">
+                {editorErr && <div className="alert err" style={{ marginBottom: 0 }}>{editorErr}</div>}
                 <div className="field">
                   <label className="label">Key</label>
                   <input
@@ -372,6 +383,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
             </div>
             <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleImport}>
               <div className="drawer-body form-stack">
+                {importErr && <div className="alert err" style={{ marginBottom: 0 }}>{importErr}</div>}
                 <div className="field">
                   <label className="label">Format</label>
                   <select className="select-clean" value={importFormat} onChange={(e) => setImportFormat(e.target.value)}>
@@ -446,6 +458,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
             </div>
             <form onSubmit={handleCreateEnv}>
               <div className="card-body form-stack">
+                {envErr && <div className="alert err" style={{ marginBottom: 0 }}>{envErr}</div>}
                 <div className="field">
                   <label className="label">Name</label>
                   <input className="input" required autoFocus placeholder="e.g. Preview" value={newEnvName} onChange={(e) => setNewEnvName(e.target.value)} />
