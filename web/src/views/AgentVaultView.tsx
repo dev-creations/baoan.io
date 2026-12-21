@@ -207,7 +207,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
     <div>
       <div className="page-head">
         <div>
-          <h1 className="page-title">Agent Vault</h1>
+          <h1 className="page-title" data-testid="agent-heading">Agent Vault</h1>
           <p className="page-desc">
             Inject credentials on the wire for AI agents and automated workloads without exposing raw secrets.
           </p>
@@ -217,12 +217,12 @@ export function AgentVaultView({ project, proxyPort }: Props) {
             <Download size={14} /> Proxy CA
           </a>
           {canEdit && (
-            <button className="btn" onClick={() => setShowTest(true)}>
+            <button data-testid="agent-test-proxy-btn" className="btn" onClick={() => setShowTest(true)}>
               <Play size={14} /> Test proxy
             </button>
           )}
           {canAdmin && (
-            <button className="btn btn-primary" onClick={openPolicyDrawer}>
+            <button data-testid="agent-new-policy-btn" className="btn btn-primary" onClick={openPolicyDrawer}>
               <Plus size={14} /> New policy
             </button>
           )}
@@ -256,13 +256,13 @@ export function AgentVaultView({ project, proxyPort }: Props) {
       )}
 
       <div className="seg-tabs">
-        <button className={`seg-tab ${tab === 'policies' ? 'active' : ''}`} onClick={() => setTab('policies')}>
+        <button data-testid="agent-tab-policies" className={`seg-tab ${tab === 'policies' ? 'active' : ''}`} onClick={() => setTab('policies')}>
           Access policies <span className="tab-count">{bundles.length}</span>
         </button>
-        <button className={`seg-tab ${tab === 'sessions' ? 'active' : ''}`} onClick={() => setTab('sessions')}>
+        <button data-testid="agent-tab-sessions" className={`seg-tab ${tab === 'sessions' ? 'active' : ''}`} onClick={() => setTab('sessions')}>
           Sessions <span className="tab-count">{sessions.length}</span>
         </button>
-        <button className={`seg-tab ${tab === 'activity' ? 'active' : ''}`} onClick={() => setTab('activity')}>
+        <button data-testid="agent-tab-activity" className={`seg-tab ${tab === 'activity' ? 'active' : ''}`} onClick={() => setTab('activity')}>
           Activity <span className="tab-count">{events.length}</span>
         </button>
       </div>

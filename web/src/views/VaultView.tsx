@@ -271,17 +271,17 @@ export function VaultView({ project, onRefreshProjects }: Props) {
     <div>
       <div className="page-head">
         <div>
-          <h1 className="page-title">Secrets</h1>
+          <h1 className="page-title" data-testid="vault-heading">Secrets</h1>
           <p className="page-desc">Manage environment variables and credentials for {project.name}.</p>
         </div>
         <div className="row">
           {(project.environments?.length || 0) >= 2 && (
-            <button className="btn" onClick={openCompare}>
+            <button data-testid="vault-compare-btn" className="btn" onClick={openCompare}>
               <GitCompare size={14} /> Compare envs
             </button>
           )}
           {canEdit && (
-            <button className="btn" onClick={() => { setImportErr(''); setShowImport(true) }}>
+            <button data-testid="vault-import-btn" className="btn" onClick={() => { setImportErr(''); setShowImport(true) }}>
               <Upload size={14} /> Import
             </button>
           )}
@@ -293,7 +293,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
             <Download size={14} /> Export
           </a>
           {canEdit && (
-            <button className="btn btn-primary" onClick={openNew}>
+            <button data-testid="vault-add-secret-btn" className="btn btn-primary" onClick={openNew}>
               <Plus size={14} /> Add secret
             </button>
           )}
@@ -446,6 +446,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                 <div className="field">
                   <label className="label">Key</label>
                   <input
+                    data-testid="secret-key-input"
                     className="input mono"
                     required
                     autoFocus={!editingKey}
@@ -462,13 +463,14 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                       <span className="hint" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
                         <Sparkles size={11} /> Generate:
                       </span>
-                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => setVal(generateSecretValue('hex'))}>Hex 32B</button>
+                      <button type="button" data-testid="secret-gen-hex-btn" className="btn btn-sm btn-ghost" onClick={() => setVal(generateSecretValue('hex'))}>Hex 32B</button>
                       <button type="button" className="btn btn-sm btn-ghost" onClick={() => setVal(generateSecretValue('base64url'))}>Base64</button>
                       <button type="button" className="btn btn-sm btn-ghost" onClick={() => setVal(generateSecretValue('token'))}>Token</button>
                       <button type="button" className="btn btn-sm btn-ghost" onClick={() => setVal(generateSecretValue('password'))}>Password</button>
                     </div>
                   </div>
                   <textarea
+                    data-testid="secret-value-input"
                     className="textarea"
                     rows={4}
                     required
@@ -495,7 +497,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
               </div>
               <div className="drawer-foot">
                 <button type="button" className="btn" onClick={() => setShowEditor(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Save secret</button>
+                <button type="submit" data-testid="secret-save-btn" className="btn btn-primary">Save secret</button>
               </div>
             </form>
           </div>
@@ -622,6 +624,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                 <div className="field">
                   <label className="label">Paste contents</label>
                   <textarea
+                    data-testid="vault-import-content"
                     className="textarea"
                     rows={12}
                     required
@@ -633,7 +636,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
               </div>
               <div className="drawer-foot">
                 <button type="button" className="btn" onClick={() => setShowImport(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Import secrets</button>
+                <button type="submit" data-testid="vault-import-submit" className="btn btn-primary">Import secrets</button>
               </div>
             </form>
           </div>

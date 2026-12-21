@@ -289,7 +289,7 @@ export function ProfileView({
     <div style={{ maxWidth: 780 }}>
       <div className="page-head">
         <div>
-          <h1 className="page-title">Profile</h1>
+          <h1 className="page-title" data-testid="profile-heading">Profile</h1>
           <p className="page-desc">
             Manage your account details, connected SSO login providers, two-factor authentication, active sessions, and password.
           </p>
