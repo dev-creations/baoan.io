@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.9.1](https://github.com/dev-creations/baoan.io/compare/v0.9.0...v0.9.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **radar:** fix scanner /tmp permissions and clarify private repo token and webhook setup ([f1da404](https://github.com/dev-creations/baoan.io/commit/f1da4046a843751faf310496a61c9ffecb3e8fbd))
+* **sync:** support organization-wide Coolify team tokens and per-environment targets ([1cc4cb6](https://github.com/dev-creations/baoan.io/commit/1cc4cb6036a684c3195150bdc4a86ff0d5cb4041))
+
 ## [0.9.0](https://github.com/dev-creations/baoan.io/compare/v0.8.0...v0.9.0) (2026-12-21)
 
 
