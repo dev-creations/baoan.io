@@ -81,6 +81,7 @@ Use our copy-paste deployment recipes to get running in minutes:
 | `BAOAN_MASTER_KEY_FILE` | — | Alternative path to a file containing the root key |
 | `BAOAN_DATA_DIR` | `./data` | Directory for Agent Vault CA files and local data |
 | `BAOAN_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS (strongly recommended in production) |
+| `BAOAN_DISABLE_LOCAL_REGISTRATION` | `false` | Set `true` to disable local password registration (initial setup & invite acceptance) so new accounts must register via an SSO provider |
 | `BAOAN_ALLOWED_ORIGINS` | *(empty)* | Optional comma-separated list of allowed CORS origins (default: same-origin only) |
 | `BAOAN_TRUSTED_PROXIES` | *(empty)* | Optional comma-separated reverse proxy IPs/CIDRs trusted to supply `X-Forwarded-For` |
 | `BAOAN_PUBLIC_URL` | *(inferred)* | Optional external base URL (e.g. `https://secrets.example.com`) used for SSO callbacks, invite/reset links, and email alert links |
@@ -194,8 +195,9 @@ SSO providers can be configured in two ways:
 | Custom OIDC | `https://secrets.example.com/api/v1/auth/sso/oidc/callback` | `openid`, `email`, `profile` |
 
 ### Account Linking & Provisioning
-- Enabled providers automatically appear on the sign-in screen and under every user's **Profile** (`/profile`), where users can connect or disconnect SSO providers and manage their local password.
-- The first account created on an empty database receives the organization **Owner** role; subsequent SSO logins are provisioned as **Member** (requiring a verified email from the identity provider) and can be assigned to projects under **Access & Audit → Members**.
+- Enabled providers automatically appear on the **initial owner setup screen**, the sign-in screen, invite links, and under every user's **Profile** (`/profile`), where users can connect or disconnect SSO providers and manage their local password.
+- The first account created on an empty database (including via Google, GitHub, GitLab, or Custom OIDC SSO) receives the organization **Owner** role; subsequent SSO logins are provisioned as **Member** (requiring a verified email from the identity provider) and can be assigned to projects under **Access & Audit → Members**.
+- Set `BAOAN_DISABLE_LOCAL_REGISTRATION=true` to require SSO for initial owner setup and invitation acceptance (blocking `POST /api/v1/auth/setup` and password-based `POST /api/v1/auth/invite/{token}/accept` with HTTP `403`).
 - Users cannot disconnect their last remaining sign-in method without first setting a local password or connecting another SSO provider.
 
 ---

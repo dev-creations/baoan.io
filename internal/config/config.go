@@ -22,6 +22,7 @@ type Config struct {
 	AdminEmail                string
 	AdminPassword             string
 	CookieSecure              bool
+	DisableLocalRegistration  bool
 	AgentAllowPrivateUpstream bool
 	SyncAllowPrivateUpstream  bool
 	AllowedOrigins            []string
@@ -83,6 +84,7 @@ func Load() (*Config, error) {
 		AdminEmail:                strings.TrimSpace(os.Getenv("BAOAN_ADMIN_EMAIL")),
 		AdminPassword:             os.Getenv("BAOAN_ADMIN_PASSWORD"),
 		CookieSecure:              getEnvBool("BAOAN_COOKIE_SECURE", false),
+		DisableLocalRegistration:  getEnvBool("BAOAN_DISABLE_LOCAL_REGISTRATION", false),
 		AgentAllowPrivateUpstream: getEnvBool("BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM", false),
 		SyncAllowPrivateUpstream:  getEnvBool("BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM", false),
 		AllowedOrigins:            parseCSV(os.Getenv("BAOAN_ALLOWED_ORIGINS")),

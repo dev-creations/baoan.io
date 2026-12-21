@@ -109,6 +109,7 @@ openssl rand -hex 32
 | `BAOAN_SANDBOX_SIDECAR_TOKEN` | Your 2nd generated hex key from Step 1 | Must match `baoan-scanner` |
 | `BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM` | `false` | Keeps SSRF protection active |
 | `BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM` | `false` | Set `true` only if Coolify's API or sync targets live on a private LAN/Docker IP |
+| `BAOAN_DISABLE_LOCAL_REGISTRATION` | `false` *(optional)* | Set `true` (alongside e.g. `BAOAN_GOOGLE_CLIENT_ID` / `BAOAN_GOOGLE_CLIENT_SECRET`) to require SSO for initial owner setup and invite acceptance |
 
 7. Click **Deploy** and verify in logs:
    - `Radar repo scan sandbox configured driver=sidecar`

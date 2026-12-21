@@ -139,3 +139,21 @@ func TestAccessControlAndBodyLimits(t *testing.T) {
 		t.Fatal("expected OIDC state cookie to be cleared on callback")
 	}
 }
+
+func TestDisableLocalRegistrationBlocksSetupAndInvite(t *testing.T) {
+	srv := &Server{cfg: &config.Config{DisableLocalRegistration: true}}
+
+	setupReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/setup", strings.NewReader(`{"email":"owner@example.com","name":"Owner","password":"Password123!"}`))
+	setupRec := httptest.NewRecorder()
+	srv.handleSetup(setupRec, setupReq)
+	if setupRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on setup when DisableLocalRegistration=true, got %d: %s", setupRec.Code, setupRec.Body.String())
+	}
+
+	inviteReq := httptest.NewRequest(http.MethodPost, "/api/v1/auth/invite/bn_inv_test", strings.NewReader(`{"name":"Invitee","password":"Password123!"}`))
+	inviteRec := httptest.NewRecorder()
+	srv.handleAcceptInvite(inviteRec, inviteReq)
+	if inviteRec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 on invite password accept when DisableLocalRegistration=true, got %d: %s", inviteRec.Code, inviteRec.Body.String())
+	}
+}

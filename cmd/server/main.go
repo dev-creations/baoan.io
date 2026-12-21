@@ -74,6 +74,11 @@ func main() {
 		slog.Error("failed to bootstrap admin user", "err", err)
 		os.Exit(1)
 	}
+	if cfg.DisableLocalRegistration {
+		if provs, err := authSvc.ListEnabledSSOProviders(ctx); err == nil && len(provs) == 0 {
+			slog.Warn("BAOAN_DISABLE_LOCAL_REGISTRATION=true but no SSO provider is enabled — configure Google, GitHub, GitLab, or OIDC so users can register")
+		}
+	}
 
 	vaultSvc := vault.NewService(st, cipher)
 	syncSvc := bsync.NewService(st, cipher, vaultSvc, cfg.DataDir, cfg.SyncAllowPrivateUpstream)

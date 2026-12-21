@@ -307,15 +307,20 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"needs_setup":   needsSetup,
-		"authenticated": authErr == nil,
-		"oidc_enabled":  len(providers) > 0,
-		"sso_providers": providers,
-		"smtp_enabled":  s.mailer != nil && s.mailer.IsEnabled(r.Context()),
+		"needs_setup":                 needsSetup,
+		"authenticated":               authErr == nil,
+		"oidc_enabled":                len(providers) > 0,
+		"sso_providers":               providers,
+		"smtp_enabled":                s.mailer != nil && s.mailer.IsEnabled(r.Context()),
+		"local_registration_disabled": s.cfg != nil && s.cfg.DisableLocalRegistration,
 	})
 }
 
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
+	if s.cfg != nil && s.cfg.DisableLocalRegistration {
+		writeErr(w, http.StatusForbidden, "local registration without SSO is disabled — sign in with a configured SSO provider")
+		return
+	}
 	var req struct {
 		Email    string `json:"email"`
 		Name     string `json:"name"`
