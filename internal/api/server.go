@@ -66,6 +66,9 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("GET /api/v1/auth/status", s.handleAuthStatus)
 	s.mux.HandleFunc("POST /api/v1/auth/setup", s.authRateLimiter.Middleware(s.handleSetup))
 	s.mux.HandleFunc("POST /api/v1/auth/login", s.authRateLimiter.Middleware(s.handleLogin))
+	s.mux.HandleFunc("POST /api/v1/auth/login/totp", s.authRateLimiter.Middleware(s.handleLoginTOTP))
+	s.mux.HandleFunc("GET /api/v1/auth/invite/{token}", s.authRateLimiter.Middleware(s.handleGetInvitePublic))
+	s.mux.HandleFunc("POST /api/v1/auth/invite/{token}/accept", s.authRateLimiter.Middleware(s.handleAcceptInvite))
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /api/v1/auth/oidc/login", s.handleOIDCLogin)
 	s.mux.HandleFunc("GET /api/v1/auth/oidc/callback", s.handleOIDCCallback)
@@ -85,6 +88,13 @@ func (s *Server) routes() {
 	authed.HandleFunc("GET /api/v1/auth/profile", s.handleGetProfile)
 	authed.HandleFunc("PATCH /api/v1/auth/profile", s.handleUpdateProfile)
 	authed.HandleFunc("POST /api/v1/auth/change-password", s.handleChangePassword)
+	authed.HandleFunc("POST /api/v1/auth/totp/setup", s.handleBeginTOTPSetup)
+	authed.HandleFunc("POST /api/v1/auth/totp/enable", s.handleEnableTOTP)
+	authed.HandleFunc("POST /api/v1/auth/totp/disable", s.handleDisableTOTP)
+	authed.HandleFunc("POST /api/v1/auth/totp/recovery-codes", s.handleRegenerateRecoveryCodes)
+	authed.HandleFunc("GET /api/v1/auth/sessions", s.handleListSessions)
+	authed.HandleFunc("DELETE /api/v1/auth/sessions", s.handleRevokeOtherSessions)
+	authed.HandleFunc("DELETE /api/v1/auth/sessions/{sessionId}", s.handleRevokeSession)
 	authed.HandleFunc("GET /api/v1/auth/sso/{provider}/link", s.handleSSOLink)
 	authed.HandleFunc("DELETE /api/v1/auth/identities/{provider}", s.handleUnlinkSSOIdentity)
 	authed.HandleFunc("GET /api/v1/sso/providers", s.handleListSSOProviders)
@@ -93,23 +103,29 @@ func (s *Server) routes() {
 	authed.HandleFunc("GET /api/v1/overview", s.handleOverview)
 	authed.HandleFunc("GET /api/v1/audit", s.handleListAuditLogs)
 
-	// Organization Users (Account & Team Management)
+	// Organization Users & Invites (Account & Team Management)
 	authed.HandleFunc("GET /api/v1/users", s.handleListUsers)
 	authed.HandleFunc("POST /api/v1/users", s.handleCreateUser)
 	authed.HandleFunc("PATCH /api/v1/users/{userId}", s.handleUpdateUser)
 	authed.HandleFunc("DELETE /api/v1/users/{userId}", s.handleDeleteUser)
+	authed.HandleFunc("GET /api/v1/invites", s.handleListInvites)
+	authed.HandleFunc("POST /api/v1/invites", s.handleCreateInvite)
+	authed.HandleFunc("DELETE /api/v1/invites/{inviteId}", s.handleRevokeInvite)
 
 	// Projects, Environments & Project Members (RBAC)
 	authed.HandleFunc("GET /api/v1/projects", s.handleListProjects)
 	authed.HandleFunc("POST /api/v1/projects", s.handleCreateProject)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}", s.handleGetProject)
+	authed.HandleFunc("PATCH /api/v1/projects/{projectId}", s.handleUpdateProject)
 	authed.HandleFunc("DELETE /api/v1/projects/{projectId}", s.handleDeleteProject)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/environments", s.handleCreateEnvironment)
+	authed.HandleFunc("PATCH /api/v1/projects/{projectId}/environments/{envId}", s.handleUpdateEnvironment)
+	authed.HandleFunc("DELETE /api/v1/projects/{projectId}/environments/{envId}", s.handleDeleteEnvironment)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/members", s.handleListProjectMembers)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/members", s.handleUpsertProjectMember)
 	authed.HandleFunc("DELETE /api/v1/projects/{projectId}/members/{userId}", s.handleRemoveProjectMember)
 
-	// Secrets (CRUD, Versions, Rollback, Bulk Import/Export)
+	// Secrets (CRUD, Versions, Rollback, Bulk Import/Export, Cross-Env Copy)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/secrets", s.handleListSecrets)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/secrets", s.handleUpsertSecret)
 	authed.HandleFunc("DELETE /api/v1/projects/{projectId}/secrets/{secretId}", s.handleDeleteSecret)
@@ -117,6 +133,7 @@ func (s *Server) routes() {
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/secrets/{secretId}/rollback", s.handleRollbackSecret)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/secrets/import", s.handleImportSecrets)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/secrets/export", s.handleExportSecrets)
+	authed.HandleFunc("POST /api/v1/projects/{projectId}/secrets/copy", s.handleCopySecrets)
 
 	// Service Tokens
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/tokens", s.handleListServiceTokens)
@@ -127,9 +144,11 @@ func (s *Server) routes() {
 	authed.HandleFunc("GET /api/v1/sync/providers", s.handleListSyncProviders)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/sync/connections", s.handleListSyncConnections)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/sync/connections", s.handleCreateSyncConnection)
+	authed.HandleFunc("PATCH /api/v1/projects/{projectId}/sync/connections/{connId}", s.handleUpdateSyncConnection)
 	authed.HandleFunc("DELETE /api/v1/projects/{projectId}/sync/connections/{connId}", s.handleDeleteSyncConnection)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/syncs", s.handleListSyncs)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/syncs", s.handleCreateSync)
+	authed.HandleFunc("PATCH /api/v1/projects/{projectId}/syncs/{syncId}", s.handleUpdateSync)
 	authed.HandleFunc("DELETE /api/v1/projects/{projectId}/syncs/{syncId}", s.handleDeleteSync)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/syncs/{syncId}/diff", s.handleDiffSync)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/syncs/{syncId}/run", s.handleRunSync)
@@ -138,6 +157,7 @@ func (s *Server) routes() {
 	// Agent Vault (Phase 2)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/agent/bundles", s.handleListAgentBundles)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/agent/bundles", s.handleCreateAgentBundle)
+	authed.HandleFunc("PATCH /api/v1/projects/{projectId}/agent/bundles/{bundleId}", s.handleUpdateAgentBundle)
 	authed.HandleFunc("DELETE /api/v1/projects/{projectId}/agent/bundles/{bundleId}", s.handleDeleteAgentBundle)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/agent/sessions", s.handleListAgentSessions)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/agent/sessions", s.handleCreateAgentSession)
@@ -148,6 +168,7 @@ func (s *Server) routes() {
 	// Radar Secret Scanning (Phase 3)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/radar/sources", s.handleListRadarSources)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/radar/sources", s.handleCreateRadarSource)
+	authed.HandleFunc("PATCH /api/v1/projects/{projectId}/radar/sources/{sourceId}", s.handleUpdateRadarSource)
 	authed.HandleFunc("DELETE /api/v1/projects/{projectId}/radar/sources/{sourceId}", s.handleDeleteRadarSource)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/radar/sources/{sourceId}/scan", s.handleTriggerSourceScan)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/radar/rules", s.handleListRadarRules)
@@ -298,7 +319,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	tok, exp, err := s.auth.CreateSession(r.Context(), u.ID)
+	tok, exp, err := s.auth.CreateSessionWithMeta(r.Context(), u.ID, s.auth.ClientIP(r), r.UserAgent())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
@@ -322,7 +343,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusUnauthorized, err.Error())
 		return
 	}
-	tok, exp, err := s.auth.CreateSession(r.Context(), u.ID)
+	if u.TOTPEnabled {
+		challenge, err := s.auth.SignMFAChallenge(u.ID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "failed to create MFA challenge")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"mfa_required":    true,
+			"challenge_token": challenge,
+		})
+		return
+	}
+	tok, exp, err := s.auth.CreateSessionWithMeta(r.Context(), u.ID, s.auth.ClientIP(r), r.UserAgent())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

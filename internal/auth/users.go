@@ -199,23 +199,25 @@ func (s *Service) ChangePassword(ctx context.Context, userID, currentPassword, n
 
 // UserProfile represents the authenticated user's self-service profile view.
 type UserProfile struct {
-	ID                 string               `json:"id"`
-	Email              string               `json:"email"`
-	Name               string               `json:"name"`
-	Role               string               `json:"role"`
-	HasPassword        bool                 `json:"has_password"`
-	CreatedAt          string               `json:"created_at"`
-	Identities         []store.UserIdentity `json:"identities"`
-	AvailableProviders []PublicSSOProvider  `json:"available_providers"`
+	ID                     string               `json:"id"`
+	Email                  string               `json:"email"`
+	Name                   string               `json:"name"`
+	Role                   string               `json:"role"`
+	HasPassword            bool                 `json:"has_password"`
+	TOTPEnabled            bool                 `json:"totp_enabled"`
+	RecoveryCodesRemaining int                  `json:"recovery_codes_remaining"`
+	CreatedAt              string               `json:"created_at"`
+	Identities             []store.UserIdentity `json:"identities"`
+	AvailableProviders     []PublicSSOProvider  `json:"available_providers"`
 }
 
 func (s *Service) GetUserProfile(ctx context.Context, userID string) (*UserProfile, error) {
 	var prof UserProfile
 	var createdAt store.User
 	err := s.store.Pool.QueryRow(ctx, `
-		SELECT id, email, name, role, (password_hash <> ''), created_at
+		SELECT id, email, name, role, (password_hash <> ''), totp_enabled, created_at
 		FROM users WHERE id = $1
-	`, userID).Scan(&prof.ID, &prof.Email, &prof.Name, &prof.Role, &prof.HasPassword, &createdAt.CreatedAt)
+	`, userID).Scan(&prof.ID, &prof.Email, &prof.Name, &prof.Role, &prof.HasPassword, &prof.TOTPEnabled, &createdAt.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, &StatusError{Code: http.StatusNotFound, Message: "user not found"}
 	}
@@ -223,6 +225,9 @@ func (s *Service) GetUserProfile(ctx context.Context, userID string) (*UserProfi
 		return nil, err
 	}
 	prof.CreatedAt = createdAt.CreatedAt.Format("2006-01-02T15:04:05Z07:00")
+	if prof.TOTPEnabled {
+		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM user_recovery_codes WHERE user_id = $1 AND used_at IS NULL`, userID).Scan(&prof.RecoveryCodesRemaining)
+	}
 
 	identities, err := s.ListUserIdentities(ctx, userID)
 	if err != nil {
@@ -236,6 +241,49 @@ func (s *Service) GetUserProfile(ctx context.Context, userID string) (*UserProfi
 	}
 	prof.AvailableProviders = providers
 	return &prof, nil
+}
+
+func (s *Service) ListUserSessions(ctx context.Context, userID, currentSessionID string) ([]store.UserSession, error) {
+	rows, err := s.store.Pool.Query(ctx, `
+		SELECT id, ip_address, user_agent, created_at, last_seen_at, expires_at
+		FROM sessions
+		WHERE user_id = $1 AND expires_at > NOW()
+		ORDER BY last_seen_at DESC, created_at DESC
+	`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []store.UserSession{}
+	for rows.Next() {
+		var sess store.UserSession
+		if err := rows.Scan(&sess.ID, &sess.IPAddress, &sess.UserAgent, &sess.CreatedAt, &sess.LastSeenAt, &sess.ExpiresAt); err != nil {
+			return nil, err
+		}
+		sess.Current = sess.ID == currentSessionID
+		out = append(out, sess)
+	}
+	return out, nil
+}
+
+func (s *Service) RevokeUserSession(ctx context.Context, userID, sessionID string) error {
+	tag, err := s.store.Pool.Exec(ctx, `DELETE FROM sessions WHERE id = $1 AND user_id = $2`, sessionID, userID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return &StatusError{Code: http.StatusNotFound, Message: "session not found"}
+	}
+	return nil
+}
+
+func (s *Service) RevokeOtherUserSessions(ctx context.Context, userID, currentSessionID string) (int64, error) {
+	tag, err := s.store.Pool.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, userID, currentSessionID)
+	if err != nil {
+		return 0, err
+	}
+	return tag.RowsAffected(), nil
 }
 
 func (s *Service) UpdateUserProfile(ctx context.Context, userID, name string) (*store.User, error) {

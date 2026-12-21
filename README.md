@@ -4,11 +4,11 @@ Self-hosted open-source secret management, secret syncing, AI agent credential p
 
 ## Features
 
-- **Secret Management:** Projects, environments, folders, AES-256-GCM envelope encryption, version history with rollback, and `.env` / JSON / YAML import and export.
-- **Secret Syncs:** Automatic and on-demand delivery with diff previews and run history to **Coolify**, GitHub Actions, Cloudflare Workers, Vercel, Kubernetes, HTTP webhooks (HMAC-SHA256), and local/volume files.
+- **Secret Management:** Projects, environments (create/rename/delete), folders, AES-256-GCM envelope encryption (with atomic master-key rotation), version history with rollback, secret generator, cross-environment compare & copy, and `.env` / JSON / YAML import and export.
+- **Secret Syncs:** Automatic and on-demand delivery with diff previews, inline editing, and run history to **Coolify**, GitHub Actions, Cloudflare Workers, Vercel, Kubernetes, HTTP webhooks (HMAC-SHA256), and local/volume files.
 - **Agent Vault:** HTTP/HTTPS and MCP credential proxy (`:8443`) that injects secrets onto pinned hosts and paths on the wire, filters MCP `tools/call` invocations, blocks SSRF targets, and redacts reflected secrets from responses.
-- **Secret Scanning:** Built-in and custom regex/entropy rules across signed GitHub/GitLab webhooks, repository clones, inline snippets, and CI/local CLI scans.
-- **Access Control & Audit:** Local accounts, user profiles, organization team management (`owner`, `admin`, `member`), project-level RBAC (`owner`, `admin`, `editor`, `viewer`), built-in Google / GitHub / GitLab / Custom OIDC SSO with account linking, scoped service tokens, and append-only audit logs.
+- **Secret Scanning:** Built-in and custom regex/entropy rules across signed GitHub/GitLab webhooks, public & private repository clones (encrypted access tokens), inline snippets, and CI/local CLI scans.
+- **Access Control & Audit:** Local accounts with TOTP 2FA & recovery codes, active session management, one-time team invite links, user profiles, organization & project RBAC (`owner`, `admin`, `editor`, `viewer`), built-in Google / GitHub / GitLab / Custom OIDC SSO with account linking, scoped service tokens, and append-only audit logs.
 
 ## Quick Start
 

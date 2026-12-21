@@ -105,6 +105,43 @@ func (s *Service) ListBundles(ctx context.Context, projectID string) ([]store.Ag
 	return out, nil
 }
 
+func (s *Service) UpdateBundle(ctx context.Context, projectID, bundleID, envID, folderPath, name, description, defaultAction string, rules []store.AgentInjectionRule, mcp store.MCPPolicy) (*store.AgentBundle, error) {
+	if strings.TrimSpace(name) == "" {
+		return nil, errors.New("bundle name is required")
+	}
+	if defaultAction != "deny" && defaultAction != "passthrough" {
+		defaultAction = "deny"
+	}
+	if folderPath != "*" {
+		folderPath = vault.NormalizeFolder(folderPath)
+	}
+	if rules == nil {
+		rules = []store.AgentInjectionRule{}
+	}
+	rulesB, _ := json.Marshal(rules)
+	mcpB, _ := json.Marshal(mcp)
+
+	var b store.AgentBundle
+	err := s.store.Pool.QueryRow(ctx, `
+		UPDATE agent_bundles
+		SET environment_id = $3, folder_path = $4, name = $5, description = $6,
+		    default_action = $7, rules = $8, mcp_policy = $9, updated_at = NOW()
+		WHERE id = $1 AND project_id = $2
+		RETURNING id, project_id, environment_id, folder_path, name, description, default_action, created_at, updated_at
+	`, bundleID, projectID, envID, folderPath, strings.TrimSpace(name), strings.TrimSpace(description), defaultAction, rulesB, mcpB).Scan(
+		&b.ID, &b.ProjectID, &b.EnvironmentID, &b.FolderPath, &b.Name, &b.Description, &b.DefaultAction, &b.CreatedAt, &b.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errors.New("agent policy bundle not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	b.Rules = rules
+	b.MCPPolicy = mcp
+	return &b, nil
+}
+
 func (s *Service) DeleteBundle(ctx context.Context, projectID, bundleID string) error {
 	_, err := s.store.Pool.Exec(ctx, `DELETE FROM agent_bundles WHERE id = $1 AND project_id = $2`, bundleID, projectID)
 	return err

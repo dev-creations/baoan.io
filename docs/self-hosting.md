@@ -148,6 +148,26 @@ To back up Baoan cleanly, you need three things:
 
 Database schema migrations run automatically on startup when upgrading Baoan to a newer version.
 
+### Rotating `BAOAN_MASTER_KEY`
+
+Because Baoan uses envelope encryption, rotating `BAOAN_MASTER_KEY` re-wraps all project Data Encryption Keys (DEKs), encrypted sync connections, Radar webhook secrets & repository tokens, SSO client secrets, and user TOTP secrets inside a single atomic PostgreSQL transaction — without modifying individual secret versions:
+
+```bash
+# 1. Stop running Baoan server instances so no writes occur during rotation
+docker compose stop baoan
+
+# 2. Generate a new 32-byte root key
+NEW_KEY=$(openssl rand -hex 32)
+
+# 3. Run atomic rotation (keeps BAOAN_MASTER_KEY as old key, rotates to BAOAN_NEW_MASTER_KEY)
+docker compose run --rm -e BAOAN_NEW_MASTER_KEY="$NEW_KEY" baoan --rotate-master-key
+
+# 4. Update BAOAN_MASTER_KEY in your .env / secret store to $NEW_KEY and restart
+docker compose up -d baoan
+```
+
+If any record fails decryption with the current key, the transaction rolls back cleanly and no data is modified.
+
 ---
 
 ## 8. Configuring Single Sign-On (Google, GitHub, GitLab & Custom OIDC)

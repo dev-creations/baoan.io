@@ -24,6 +24,8 @@ const ResultPrefix = "BAOAN_SCAN_RESULT_JSON:"
 type ScanRequest struct {
 	RepoURL      string            `json:"repo_url"`
 	Branch       string            `json:"branch"`
+	Provider     string            `json:"provider,omitempty"`
+	AccessToken  string            `json:"access_token,omitempty"`
 	CustomRules  []store.RadarRule `json:"custom_rules,omitempty"`
 	AllowPrivate bool              `json:"allow_private,omitempty"`
 }
@@ -41,7 +43,11 @@ type SubprocessRunner struct {
 }
 
 func (r *SubprocessRunner) ScanRemoteRepo(ctx context.Context, repoURL, branch string, customRules []store.RadarRule) ([]radar.Match, error) {
-	return radar.NewEngine(customRules).ScanRemoteRepo(ctx, repoURL, branch, r.AllowPrivate)
+	return r.ScanRemoteRepoWithAuth(ctx, repoURL, branch, "", "", customRules)
+}
+
+func (r *SubprocessRunner) ScanRemoteRepoWithAuth(ctx context.Context, repoURL, branch, provider, accessToken string, customRules []store.RadarRule) ([]radar.Match, error) {
+	return radar.NewEngine(customRules).ScanRemoteRepoWithAuth(ctx, repoURL, branch, provider, accessToken, r.AllowPrivate)
 }
 
 // NewRepoScanner selects the Radar sandbox driver configured via BAOAN_SANDBOX_DRIVER:

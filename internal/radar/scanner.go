@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -204,8 +205,16 @@ func (e *Engine) ScanGitHistory(ctx context.Context, repoDir string, maxCommits 
 // ScanRemoteRepo shallow-clones a validated HTTP(S) Git repository into an isolated temp dir
 // with stripped environment variables and disabled symlinks/hooks/LFS/submodules, then scans it.
 func (e *Engine) ScanRemoteRepo(ctx context.Context, repoURL, branch string, allowPrivate bool) ([]Match, error) {
+	return e.ScanRemoteRepoWithAuth(ctx, repoURL, branch, "", "", allowPrivate)
+}
+
+// ScanRemoteRepoWithAuth clones and scans a public or private HTTP(S) Git repository.
+// When accessToken is provided, credentials are passed exclusively via GIT_CONFIG_* environment
+// variables (never CLI arguments or on-disk .git/config) and scrubbed from any error output.
+func (e *Engine) ScanRemoteRepoWithAuth(ctx context.Context, repoURL, branch, provider, accessToken string, allowPrivate bool) ([]Match, error) {
 	repoURL = strings.TrimSpace(repoURL)
 	branch = strings.TrimSpace(branch)
+	accessToken = strings.TrimSpace(accessToken)
 	if repoURL == "" {
 		return nil, errors.New("repo_url is required")
 	}
@@ -252,9 +261,30 @@ func (e *Engine) ScanRemoteRepo(ctx context.Context, repoURL, branch string, all
 	args = append(args, "--", repoURL, tmpDir)
 
 	cmd := exec.CommandContext(cloneCtx, "git", args...)
-	cmd.Env = sanitizedGitEnv(emptyHome)
+	env := sanitizedGitEnv(emptyHome)
+	var basicCred string
+	if accessToken != "" {
+		user := "oauth2"
+		if strings.EqualFold(strings.TrimSpace(provider), "github") {
+			user = "x-access-token"
+		}
+		basicCred = base64.StdEncoding.EncodeToString([]byte(user + ":" + accessToken))
+		env = append(env,
+			"GIT_CONFIG_COUNT=1",
+			"GIT_CONFIG_KEY_0=http.extraheader",
+			"GIT_CONFIG_VALUE_0=Authorization: Basic "+basicCred,
+		)
+	}
+	cmd.Env = env
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return nil, &gitError{msg: RedactURLCredentials(strings.TrimSpace(string(out))), err: err}
+		msg := RedactURLCredentials(strings.TrimSpace(string(out)))
+		if accessToken != "" {
+			msg = strings.ReplaceAll(msg, accessToken, "[REDACTED]")
+		}
+		if basicCred != "" {
+			msg = strings.ReplaceAll(msg, basicCred, "[REDACTED]")
+		}
+		return nil, &gitError{msg: msg, err: err}
 	}
 
 	dirMatches, _, err := e.ScanDirectory(tmpDir)

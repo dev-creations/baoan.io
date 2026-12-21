@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Check, CheckCircle2, Copy, EyeOff, Plus, Radar, RefreshCw, SearchCode, Trash2, X } from 'lucide-react'
+import { Check, CheckCircle2, Copy, EyeOff, Lock, Pencil, Plus, Radar, RefreshCw, SearchCode, Trash2, X } from 'lucide-react'
 import { api, Project, RadarFinding, RadarRule, RadarSource } from '../api'
 
 interface Props {
@@ -7,7 +7,13 @@ interface Props {
   onRefreshOverview: () => void
 }
 
+const ROLE_RANK: Record<string, number> = { viewer: 1, editor: 2, admin: 3, owner: 4 }
+
 export function RadarView({ project, onRefreshOverview }: Props) {
+  const rank = ROLE_RANK[(project.project_role || '').toLowerCase()] || 0
+  const canEdit = rank >= 2
+  const canAdmin = rank >= 3
+
   const [tab, setTab] = useState<'findings' | 'sources' | 'scanner' | 'rules'>('findings')
   const [findings, setFindings] = useState<RadarFinding[]>([])
   const [sources, setSources] = useState<RadarSource[]>([])
@@ -23,12 +29,15 @@ export function RadarView({ project, onRefreshOverview }: Props) {
   const [scanPersist, setScanPersist] = useState(true)
   const [scanMatches, setScanMatches] = useState<RadarFinding[] | null>(null)
 
-  // Connect repo drawer
+  // Connect / Edit repo drawer
   const [showSource, setShowSource] = useState(false)
+  const [editingSource, setEditingSource] = useState<RadarSource | null>(null)
   const [srcName, setSrcName] = useState('')
   const [srcProvider, setSrcProvider] = useState('github')
   const [srcRepoURL, setSrcRepoURL] = useState('')
   const [srcBranch, setSrcBranch] = useState('main')
+  const [srcToken, setSrcToken] = useState('')
+  const [clearToken, setClearToken] = useState(false)
   const [sourceErr, setSourceErr] = useState('')
   const [createdWebhook, setCreatedWebhook] = useState<{ path: string; secret: string } | null>(null)
 
@@ -61,6 +70,30 @@ export function RadarView({ project, onRefreshOverview }: Props) {
     loadAll()
   }, [project.id, statusFilter])
 
+  const openConnectSource = () => {
+    setEditingSource(null)
+    setSrcName('')
+    setSrcProvider('github')
+    setSrcRepoURL('')
+    setSrcBranch('main')
+    setSrcToken('')
+    setClearToken(false)
+    setSourceErr('')
+    setShowSource(true)
+  }
+
+  const openEditSource = (s: RadarSource) => {
+    setEditingSource(s)
+    setSrcName(s.name)
+    setSrcProvider(s.provider)
+    setSrcRepoURL(s.repo_url || '')
+    setSrcBranch(s.branch || 'main')
+    setSrcToken('')
+    setClearToken(false)
+    setSourceErr('')
+    setShowSource(true)
+  }
+
   const handleQuickScan = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
@@ -79,21 +112,32 @@ export function RadarView({ project, onRefreshOverview }: Props) {
     }
   }
 
-  const handleCreateSource = async (e: React.FormEvent) => {
+  const handleSaveSource = async (e: React.FormEvent) => {
     e.preventDefault()
     setSourceErr('')
     try {
-      const res = await api.createRadarSource(project.id, {
-        name: srcName,
-        provider: srcProvider,
-        repo_url: srcRepoURL,
-        branch: srcBranch,
-      })
-      setCreatedWebhook({ path: res.webhook_path, secret: res.webhook_secret })
-      setShowSource(false)
-      setSrcName('')
-      setSrcRepoURL('')
-      setTab('sources')
+      if (editingSource) {
+        await api.updateRadarSource(project.id, editingSource.id, {
+          name: srcName,
+          repo_url: srcRepoURL,
+          branch: srcBranch,
+          access_token: srcToken || undefined,
+          clear_access_token: clearToken,
+        })
+        setShowSource(false)
+        setNotice(`Repository "${srcName}" updated.`)
+      } else {
+        const res = await api.createRadarSource(project.id, {
+          name: srcName,
+          provider: srcProvider,
+          repo_url: srcRepoURL,
+          branch: srcBranch,
+          access_token: srcToken || undefined,
+        })
+        setCreatedWebhook({ path: res.webhook_path, secret: res.webhook_secret })
+        setShowSource(false)
+        setTab('sources')
+      }
       await loadAll()
     } catch (err) {
       setSourceErr((err as Error).message)
@@ -128,16 +172,18 @@ export function RadarView({ project, onRefreshOverview }: Props) {
       <div className="page-head">
         <div>
           <h1 className="page-title">Secret Scanning</h1>
-          <p className="page-desc">Monitor repositories and code snippets for exposed credentials.</p>
+          <p className="page-desc">Monitor public or private repositories and code snippets for exposed credentials.</p>
         </div>
-        <div className="row">
-          <button className="btn" onClick={() => { setRuleErr(''); setShowRule(true) }}>
-            <Plus size={14} /> Custom rule
-          </button>
-          <button className="btn btn-primary" onClick={() => { setSourceErr(''); setShowSource(true) }}>
-            <Plus size={14} /> Connect repository
-          </button>
-        </div>
+        {canAdmin && (
+          <div className="row">
+            <button className="btn" onClick={() => { setRuleErr(''); setShowRule(true) }}>
+              <Plus size={14} /> Custom rule
+            </button>
+            <button className="btn btn-primary" onClick={openConnectSource}>
+              <Plus size={14} /> Connect repository
+            </button>
+          </div>
+        )}
       </div>
 
       {error && <div className="alert err">{error}</div>}
@@ -174,9 +220,11 @@ export function RadarView({ project, onRefreshOverview }: Props) {
         <button className={`seg-tab ${tab === 'sources' ? 'active' : ''}`} onClick={() => setTab('sources')}>
           Repositories <span className="tab-count">{sources.length}</span>
         </button>
-        <button className={`seg-tab ${tab === 'scanner' ? 'active' : ''}`} onClick={() => setTab('scanner')}>
-          Scan snippet
-        </button>
+        {canEdit && (
+          <button className={`seg-tab ${tab === 'scanner' ? 'active' : ''}`} onClick={() => setTab('scanner')}>
+            Scan snippet
+          </button>
+        )}
         <button className={`seg-tab ${tab === 'rules' ? 'active' : ''}`} onClick={() => setTab('rules')}>
           Rules <span className="tab-count">{rules.length}</span>
         </button>
@@ -210,7 +258,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
             ) : (
               <table>
                 <thead>
-                  <tr><th>Severity</th><th>Rule</th><th>Location</th><th>Preview</th><th>Status</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
+                  <tr><th>Severity</th><th>Rule</th><th>Location</th><th>Preview</th><th>Status</th>{canEdit && <th style={{ textAlign: 'right' }}>Actions</th>}</tr>
                 </thead>
                 <tbody>
                   {findings.map((f) => (
@@ -230,34 +278,36 @@ export function RadarView({ project, onRefreshOverview }: Props) {
                           {f.status}
                         </span>
                       </td>
-                      <td>
-                        <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
-                          {f.status !== 'resolved' && (
-                            <button
-                              className="btn btn-sm"
-                              onClick={async () => {
-                                await api.updateRadarFinding(project.id, f.id, 'resolved')
-                                await loadAll()
-                                onRefreshOverview()
-                              }}
-                            >
-                              <CheckCircle2 size={12} /> Resolve
-                            </button>
-                          )}
-                          {f.status !== 'ignored' && (
-                            <button
-                              className="btn btn-ghost btn-sm"
-                              onClick={async () => {
-                                await api.updateRadarFinding(project.id, f.id, 'ignored')
-                                await loadAll()
-                                onRefreshOverview()
-                              }}
-                            >
-                              <EyeOff size={12} /> Ignore
-                            </button>
-                          )}
-                        </div>
-                      </td>
+                      {canEdit && (
+                        <td>
+                          <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
+                            {f.status !== 'resolved' && (
+                              <button
+                                className="btn btn-sm"
+                                onClick={async () => {
+                                  await api.updateRadarFinding(project.id, f.id, 'resolved')
+                                  await loadAll()
+                                  onRefreshOverview()
+                                }}
+                              >
+                                <CheckCircle2 size={12} /> Resolve
+                              </button>
+                            )}
+                            {f.status !== 'ignored' && (
+                              <button
+                                className="btn btn-ghost btn-sm"
+                                onClick={async () => {
+                                  await api.updateRadarFinding(project.id, f.id, 'ignored')
+                                  await loadAll()
+                                  onRefreshOverview()
+                                }}
+                              >
+                                <EyeOff size={12} /> Ignore
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -274,52 +324,76 @@ export function RadarView({ project, onRefreshOverview }: Props) {
               <div className="empty">
                 <div className="empty-icon"><Radar size={18} /></div>
                 <div className="empty-title">No repositories connected</div>
-                <p className="empty-desc">Connect a Git repository to scan commits on demand or automatically via webhooks.</p>
-                <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={() => { setSourceErr(''); setShowSource(true) }}>
-                  <Plus size={14} /> Connect repository
-                </button>
+                <p className="empty-desc">Connect a public or private Git repository to scan commits on demand or automatically via webhooks.</p>
+                {canAdmin && (
+                  <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={openConnectSource}>
+                    <Plus size={14} /> Connect repository
+                  </button>
+                )}
               </div>
             ) : (
               <table>
-                <thead><tr><th>Name</th><th>Provider</th><th>Repository</th><th>Last scan</th><th style={{ textAlign: 'right' }}>Actions</th></tr></thead>
+                <thead><tr><th>Name</th><th>Provider</th><th>Repository</th><th>Last scan</th>{(canEdit || canAdmin) && <th style={{ textAlign: 'right' }}>Actions</th>}</tr></thead>
                 <tbody>
                   {sources.map((s) => (
                     <tr key={s.id}>
-                      <td style={{ fontWeight: 500 }}>{s.name}</td>
+                      <td>
+                        <div className="row" style={{ gap: 6 }}>
+                          <span style={{ fontWeight: 500 }}>{s.name}</span>
+                          {s.has_access_token && (
+                            <span className="tag" title="Authenticated with encrypted access token">
+                              <Lock size={10} /> Private
+                            </span>
+                          )}
+                        </div>
+                      </td>
                       <td><span className="tag">{s.provider}</span></td>
                       <td className="mono hint">{s.repo_url || 'Webhook only'} ({s.branch})</td>
                       <td className="hint">{s.last_scanned_at ? new Date(s.last_scanned_at).toLocaleString() : 'Never'}</td>
-                      <td>
-                        <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
-                          {s.repo_url && (
-                            <button
-                              className="btn btn-sm"
-                              onClick={async () => {
-                                setNotice('Scanning repository…')
-                                try {
-                                  const res = await api.scanRadarSource(project.id, s.id)
-                                  setNotice(`Scan finished: ${res.findings_count} finding(s).`)
-                                  await loadAll()
-                                  onRefreshOverview()
-                                } catch (e) {
-                                  setError((e as Error).message)
-                                }
-                              }}
-                            >
-                              <RefreshCw size={12} /> Scan
-                            </button>
-                          )}
-                          <button
-                            className="btn btn-ghost btn-icon-sm"
-                            onClick={async () => {
-                              await api.deleteRadarSource(project.id, s.id)
-                              await loadAll()
-                            }}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </td>
+                      {(canEdit || canAdmin) && (
+                        <td>
+                          <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
+                            {canEdit && s.repo_url && (
+                              <button
+                                className="btn btn-sm"
+                                onClick={async () => {
+                                  setError('')
+                                  setNotice('Scanning repository…')
+                                  try {
+                                    const res = await api.scanRadarSource(project.id, s.id)
+                                    setNotice(`Scan finished: ${res.findings_count} finding(s).`)
+                                    await loadAll()
+                                    onRefreshOverview()
+                                  } catch (e) {
+                                    setNotice('')
+                                    setError((e as Error).message)
+                                  }
+                                }}
+                              >
+                                <RefreshCw size={12} /> Scan
+                              </button>
+                            )}
+                            {canAdmin && (
+                              <>
+                                <button className="btn btn-ghost btn-icon-sm" title="Edit repository" onClick={() => openEditSource(s)}>
+                                  <Pencil size={14} />
+                                </button>
+                                <button
+                                  className="btn btn-ghost btn-icon-sm"
+                                  title="Delete repository"
+                                  onClick={async () => {
+                                    if (!confirm(`Disconnect repository "${s.name}"?`)) return
+                                    await api.deleteRadarSource(project.id, s.id)
+                                    await loadAll()
+                                  }}
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -329,7 +403,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
         </div>
       )}
 
-      {tab === 'scanner' && (
+      {tab === 'scanner' && canEdit && (
         <div className="card">
           <form className="card-body form-stack" onSubmit={handleQuickScan}>
             <div className="form-grid-2">
@@ -371,7 +445,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
         <div className="card">
           <div className="table-scroll">
             <table>
-              <thead><tr><th>Rule</th><th>Severity</th><th>Entropy</th><th>Source</th><th></th></tr></thead>
+              <thead><tr><th>Rule</th><th>Severity</th><th>Entropy</th><th>Source</th>{canAdmin && <th></th>}</tr></thead>
               <tbody>
                 {rules.map((r) => (
                   <tr key={r.id || r.rule_id}>
@@ -382,19 +456,21 @@ export function RadarView({ project, onRefreshOverview }: Props) {
                     <td><span className={`tag ${sevTone(r.severity)}`}>{r.severity}</span></td>
                     <td className="mono hint">{r.entropy_threshold > 0 ? `≥ ${r.entropy_threshold}` : '—'}</td>
                     <td className="hint">{r.builtin ? 'Built-in' : 'Custom'}</td>
-                    <td style={{ textAlign: 'right' }}>
-                      {!r.builtin && r.id && (
-                        <button
-                          className="btn btn-ghost btn-icon-sm"
-                          onClick={async () => {
-                            await api.deleteRadarRule(project.id, r.id!)
-                            await loadAll()
-                          }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      )}
-                    </td>
+                    {canAdmin && (
+                      <td style={{ textAlign: 'right' }}>
+                        {!r.builtin && r.id && (
+                          <button
+                            className="btn btn-ghost btn-icon-sm"
+                            onClick={async () => {
+                              await api.deleteRadarRule(project.id, r.id!)
+                              await loadAll()
+                            }}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
@@ -403,15 +479,15 @@ export function RadarView({ project, onRefreshOverview }: Props) {
         </div>
       )}
 
-      {/* Connect Repository Drawer */}
+      {/* Connect / Edit Repository Drawer */}
       {showSource && (
         <div className="overlay" onClick={() => setShowSource(false)}>
           <div className="drawer" onClick={(e) => e.stopPropagation()}>
             <div className="drawer-head">
-              <div className="drawer-title">Connect repository</div>
+              <div className="drawer-title">{editingSource ? `Edit ${editingSource.name}` : 'Connect repository'}</div>
               <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowSource(false)}><X size={16} /></button>
             </div>
-            <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleCreateSource}>
+            <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleSaveSource}>
               <div className="drawer-body form-stack">
                 {sourceErr && <div className="alert err" style={{ marginBottom: 0 }}>{sourceErr}</div>}
                 <div className="field">
@@ -421,7 +497,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
                 <div className="form-grid-2">
                   <div className="field">
                     <label className="label">Provider</label>
-                    <select className="select-clean" value={srcProvider} onChange={(e) => setSrcProvider(e.target.value)}>
+                    <select className="select-clean" disabled={!!editingSource} value={srcProvider} onChange={(e) => setSrcProvider(e.target.value)}>
                       <option value="github">GitHub</option>
                       <option value="gitlab">GitLab</option>
                       <option value="git_url">Generic Git</option>
@@ -437,10 +513,36 @@ export function RadarView({ project, onRefreshOverview }: Props) {
                   <input className="input mono" placeholder="https://github.com/org/repo.git" value={srcRepoURL} onChange={(e) => { setSrcRepoURL(e.target.value); if (sourceErr) setSourceErr('') }} />
                   <span className="hint">Use an https:// or http:// clone URL (SSH git@ URLs are not supported).</span>
                 </div>
+                <div className="field">
+                  <label className="label">
+                    Access token <span className="hint">(optional, for private repositories)</span>
+                  </label>
+                  <input
+                    className="input mono"
+                    type="password"
+                    disabled={clearToken}
+                    placeholder={
+                      editingSource?.has_access_token
+                        ? 'Leave blank to keep stored token'
+                        : 'ghp_... / glpat-... (read-only repo scope)'
+                    }
+                    value={srcToken}
+                    onChange={(e) => setSrcToken(e.target.value)}
+                  />
+                  <span className="hint">
+                    Encrypted at rest with AES-256-GCM and passed only via ephemeral Git auth headers during scans.
+                  </span>
+                  {editingSource?.has_access_token && (
+                    <label className="checkbox-row" style={{ marginTop: 4 }}>
+                      <input type="checkbox" checked={clearToken} onChange={(e) => setClearToken(e.target.checked)} />
+                      Remove stored access token (switch to public clone)
+                    </label>
+                  )}
+                </div>
               </div>
               <div className="drawer-foot">
                 <button type="button" className="btn" onClick={() => setShowSource(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Connect</button>
+                <button type="submit" className="btn btn-primary">{editingSource ? 'Save changes' : 'Connect'}</button>
               </div>
             </form>
           </div>

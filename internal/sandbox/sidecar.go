@@ -50,6 +50,10 @@ func NewSidecarRunner(baseURL, token string, allowPrivate bool) (*SidecarRunner,
 }
 
 func (r *SidecarRunner) ScanRemoteRepo(ctx context.Context, repoURL, branch string, customRules []store.RadarRule) ([]radar.Match, error) {
+	return r.ScanRemoteRepoWithAuth(ctx, repoURL, branch, "", "", customRules)
+}
+
+func (r *SidecarRunner) ScanRemoteRepoWithAuth(ctx context.Context, repoURL, branch, provider, accessToken string, customRules []store.RadarRule) ([]radar.Match, error) {
 	// Validate target before even dispatching to the sidecar
 	if err := radar.ValidateBranch(branch); err != nil {
 		return nil, err
@@ -61,6 +65,8 @@ func (r *SidecarRunner) ScanRemoteRepo(ctx context.Context, repoURL, branch stri
 	payload := ScanRequest{
 		RepoURL:      repoURL,
 		Branch:       branch,
+		Provider:     provider,
+		AccessToken:  accessToken,
 		CustomRules:  customRules,
 		AllowPrivate: r.AllowPrivate,
 	}
@@ -154,7 +160,7 @@ func NewSidecarHandler(sharedToken string, maxConcurrent int, allowPrivateOverri
 			allowPrivate = *allowPrivateOverride
 		}
 
-		matches, err := radar.NewEngine(req.CustomRules).ScanRemoteRepo(r.Context(), req.RepoURL, req.Branch, allowPrivate)
+		matches, err := radar.NewEngine(req.CustomRules).ScanRemoteRepoWithAuth(r.Context(), req.RepoURL, req.Branch, req.Provider, req.AccessToken, allowPrivate)
 		if err != nil {
 			w.WriteHeader(http.StatusBadGateway)
 			_ = json.NewEncoder(w).Encode(ScanResult{Error: err.Error()})

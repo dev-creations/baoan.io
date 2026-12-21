@@ -12,7 +12,29 @@ type User struct {
 	PasswordHash string    `json:"-"`
 	Role         string    `json:"role"`
 	OIDCSub      *string   `json:"-"`
+	TOTPEnabled  bool      `json:"totp_enabled,omitempty"`
 	CreatedAt    time.Time `json:"created_at"`
+}
+
+type UserInvite struct {
+	ID         string     `json:"id"`
+	Email      string     `json:"email"`
+	Name       string     `json:"name"`
+	Role       string     `json:"role"`
+	InvitedBy  *string    `json:"invited_by,omitempty"`
+	ExpiresAt  time.Time  `json:"expires_at"`
+	AcceptedAt *time.Time `json:"accepted_at,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+}
+
+type UserSession struct {
+	ID         string    `json:"id"`
+	IPAddress  string    `json:"ip_address"`
+	UserAgent  string    `json:"user_agent"`
+	Current    bool      `json:"current"`
+	CreatedAt  time.Time `json:"created_at"`
+	LastSeenAt time.Time `json:"last_seen_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
 }
 
 type Project struct {
@@ -237,15 +259,16 @@ type AgentAuditEvent struct {
 
 // Radar models
 type RadarSource struct {
-	ID            string     `json:"id"`
-	ProjectID     string     `json:"project_id"`
-	Name          string     `json:"name"`
-	Provider      string     `json:"provider"`
-	RepoURL       string     `json:"repo_url"`
-	Branch        string     `json:"branch"`
-	Enabled       bool       `json:"enabled"`
-	LastScannedAt *time.Time `json:"last_scanned_at,omitempty"`
-	CreatedAt     time.Time  `json:"created_at"`
+	ID             string     `json:"id"`
+	ProjectID      string     `json:"project_id"`
+	Name           string     `json:"name"`
+	Provider       string     `json:"provider"`
+	RepoURL        string     `json:"repo_url"`
+	Branch         string     `json:"branch"`
+	HasAccessToken bool       `json:"has_access_token"`
+	Enabled        bool       `json:"enabled"`
+	LastScannedAt  *time.Time `json:"last_scanned_at,omitempty"`
+	CreatedAt      time.Time  `json:"created_at"`
 }
 
 type RadarRule struct {

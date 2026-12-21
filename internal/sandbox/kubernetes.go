@@ -112,6 +112,19 @@ func (r *KubernetesRunner) BuildScanJobManifest(jobName string, req ScanRequest)
 		allowPrivStr = "true"
 	}
 
+	envVars := []map[string]any{
+		{"name": "BAOAN_SCAN_REPO_URL", "value": req.RepoURL},
+		{"name": "BAOAN_SCAN_BRANCH", "value": req.Branch},
+		{"name": "BAOAN_SCAN_RULES_JSON", "value": string(rulesJSON)},
+		{"name": "BAOAN_SCAN_ALLOW_PRIVATE", "value": allowPrivStr},
+	}
+	if strings.TrimSpace(req.Provider) != "" {
+		envVars = append(envVars, map[string]any{"name": "BAOAN_SCAN_PROVIDER", "value": strings.TrimSpace(req.Provider)})
+	}
+	if strings.TrimSpace(req.AccessToken) != "" {
+		envVars = append(envVars, map[string]any{"name": "BAOAN_SCAN_ACCESS_TOKEN", "value": strings.TrimSpace(req.AccessToken)})
+	}
+
 	podSpec := map[string]any{
 		"restartPolicy":                "Never",
 		"automountServiceAccountToken": false,
@@ -127,12 +140,7 @@ func (r *KubernetesRunner) BuildScanJobManifest(jobName string, req ScanRequest)
 				"image":           r.cfg.Image,
 				"imagePullPolicy": "IfNotPresent",
 				"command":         []string{"/usr/local/bin/baoan-scanner", "--oneshot"},
-				"env": []map[string]any{
-					{"name": "BAOAN_SCAN_REPO_URL", "value": req.RepoURL},
-					{"name": "BAOAN_SCAN_BRANCH", "value": req.Branch},
-					{"name": "BAOAN_SCAN_RULES_JSON", "value": string(rulesJSON)},
-					{"name": "BAOAN_SCAN_ALLOW_PRIVATE", "value": allowPrivStr},
-				},
+				"env":             envVars,
 				"securityContext": map[string]any{
 					"allowPrivilegeEscalation": false,
 					"readOnlyRootFilesystem":   true,
@@ -199,6 +207,10 @@ func (r *KubernetesRunner) BuildScanJobManifest(jobName string, req ScanRequest)
 }
 
 func (r *KubernetesRunner) ScanRemoteRepo(ctx context.Context, repoURL, branch string, customRules []store.RadarRule) ([]radar.Match, error) {
+	return r.ScanRemoteRepoWithAuth(ctx, repoURL, branch, "", "", customRules)
+}
+
+func (r *KubernetesRunner) ScanRemoteRepoWithAuth(ctx context.Context, repoURL, branch, provider, accessToken string, customRules []store.RadarRule) ([]radar.Match, error) {
 	if err := radar.ValidateBranch(branch); err != nil {
 		return nil, err
 	}
@@ -218,6 +230,8 @@ func (r *KubernetesRunner) ScanRemoteRepo(ctx context.Context, repoURL, branch s
 	manifest, err := r.BuildScanJobManifest(jobName, ScanRequest{
 		RepoURL:      repoURL,
 		Branch:       branch,
+		Provider:     provider,
+		AccessToken:  accessToken,
 		CustomRules:  customRules,
 		AllowPrivate: r.cfg.AllowPrivate,
 	})

@@ -20,7 +20,8 @@ To suppress an intentional test fixture on a single line, add the inline comment
 
 1. Open **Secret Scanning → Connect repository**.
 2. Provide a name, select **GitHub**, **GitLab**, or **Generic Git**, and optionally add the HTTPS repository clone URL and branch.
-3. Copy the generated **Webhook URL** and **Webhook Secret**.
+3. For **private repositories**, paste a read-only personal/project access token (`ghp_...` / `glpat-...`) into **Access token**. The token is stored AES-256-GCM encrypted in PostgreSQL, never returned in API responses, and passed to `git` exclusively via ephemeral environment variables (`GIT_CONFIG_*`) — never in CLI arguments or `.git/config`.
+4. Copy the generated **Webhook URL** and **Webhook Secret**. Existing repositories can also be edited at any time to rotate or clear access tokens or change branches.
 
 ### GitHub Webhook Setup
 - **Payload URL:** `https://secrets.example.com/api/v1/radar/webhooks/github/<source-id>`

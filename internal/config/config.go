@@ -157,6 +157,11 @@ func loadMasterKey(dataDir string) ([]byte, bool, error) {
 	return key, true, nil
 }
 
+// DecodeMasterKey parses a 32-byte master key encoded as 64 hex chars or base64.
+func DecodeMasterKey(raw string) ([]byte, error) {
+	return decodeKey(strings.TrimSpace(raw))
+}
+
 func decodeKey(raw string) ([]byte, error) {
 	if len(raw) == 64 {
 		b, err := hex.DecodeString(raw)

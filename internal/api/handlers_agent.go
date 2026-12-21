@@ -74,6 +74,46 @@ func (s *Server) handleCreateAgentBundle(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusCreated, b)
 }
 
+func (s *Server) handleUpdateAgentBundle(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage", "admin")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	var req struct {
+		Name          string                     `json:"name"`
+		Description   string                     `json:"description"`
+		Env           string                     `json:"env"`
+		FolderPath    string                     `json:"folder_path"`
+		DefaultAction string                     `json:"default_action"`
+		Rules         []store.AgentInjectionRule `json:"rules"`
+		MCPPolicy     store.MCPPolicy            `json:"mcp_policy"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	if req.Env == "" {
+		req.Env = "development"
+	}
+	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.Env)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if !p.CanAccessEnv(env.Slug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+		return
+	}
+	b, err := s.agentVault.UpdateBundle(r.Context(), proj.ID, r.PathValue("bundleId"), env.ID, req.FolderPath, req.Name, req.Description, req.DefaultAction, req.Rules, req.MCPPolicy)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "agent.bundle.update", "agent_bundle", b.ID, &proj.ID, map[string]any{"name": b.Name}, p.IPAddress)
+	writeJSON(w, http.StatusOK, b)
+}
+
 func (s *Server) handleDeleteAgentBundle(w http.ResponseWriter, r *http.Request) {
 	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "agent:manage", "admin")
 	if err != nil {

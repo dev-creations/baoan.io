@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { ArrowLeft, ArrowRight, GitCompare, History, Play, Plus, RefreshCw, Trash2, X } from 'lucide-react'
+import { ArrowLeft, ArrowRight, GitCompare, History, Pencil, Play, Plus, RefreshCw, Trash2, X } from 'lucide-react'
 import { api, Project, SecretSync, SyncConnection, SyncProviderMeta, SyncRun } from '../api'
 
 interface Props {
@@ -7,7 +7,13 @@ interface Props {
   onRefreshOverview: () => void
 }
 
+const ROLE_RANK: Record<string, number> = { viewer: 1, editor: 2, admin: 3, owner: 4 }
+
 export function SyncsView({ project, onRefreshOverview }: Props) {
+  const rank = ROLE_RANK[(project.project_role || '').toLowerCase()] || 0
+  const canEdit = rank >= 2
+  const canAdmin = rank >= 3
+
   const [tab, setTab] = useState<'syncs' | 'connections'>('syncs')
   const [providers, setProviders] = useState<SyncProviderMeta[]>([])
   const [connections, setConnections] = useState<SyncConnection[]>([])
@@ -15,7 +21,7 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  // Unified 2-step Sync Wizard Drawer (connection creation is built right into creating a sync!)
+  // Unified 2-step Sync Wizard Drawer (Create)
   const [showWizard, setShowWizard] = useState(false)
   const [step, setStep] = useState<1 | 2>(1)
   const [selectedProviderId, setSelectedProviderId] = useState('')
@@ -31,6 +37,23 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
   const [runImmediately, setRunImmediately] = useState(true)
   const [saving, setSaving] = useState(false)
   const [wizardErr, setWizardErr] = useState('')
+
+  // Edit Sync Drawer
+  const [editingSync, setEditingSync] = useState<SecretSync | null>(null)
+  const [editSyncName, setEditSyncName] = useState('')
+  const [editSyncEnv, setEditSyncEnv] = useState('')
+  const [editSyncConnId, setEditSyncConnId] = useState('')
+  const [editSyncTarget, setEditSyncTarget] = useState<Record<string, string>>({})
+  const [editSyncAuto, setEditSyncAuto] = useState(true)
+  const [editSyncDel, setEditSyncDel] = useState(false)
+  const [editSyncEnabled, setEditSyncEnabled] = useState(true)
+  const [editSyncErr, setEditSyncErr] = useState('')
+
+  // Edit Connection Drawer
+  const [editingConn, setEditingConn] = useState<SyncConnection | null>(null)
+  const [editConnName, setEditConnName] = useState('')
+  const [editConnCfg, setEditConnCfg] = useState<Record<string, string>>({})
+  const [editConnErr, setEditConnErr] = useState('')
 
   // Diff & Runs Drawers
   const [diffResult, setDiffResult] = useState<{ name: string; diff: { added: string[]; updated: string[]; deleted: string[]; unchanged: string[] } } | null>(null)
@@ -98,6 +121,38 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
     setStep(2)
   }
 
+  const openEditSync = (sy: SecretSync) => {
+    setEditingSync(sy)
+    setEditSyncName(sy.name)
+    setEditSyncEnv(sy.environment_slug)
+    setEditSyncConnId(sy.connection_id)
+    const strTarget: Record<string, string> = {}
+    for (const [k, v] of Object.entries(sy.target_config || {})) {
+      strTarget[k] = v == null ? '' : String(v)
+    }
+    setEditSyncTarget(strTarget)
+    setEditSyncAuto(sy.auto_sync)
+    setEditSyncDel(sy.delete_removed)
+    setEditSyncEnabled(sy.enabled)
+    setEditSyncErr('')
+  }
+
+  const openEditConn = (c: SyncConnection) => {
+    setEditingConn(c)
+    setEditConnName(c.name)
+    const prov = providers.find((p) => p.id === c.provider)
+    const init: Record<string, string> = {}
+    for (const f of prov?.connection_fields || []) {
+      if (!f.secret && c.config_preview?.[f.name] != null) {
+        init[f.name] = String(c.config_preview[f.name])
+      } else {
+        init[f.name] = ''
+      }
+    }
+    setEditConnCfg(init)
+    setEditConnErr('')
+  }
+
   const activeProvider = providers.find((p) => p.id === selectedProviderId)
   const matchingConns = connections.filter((c) => c.provider === selectedProviderId)
 
@@ -147,6 +202,52 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
     }
   }
 
+  const handleSaveEditSync = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editingSync) return
+    setEditSyncErr('')
+    setSaving(true)
+    try {
+      await api.updateSync(project.id, editingSync.id, {
+        name: editSyncName,
+        env: editSyncEnv,
+        folder_path: editingSync.folder_path || '*',
+        connection_id: editSyncConnId,
+        target_config: editSyncTarget,
+        auto_sync: editSyncAuto,
+        delete_removed: editSyncDel,
+        enabled: editSyncEnabled,
+      })
+      setEditingSync(null)
+      setNotice(`Sync "${editSyncName}" updated.`)
+      await loadAll()
+    } catch (err) {
+      setEditSyncErr((err as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const handleSaveEditConn = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!editingConn) return
+    setEditConnErr('')
+    setSaving(true)
+    try {
+      await api.updateSyncConnection(project.id, editingConn.id, {
+        name: editConnName,
+        config: editConnCfg,
+      })
+      setEditingConn(null)
+      setNotice(`Connection "${editConnName}" updated.`)
+      await loadAll()
+    } catch (err) {
+      setEditConnErr((err as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
   const handleRun = async (sy: SecretSync) => {
     setError('')
     setNotice('')
@@ -176,6 +277,8 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
   }
 
   const providerLabel = (id: string) => providers.find((p) => p.id === id)?.name || id
+  const editSyncProvider = editingSync ? providers.find((p) => p.id === editingSync.provider) : undefined
+  const editConnProvider = editingConn ? providers.find((p) => p.id === editingConn.provider) : undefined
 
   return (
     <div>
@@ -184,9 +287,11 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
           <h1 className="page-title">Syncs</h1>
           <p className="page-desc">Automatically deliver environment secrets to external platforms and files.</p>
         </div>
-        <button className="btn btn-primary" onClick={openWizard}>
-          <Plus size={14} /> Add sync
-        </button>
+        {canAdmin && (
+          <button className="btn btn-primary" onClick={openWizard}>
+            <Plus size={14} /> Add sync
+          </button>
+        )}
       </div>
 
       {error && <div className="alert err">{error}</div>}
@@ -209,11 +314,13 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
                 <div className="empty-icon"><RefreshCw size={18} /></div>
                 <div className="empty-title">No syncs configured</div>
                 <p className="empty-desc">
-                  Connect GitHub Actions, Cloudflare Workers, Vercel, Kubernetes, webhooks, or files to keep secrets in sync automatically.
+                  Connect Coolify, GitHub Actions, Cloudflare Workers, Vercel, Kubernetes, webhooks, or files to keep secrets in sync automatically.
                 </p>
-                <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={openWizard}>
-                  <Plus size={14} /> Add sync
-                </button>
+                {canAdmin && (
+                  <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={openWizard}>
+                    <Plus size={14} /> Add sync
+                  </button>
+                )}
               </div>
             ) : (
               <table>
@@ -230,7 +337,10 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
                   {syncs.map((sy) => (
                     <tr key={sy.id}>
                       <td>
-                        <div style={{ fontWeight: 500 }}>{sy.name}</div>
+                        <div className="row" style={{ gap: 6 }}>
+                          <span style={{ fontWeight: 500 }}>{sy.name}</span>
+                          {!sy.enabled && <span className="tag">Paused</span>}
+                        </div>
                         <div className="hint">{sy.auto_sync ? 'Automatic on secret change' : 'Manual only'}</div>
                       </td>
                       <td><span className="tag">{sy.environment_slug}</span></td>
@@ -246,27 +356,36 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
                       </td>
                       <td>
                         <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
-                          <button className="btn btn-sm" onClick={() => handleRun(sy)}>
-                            <Play size={12} /> Sync
-                          </button>
+                          {canEdit && (
+                            <button className="btn btn-sm" onClick={() => handleRun(sy)}>
+                              <Play size={12} /> Sync
+                            </button>
+                          )}
                           <button className="btn btn-ghost btn-icon-sm" title="Preview diff" onClick={() => handleDiff(sy)}>
                             <GitCompare size={14} />
                           </button>
                           <button className="btn btn-ghost btn-icon-sm" title="Run history" onClick={() => handleRuns(sy)}>
                             <History size={14} />
                           </button>
-                          <button
-                            className="btn btn-ghost btn-icon-sm"
-                            title="Delete sync"
-                            onClick={async () => {
-                              if (!confirm(`Delete sync "${sy.name}"?`)) return
-                              await api.deleteSync(project.id, sy.id)
-                              await loadAll()
-                              onRefreshOverview()
-                            }}
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                          {canAdmin && (
+                            <>
+                              <button className="btn btn-ghost btn-icon-sm" title="Edit sync" onClick={() => openEditSync(sy)}>
+                                <Pencil size={14} />
+                              </button>
+                              <button
+                                className="btn btn-ghost btn-icon-sm"
+                                title="Delete sync"
+                                onClick={async () => {
+                                  if (!confirm(`Delete sync "${sy.name}"?`)) return
+                                  await api.deleteSync(project.id, sy.id)
+                                  await loadAll()
+                                  onRefreshOverview()
+                                }}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -283,14 +402,16 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
               <div className="empty">
                 <div className="empty-title">No saved connections yet</div>
                 <p className="empty-desc">Connections are created automatically when you add a sync and can be reused across multiple syncs.</p>
-                <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={openWizard}>
-                  <Plus size={14} /> Add sync
-                </button>
+                {canAdmin && (
+                  <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={openWizard}>
+                    <Plus size={14} /> Add sync
+                  </button>
+                )}
               </div>
             ) : (
               <table>
                 <thead>
-                  <tr><th>Name</th><th>Provider</th><th>Created</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
+                  <tr><th>Name</th><th>Provider</th><th>Created</th>{canAdmin && <th style={{ textAlign: 'right' }}>Actions</th>}</tr>
                 </thead>
                 <tbody>
                   {connections.map((c) => (
@@ -298,20 +419,27 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
                       <td style={{ fontWeight: 500 }}>{c.name}</td>
                       <td><span className="tag">{providerLabel(c.provider)}</span></td>
                       <td className="hint">{new Date(c.created_at).toLocaleDateString()}</td>
-                      <td style={{ textAlign: 'right' }}>
-                        <button
-                          className="btn btn-ghost btn-icon-sm"
-                          title="Delete connection"
-                          onClick={async () => {
-                            if (!confirm(`Delete connection "${c.name}" and any syncs using it?`)) return
-                            await api.deleteSyncConnection(project.id, c.id)
-                            await loadAll()
-                            onRefreshOverview()
-                          }}
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                      </td>
+                      {canAdmin && (
+                        <td style={{ textAlign: 'right' }}>
+                          <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
+                            <button className="btn btn-ghost btn-icon-sm" title="Edit connection" onClick={() => openEditConn(c)}>
+                              <Pencil size={14} />
+                            </button>
+                            <button
+                              className="btn btn-ghost btn-icon-sm"
+                              title="Delete connection"
+                              onClick={async () => {
+                                if (!confirm(`Delete connection "${c.name}" and any syncs using it?`)) return
+                                await api.deleteSyncConnection(project.id, c.id)
+                                await loadAll()
+                                onRefreshOverview()
+                              }}
+                            >
+                              <Trash2 size={14} />
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -328,7 +456,7 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
             <div className="drawer-head">
               <div className="row" style={{ gap: 8 }}>
                 {step === 2 && (
-                  <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setStep(1)} title="Change destination">
+                  <button className="btn btn-ghost btn-icon-sm" aria-label="Back" onClick={() => setStep(1)} title="Change destination">
                     <ArrowLeft size={15} />
                   </button>
                 )}
@@ -370,7 +498,6 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
 
                   {wizardErr && <div className="alert err" style={{ marginBottom: 0 }}>{wizardErr}</div>}
 
-                  {/* Connection Section — integrated directly into sync setup */}
                   {matchingConns.length > 0 && (
                     <div className="seg-tabs" style={{ marginBottom: 0, width: 'fit-content' }}>
                       <button type="button" className={`seg-tab ${connMode === 'existing' ? 'active' : ''}`} onClick={() => setConnMode('existing')}>
@@ -496,6 +623,136 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
                 </div>
               </form>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Sync Drawer */}
+      {editingSync && (
+        <div className="overlay" onClick={() => setEditingSync(null)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-title">Edit sync — {editingSync.name}</div>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setEditingSync(null)}><X size={16} /></button>
+            </div>
+            <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleSaveEditSync}>
+              <div className="drawer-body form-stack">
+                {editSyncErr && <div className="alert err" style={{ marginBottom: 0 }}>{editSyncErr}</div>}
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="label">Sync name</label>
+                    <input className="input" required value={editSyncName} onChange={(e) => setEditSyncName(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label className="label">Source environment</label>
+                    <select className="select-clean" value={editSyncEnv} onChange={(e) => setEditSyncEnv(e.target.value)}>
+                      {(project.environments || []).map((e) => (
+                        <option key={e.id} value={e.slug}>{e.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="field">
+                  <label className="label">Connection</label>
+                  <select className="select-clean" value={editSyncConnId} onChange={(e) => setEditSyncConnId(e.target.value)}>
+                    {connections
+                      .filter((c) => c.provider === editingSync.provider)
+                      .map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                </div>
+                {(editSyncProvider?.target_fields || []).map((f) => (
+                  <div className="field" key={f.name}>
+                    <label className="label">{f.label}{!f.required && <span className="hint"> (optional)</span>}</label>
+                    {f.type === 'select' && f.options?.length ? (
+                      <select
+                        className="select-clean"
+                        value={editSyncTarget[f.name] ?? f.default ?? f.options[0].value}
+                        onChange={(e) => setEditSyncTarget((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                      >
+                        {f.options.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                      </select>
+                    ) : (
+                      <input
+                        className="input mono"
+                        required={f.required}
+                        placeholder={f.placeholder || ''}
+                        value={editSyncTarget[f.name] || ''}
+                        onChange={(e) => setEditSyncTarget((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                      />
+                    )}
+                  </div>
+                ))}
+                <div className="form-stack" style={{ gap: 10, paddingTop: 4 }}>
+                  <label className="checkbox-row">
+                    <input type="checkbox" checked={editSyncEnabled} onChange={(e) => setEditSyncEnabled(e.target.checked)} />
+                    Sync enabled
+                  </label>
+                  <label className="checkbox-row">
+                    <input type="checkbox" checked={editSyncAuto} onChange={(e) => setEditSyncAuto(e.target.checked)} />
+                    Automatically sync when secrets change
+                  </label>
+                  <label className="checkbox-row">
+                    <input type="checkbox" checked={editSyncDel} onChange={(e) => setEditSyncDel(e.target.checked)} />
+                    Remove keys from destination when deleted here
+                  </label>
+                </div>
+              </div>
+              <div className="drawer-foot">
+                <button type="button" className="btn" onClick={() => setEditingSync(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Connection Drawer */}
+      {editingConn && (
+        <div className="overlay" onClick={() => setEditingConn(null)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-title">Edit connection — {editingConn.name}</div>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setEditingConn(null)}><X size={16} /></button>
+            </div>
+            <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleSaveEditConn}>
+              <div className="drawer-body form-stack">
+                {editConnErr && <div className="alert err" style={{ marginBottom: 0 }}>{editConnErr}</div>}
+                <div className="field">
+                  <label className="label">Connection label</label>
+                  <input className="input" required value={editConnName} onChange={(e) => setEditConnName(e.target.value)} />
+                </div>
+                {(editConnProvider?.connection_fields || []).map((f) => (
+                  <div className="field" key={f.name}>
+                    <label className="label">
+                      {f.label}
+                      {f.secret && <span className="hint"> (leave blank to keep existing)</span>}
+                    </label>
+                    {f.type === 'select' && f.options?.length ? (
+                      <select
+                        className="select-clean"
+                        value={editConnCfg[f.name] ?? f.default ?? f.options[0].value}
+                        onChange={(e) => setEditConnCfg((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                      >
+                        {f.options.map((opt) => <option key={opt.value} value={opt.value}>{opt.label}</option>)}
+                      </select>
+                    ) : (
+                      <input
+                        className="input mono"
+                        type={f.type === 'password' || f.secret ? 'password' : 'text'}
+                        required={f.required && !f.secret}
+                        placeholder={f.secret ? 'Leave blank to keep existing secret' : f.placeholder || ''}
+                        value={editConnCfg[f.name] || ''}
+                        onChange={(e) => setEditConnCfg((prev) => ({ ...prev, [f.name]: e.target.value }))}
+                      />
+                    )}
+                  </div>
+                ))}
+              </div>
+              <div className="drawer-foot">
+                <button type="button" className="btn" onClick={() => setEditingConn(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : 'Save connection'}</button>
+              </div>
+            </form>
           </div>
         </div>
       )}
