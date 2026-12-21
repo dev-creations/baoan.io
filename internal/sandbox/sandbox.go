@@ -17,6 +17,10 @@ const ResultPrefix = "BAOAN_SCAN_RESULT_JSON:"
 // ScanRequest is the wire contract sent to isolated Radar scanner sandboxes.
 // It contains ONLY scan target metadata and regex rules — never Vault secrets,
 // database URLs, or master keys.
+// @state RadarSandboxIsolation
+// @always driver == "sidecar" => docker_socket == false
+// @always driver == "kubernetes" => docker_socket == false
+// @always driver == "kubernetes" => automount_service_account == false
 type ScanRequest struct {
 	RepoURL      string            `json:"repo_url"`
 	Branch       string            `json:"branch"`
