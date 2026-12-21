@@ -112,6 +112,23 @@ export interface SSOProviderConfig {
   updated_at?: string
 }
 
+export interface SMTPSettings {
+  enabled: boolean
+  host: string
+  port: number
+  username: string
+  has_password: boolean
+  from_email: string
+  from_name: string
+  tls_mode: 'starttls' | 'tls' | 'none'
+  skip_tls_verify: boolean
+  alert_radar_findings: boolean
+  alert_sync_failures: boolean
+  alert_extra_recipients: string
+  source: 'env' | 'database' | 'unconfigured'
+  updated_at?: string
+}
+
 export interface ProjectMember {
   project_id: string
   user_id: string
@@ -344,7 +361,13 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   authStatus: () =>
-    req<{ needs_setup: boolean; authenticated: boolean; oidc_enabled: boolean; sso_providers?: PublicSSOProvider[] }>('/api/v1/auth/status'),
+    req<{
+      needs_setup: boolean
+      authenticated: boolean
+      oidc_enabled: boolean
+      sso_providers?: PublicSSOProvider[]
+      smtp_enabled?: boolean
+    }>('/api/v1/auth/status'),
   setup: (body: { email: string; name: string; password: string }) =>
     req<{ user: { email: string; name: string } }>('/api/v1/auth/setup', { method: 'POST', body: JSON.stringify(body) }),
   login: (body: { email: string; password: string }) =>
@@ -362,6 +385,18 @@ export const api = {
     req<{ user: { email: string; name: string } }>(`/api/v1/auth/invite/${encodeURIComponent(token)}/accept`, {
       method: 'POST',
       body: JSON.stringify(body),
+    }),
+  forgotPassword: (email: string) =>
+    req<{ ok: boolean; message: string }>('/api/v1/auth/forgot-password', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+  getPasswordReset: (token: string) =>
+    req<{ email: string; expires_at: string }>(`/api/v1/auth/reset-password/${encodeURIComponent(token)}`),
+  completePasswordReset: (token: string, password: string) =>
+    req<{ ok: boolean; message: string }>(`/api/v1/auth/reset-password/${encodeURIComponent(token)}`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
     }),
   logout: () => req('/api/v1/auth/logout', { method: 'POST' }),
   me: () => req<{ UserID: string; Email: string; Name: string; Role: string }>('/api/v1/auth/me'),
@@ -398,20 +433,48 @@ export const api = {
   ) => req<SSOProviderConfig>(`/api/v1/sso/providers/${encodeURIComponent(provider)}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteSSOProvider: (provider: string) =>
     req<{ deleted: boolean }>(`/api/v1/sso/providers/${encodeURIComponent(provider)}`, { method: 'DELETE' }),
+  getSMTPSettings: () => req<SMTPSettings>('/api/v1/settings/smtp'),
+  updateSMTPSettings: (body: {
+    enabled: boolean
+    host: string
+    port: number
+    username: string
+    password?: string
+    clear_password?: boolean
+    from_email: string
+    from_name: string
+    tls_mode: string
+    skip_tls_verify: boolean
+    alert_radar_findings: boolean
+    alert_sync_failures: boolean
+    alert_extra_recipients: string
+  }) => req<SMTPSettings>('/api/v1/settings/smtp', { method: 'PUT', body: JSON.stringify(body) }),
+  deleteSMTPSettings: () => req<{ deleted: boolean }>('/api/v1/settings/smtp', { method: 'DELETE' }),
+  testSMTPSettings: (to?: string) =>
+    req<{ sent: boolean; to: string }>('/api/v1/settings/smtp/test', {
+      method: 'POST',
+      body: JSON.stringify({ to }),
+    }),
   overview: () => req<OverviewStats>('/api/v1/overview'),
 
   listUsers: () => req<UserAccount[]>('/api/v1/users'),
-  createUser: (body: { email: string; name: string; password: string; role: string }) =>
-    req<UserAccount>('/api/v1/users', { method: 'POST', body: JSON.stringify(body) }),
+  createUser: (body: { email: string; name: string; password: string; role: string; send_welcome_email?: boolean }) =>
+    req<UserAccount & { email_sent?: boolean; email_error?: string }>('/api/v1/users', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   updateUserRole: (userId: string, role: string) =>
     req<{ role: string }>(`/api/v1/users/${userId}`, { method: 'PATCH', body: JSON.stringify({ role }) }),
   deleteUser: (userId: string) => req(`/api/v1/users/${userId}`, { method: 'DELETE' }),
   listInvites: () => req<UserInvite[]>('/api/v1/invites'),
-  createInvite: (body: { email: string; name?: string; role: string; ttl_hours?: number }) =>
-    req<{ invite: UserInvite; invite_token: string; invite_url: string }>('/api/v1/invites', {
-      method: 'POST',
-      body: JSON.stringify(body),
-    }),
+  createInvite: (body: { email: string; name?: string; role: string; ttl_hours?: number; send_email?: boolean }) =>
+    req<{ invite: UserInvite; invite_token: string; invite_url: string; email_sent?: boolean; email_error?: string }>(
+      '/api/v1/invites',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+    ),
   revokeInvite: (inviteId: string) => req(`/api/v1/invites/${encodeURIComponent(inviteId)}`, { method: 'DELETE' }),
 
   listProjectMembers: (projectId: string) => req<ProjectMember[]>(`/api/v1/projects/${projectId}/members`),

@@ -139,6 +139,10 @@ func (s *Store) CleanupMaintenance(ctx context.Context, jobRetention time.Durati
 		return deletedJobs, 0, err
 	}
 	deletedSessions = res.RowsAffected()
+
+	_, _ = s.Pool.Exec(ctx, `DELETE FROM password_reset_tokens WHERE expires_at < NOW() OR (used_at IS NOT NULL AND used_at < NOW() - INTERVAL '7 days')`)
+	_, _ = s.Pool.Exec(ctx, `DELETE FROM user_invites WHERE accepted_at IS NULL AND expires_at < NOW() - INTERVAL '7 days'`)
+
 	return deletedJobs, deletedSessions, nil
 }
 

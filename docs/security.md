@@ -22,6 +22,7 @@ BAOAN_MASTER_KEY (32 bytes)
   - Every encrypted secret-scanning private-repository access token is bound to `baoan:radar-token:<project_id>:<source_id>`.
   - Every encrypted SSO provider client secret is bound to `baoan:sso-provider:<provider>`.
   - Every encrypted user TOTP secret is bound to `baoan:user-totp:<user_id>`.
+  - Every encrypted SMTP server password is bound to `baoan:smtp-settings:default`.
   - AAD binding prevents ciphertext substitution or cross-project/cross-environment replay at the database layer.
 - **Unique nonces:** A cryptographically random 96-bit nonce (`crypto/rand`) is generated for every encryption operation.
 
@@ -32,8 +33,8 @@ BAOAN_MASTER_KEY (32 bytes)
 - **Passwords:** Hashed using **Argon2id** (`m=65536`, `t=3`, `p=1`, 16-byte random salt) and verified in constant time. Changing a password automatically invalidates all other active sessions for that account.
 - **Sessions & Tokens:** Browser sessions (`bn_sess_...`), project service tokens (`bn_live_...`), and Agent Vault session tokens (`bn_ag_...`) are generated with 256 bits of entropy. Only their **SHA-256 digest** is persisted in PostgreSQL — plaintext tokens are shown once at creation time.
 - **Two-Factor Authentication (2FA / TOTP):** Users can enable RFC 6238 TOTP (6-digit SHA-1 authenticator apps with offline QR SVG enrollment) and 8 single-use SHA-256-hashed recovery codes under **Profile** (`/profile`). TOTP secrets are encrypted at rest with `BAOAN_MASTER_KEY`, codes are protected against 30-second step replay, and password login enforces an HMAC-signed short-lived MFA challenge before issuing a session.
-- **Active Sessions & Invitations:** Users can inspect and revoke active browser sessions (individually or all other devices) in **Profile**. Admins and owners can generate single-use expiring team invite links (stored as SHA-256 hashes only) so new members choose their own password or onboard via SSO.
-- **Authentication Rate Limiting:** `/api/v1/auth/login`, `/api/v1/auth/login/totp`, `/api/v1/auth/setup`, and `/api/v1/auth/invite/*` enforce a sliding-window per-IP rate limit (10 requests per 5 minutes) and return HTTP `429 Too Many Requests` with `Retry-After`.
+- **Active Sessions, Invitations & Password Resets:** Users can inspect and revoke active browser sessions (individually or all other devices) in **Profile**. Admins and owners can issue single-use expiring team invite links (and optionally email them via SMTP), and users can self-service reset forgotten passwords via single-use 1-hour SHA-256-hashed reset tokens (`bn_rst_...`). Password reset endpoints enforce constant-behavior anti-enumeration responses, never persist plaintext reset links in the background job queue, revoke all active browser sessions on completion, and require signing in fresh (preserving 2FA enforcement).
+- **Authentication Rate Limiting:** `/api/v1/auth/login`, `/api/v1/auth/login/totp`, `/api/v1/auth/setup`, `/api/v1/auth/invite/*`, `/api/v1/auth/forgot-password`, and `/api/v1/auth/reset-password/*` enforce a sliding-window per-IP rate limit (10 requests per 5 minutes) and return HTTP `429 Too Many Requests` with `Retry-After`.
 - **SSO Hardening (Google, GitHub, GitLab, Custom OIDC):** OAuth2/OIDC callbacks validate an HMAC-SHA256-signed HttpOnly state cookie bound to the provider, flow mode (`login` vs `link`), target user ID, and PKCE S256 verifier. Email-based linking and provisioning strictly require verified emails from the identity provider, and users cannot disconnect their last sign-in method without setting a password or linking another provider.
 
 ---

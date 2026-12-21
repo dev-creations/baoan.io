@@ -1,10 +1,14 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
+	"time"
 
 	"github.com/dev-creations/baoan.io/internal/auth"
+	"github.com/dev-creations/baoan.io/internal/store"
 )
 
 func (s *Server) handleGetProfile(w http.ResponseWriter, r *http.Request) {
@@ -97,10 +101,11 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Email    string `json:"email"`
-		Name     string `json:"name"`
-		Password string `json:"password"`
-		Role     string `json:"role"`
+		Email            string `json:"email"`
+		Name             string `json:"name"`
+		Password         string `json:"password"`
+		Role             string `json:"role"`
+		SendWelcomeEmail bool   `json:"send_welcome_email"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
@@ -127,8 +132,37 @@ func (s *Server) handleCreateUser(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "user.create", "user", u.ID, nil, map[string]any{"email": u.Email, "role": u.Role}, p.IPAddress)
-	writeJSON(w, http.StatusCreated, u)
+
+	emailSent := false
+	emailErr := ""
+	if req.SendWelcomeEmail && s.mailer != nil && s.mailer.IsEnabled(r.Context()) {
+		if _, resetTok, exp, rerr := s.auth.CreatePasswordReset(r.Context(), u.Email, 24*time.Hour); rerr != nil {
+			emailErr = rerr.Error()
+		} else {
+			base := s.publicBaseURL(r)
+			setupURL := fmt.Sprintf("%s/reset-password/%s", base, url.PathEscape(resetTok))
+			if serr := s.mailer.SendWelcomeSetup(r.Context(), u.Email, u.Name, u.Role, base, setupURL, exp); serr != nil {
+				emailErr = serr.Error()
+			} else {
+				emailSent = true
+			}
+		}
+	}
+
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "user.create", "user", u.ID, nil, map[string]any{
+		"email":      u.Email,
+		"role":       u.Role,
+		"email_sent": emailSent,
+	}, p.IPAddress)
+	writeJSON(w, http.StatusCreated, struct {
+		*store.User
+		EmailSent  bool   `json:"email_sent,omitempty"`
+		EmailError string `json:"email_error,omitempty"`
+	}{
+		User:       u,
+		EmailSent:  emailSent,
+		EmailError: emailErr,
+	})
 }
 
 func (s *Server) handleUpdateUser(w http.ResponseWriter, r *http.Request) {

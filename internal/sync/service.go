@@ -17,11 +17,20 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// SyncFailedHook is invoked when a secret sync transitions from a non-failed state into failed.
+type SyncFailedHook func(ctx context.Context, sync *store.SecretSync, runErr error)
+
 type Service struct {
-	store     *store.Store
-	cipher    *crypto.Cipher
-	vault     *vault.Service
-	providers map[string]Provider
+	store          *store.Store
+	cipher         *crypto.Cipher
+	vault          *vault.Service
+	providers      map[string]Provider
+	syncFailedHook SyncFailedHook
+}
+
+// SetSyncFailedHook registers a callback invoked when a sync transitions into a failed state.
+func (s *Service) SetSyncFailedHook(fn SyncFailedHook) {
+	s.syncFailedHook = fn
 }
 
 func NewService(st *store.Store, c *crypto.Cipher, v *vault.Service, dataDir string, allowPrivateUpstream bool) *Service {
@@ -378,28 +387,30 @@ func (s *Service) loadSyncAndConnection(ctx context.Context, projectID, syncID s
 	)
 	if projectID != "" {
 		query = `
-			SELECT sy.id, sy.project_id, sy.environment_id, sy.folder_path, sy.connection_id,
-			       sy.name, sy.target_config, sy.auto_sync, sy.delete_removed, sy.enabled,
+			SELECT sy.id, sy.project_id, sy.environment_id, e.slug, sy.folder_path, sy.connection_id,
+			       sy.name, sy.target_config, sy.auto_sync, sy.delete_removed, sy.enabled, sy.last_status,
 			       sc.provider, sc.encrypted_config, sc.config_nonce
 			FROM secret_syncs sy
+			JOIN environments e ON e.id = sy.environment_id
 			JOIN sync_connections sc ON sc.id = sy.connection_id AND sc.project_id = sy.project_id
 			WHERE sy.id = $1 AND sy.project_id = $2
 		`
 		args = []any{syncID, projectID}
 	} else {
 		query = `
-			SELECT sy.id, sy.project_id, sy.environment_id, sy.folder_path, sy.connection_id,
-			       sy.name, sy.target_config, sy.auto_sync, sy.delete_removed, sy.enabled,
+			SELECT sy.id, sy.project_id, sy.environment_id, e.slug, sy.folder_path, sy.connection_id,
+			       sy.name, sy.target_config, sy.auto_sync, sy.delete_removed, sy.enabled, sy.last_status,
 			       sc.provider, sc.encrypted_config, sc.config_nonce
 			FROM secret_syncs sy
+			JOIN environments e ON e.id = sy.environment_id
 			JOIN sync_connections sc ON sc.id = sy.connection_id AND sc.project_id = sy.project_id
 			WHERE sy.id = $1
 		`
 		args = []any{syncID}
 	}
 	err := s.store.Pool.QueryRow(ctx, query, args...).Scan(
-		&sy.ID, &sy.ProjectID, &sy.EnvironmentID, &sy.FolderPath, &sy.ConnectionID,
-		&sy.Name, &targetB, &sy.AutoSync, &sy.DeleteRemoved, &sy.Enabled,
+		&sy.ID, &sy.ProjectID, &sy.EnvironmentID, &sy.EnvironmentSlug, &sy.FolderPath, &sy.ConnectionID,
+		&sy.Name, &targetB, &sy.AutoSync, &sy.DeleteRemoved, &sy.Enabled, &sy.LastStatus,
 		&providerID, &encCfg, &nonce,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -408,6 +419,7 @@ func (s *Service) loadSyncAndConnection(ctx context.Context, projectID, syncID s
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	sy.Provider = providerID
 	_ = json.Unmarshal(targetB, &sy.TargetConfig)
 
 	prov, ok := s.providers[providerID]
@@ -468,24 +480,25 @@ func (s *Service) runSync(ctx context.Context, projectID, syncID, trigger string
 		Status:    "running",
 		StartedAt: time.Now().UTC(),
 	}
+	prevStatus := sy.LastStatus
 	_, _ = s.store.Pool.Exec(ctx, `INSERT INTO sync_runs(id, sync_id, trigger, status) VALUES($1,$2,$3,'running')`, run.ID, run.SyncID, run.Trigger)
 	_, _ = s.store.Pool.Exec(ctx, `UPDATE secret_syncs SET last_status = 'running', updated_at = NOW() WHERE id = $1`, sy.ID)
 
 	source, err := s.vault.GetSecretsMap(ctx, sy.ProjectID, sy.EnvironmentID, sy.FolderPath)
 	if err != nil {
-		return s.finishRun(ctx, sy.ID, run, SecretDiff{}, err)
+		return s.finishRun(ctx, sy, prevStatus, run, SecretDiff{}, err)
 	}
 	remote, known, fetchErr := prov.FetchRemote(ctx, connCfg, sy.TargetConfig)
 	if fetchErr != nil {
 		// If remote fetch isn't possible, fail fast so user sees exact auth/network error
-		return s.finishRun(ctx, sy.ID, run, SecretDiff{}, fetchErr)
+		return s.finishRun(ctx, sy, prevStatus, run, SecretDiff{}, fetchErr)
 	}
 	diff := ComputeDiff(source, remote, sy.DeleteRemoved, known)
 	pushErr := prov.Push(ctx, connCfg, sy.TargetConfig, source, diff, sy.DeleteRemoved)
-	return s.finishRun(ctx, sy.ID, run, diff, pushErr)
+	return s.finishRun(ctx, sy, prevStatus, run, diff, pushErr)
 }
 
-func (s *Service) finishRun(ctx context.Context, syncID string, run *store.SyncRun, diff SecretDiff, runErr error) (*store.SyncRun, error) {
+func (s *Service) finishRun(ctx context.Context, sy *store.SecretSync, prevStatus string, run *store.SyncRun, diff SecretDiff, runErr error) (*store.SyncRun, error) {
 	now := time.Now().UTC()
 	run.FinishedAt = &now
 	run.AddedCount = len(diff.Added)
@@ -514,7 +527,11 @@ func (s *Service) finishRun(ctx context.Context, syncID string, run *store.SyncR
 		UPDATE secret_syncs
 		SET last_synced_at = $2, last_status = $3, last_error = $4, updated_at = NOW()
 		WHERE id = $1
-	`, syncID, now, run.Status, run.ErrorMessage)
+	`, sy.ID, now, run.Status, run.ErrorMessage)
+
+	if runErr != nil && prevStatus != "failed" && s.syncFailedHook != nil {
+		s.syncFailedHook(ctx, sy, runErr)
+	}
 
 	return run, runErr
 }

@@ -83,7 +83,7 @@ Use our copy-paste deployment recipes to get running in minutes:
 | `BAOAN_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS (strongly recommended in production) |
 | `BAOAN_ALLOWED_ORIGINS` | *(empty)* | Optional comma-separated list of allowed CORS origins (default: same-origin only) |
 | `BAOAN_TRUSTED_PROXIES` | *(empty)* | Optional comma-separated reverse proxy IPs/CIDRs trusted to supply `X-Forwarded-For` |
-| `BAOAN_PUBLIC_URL` | *(inferred)* | Optional external base URL (e.g. `https://secrets.example.com`) used to build SSO callback URLs |
+| `BAOAN_PUBLIC_URL` | *(inferred)* | Optional external base URL (e.g. `https://secrets.example.com`) used for SSO callbacks, invite/reset links, and email alert links |
 | `BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM` | `false` | Keep `false` in production to enforce SSRF protection against private/metadata IPs |
 | `BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM` | `false` | Set `true` only if Sync targets (e.g. Coolify/K8s) or Radar repos live on a private LAN/Docker network (cloud metadata IPs remain blocked) |
 | `BAOAN_ADMIN_EMAIL` | — | Optional: auto-creates the initial owner account on an empty database |
@@ -92,6 +92,9 @@ Use our copy-paste deployment recipes to get running in minutes:
 | `BAOAN_GITHUB_CLIENT_ID` / `BAOAN_GITHUB_CLIENT_SECRET` | — | Optional GitHub SSO credentials (`BAOAN_GITHUB_BASE_URL` for GitHub Enterprise) |
 | `BAOAN_GITLAB_CLIENT_ID` / `BAOAN_GITLAB_CLIENT_SECRET` | — | Optional GitLab SSO credentials (`BAOAN_GITLAB_BASE_URL` for self-hosted GitLab) |
 | `BAOAN_OIDC_ISSUER` / `BAOAN_OIDC_CLIENT_ID` / `BAOAN_OIDC_CLIENT_SECRET` | — | Optional custom OpenID Connect provider (`BAOAN_OIDC_REDIRECT_URL`, `BAOAN_OIDC_DISPLAY_NAME`) |
+| `BAOAN_SMTP_HOST` / `BAOAN_SMTP_PORT` / `BAOAN_SMTP_FROM_EMAIL` | — | Optional outbound SMTP server (alternative to UI configuration under **Team → Email & Alerts**) |
+| `BAOAN_SMTP_USERNAME` / `BAOAN_SMTP_PASSWORD` / `BAOAN_SMTP_TLS_MODE` | `starttls` | Optional SMTP credentials and TLS mode (`starttls`, `tls`, or `none`; `BAOAN_SMTP_SKIP_TLS_VERIFY=false`) |
+| `BAOAN_SMTP_ALERT_RADAR` / `BAOAN_SMTP_ALERT_SYNC_FAILURE` | `true` | Enable/disable email alerts to admins & owners for Secret Scanning findings and sync failures (`BAOAN_SMTP_ALERT_EXTRA_RECIPIENTS` for extra addresses) |
 
 ---
 
@@ -150,7 +153,7 @@ Database schema migrations run automatically on startup when upgrading Baoan to 
 
 ### Rotating `BAOAN_MASTER_KEY`
 
-Because Baoan uses envelope encryption, rotating `BAOAN_MASTER_KEY` re-wraps all project Data Encryption Keys (DEKs), encrypted sync connections, Radar webhook secrets & repository tokens, SSO client secrets, and user TOTP secrets inside a single atomic PostgreSQL transaction — without modifying individual secret versions:
+Because Baoan uses envelope encryption, rotating `BAOAN_MASTER_KEY` re-wraps all project Data Encryption Keys (DEKs), encrypted sync connections, Radar webhook secrets & repository tokens, SSO client secrets, user TOTP secrets, and SMTP credentials inside a single atomic PostgreSQL transaction — without modifying individual secret versions:
 
 ```bash
 # 1. Stop running Baoan server instances so no writes occur during rotation
@@ -191,3 +194,19 @@ SSO providers can be configured in two ways:
 - Enabled providers automatically appear on the sign-in screen and under every user's **Profile** (`/profile`), where users can connect or disconnect SSO providers and manage their local password.
 - The first account created on an empty database receives the organization **Owner** role; subsequent SSO logins are provisioned as **Member** (requiring a verified email from the identity provider) and can be assigned to projects under **Access & Audit → Members**.
 - Users cannot disconnect their last remaining sign-in method without first setting a local password or connecting another SSO provider.
+
+---
+
+## 9. Outbound Email (SMTP), Password Resets & Security Alerts
+
+Baoan can send transactional emails and security notifications over any standard SMTP server (`STARTTLS` on port `587`, implicit `TLS`/`SMTPS` on port `465`, or an internal unencrypted relay).
+
+Configure SMTP in either of two ways:
+- **Web UI (no restart required):** Sign in as an organization **Owner** or **Admin**, open **Team → Email & Alerts**, enter your SMTP credentials (passwords are encrypted at rest with AES-256-GCM), choose which alerts are active, and click **Send test email** to verify delivery.
+- **Environment variables:** Set `BAOAN_SMTP_HOST`, `BAOAN_SMTP_FROM_EMAIL` (and optional port, credentials, TLS mode, and alert toggles) plus `BAOAN_PUBLIC_URL=https://secrets.example.com` so links inside background alert emails point to your workspace.
+
+### What Baoan Emails
+- **Team invitations & account onboarding:** Optionally sends one-time invite links when inviting members, or a 24-hour password setup link when creating accounts manually (plaintext passwords are never emailed).
+- **Self-service password resets:** Users can click **Forgot password?** on the sign-in screen to receive a single-use 1-hour reset link. Completing a reset immediately revokes all active browser sessions.
+- **Secret Scanning alerts:** When Secret Scanning detects one or more **new** exposed credentials (via repository scan, webhook, inline scan, or CLI upload), Baoan sends a batched alert email with redacted previews only to organization owners/admins, project owners/admins, and any configured additional recipients.
+- **Secret Sync failure alerts:** When a secret sync transitions into a failed state, admins and owners receive a single alert email (suppressed on repeated failures until the sync succeeds again).

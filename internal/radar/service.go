@@ -26,11 +26,15 @@ type AuthRemoteRepoScanner interface {
 	ScanRemoteRepoWithAuth(ctx context.Context, repoURL, branch, provider, accessToken string, customRules []store.RadarRule) ([]Match, error)
 }
 
+// NewFindingsHook is invoked whenever RecordFindings inserts one or more brand-new exposed credentials.
+type NewFindingsHook func(ctx context.Context, projectID string, sourceID *string, newMatches []Match)
+
 type Service struct {
-	store         *store.Store
-	cipher        *crypto.Cipher
-	allowPrivate  bool
-	remoteScanner RemoteRepoScanner
+	store           *store.Store
+	cipher          *crypto.Cipher
+	allowPrivate    bool
+	remoteScanner   RemoteRepoScanner
+	newFindingsHook NewFindingsHook
 }
 
 func NewService(st *store.Store, c *crypto.Cipher, allowPrivate bool) *Service {
@@ -40,6 +44,11 @@ func NewService(st *store.Store, c *crypto.Cipher, allowPrivate bool) *Service {
 // SetRemoteScanner configures a sandboxed RemoteRepoScanner (e.g. sidecar or Kubernetes Job driver).
 func (s *Service) SetRemoteScanner(scanner RemoteRepoScanner) {
 	s.remoteScanner = scanner
+}
+
+// SetNewFindingsHook registers a callback invoked once per scan batch containing newly discovered findings.
+func (s *Service) SetNewFindingsHook(fn NewFindingsHook) {
+	s.newFindingsHook = fn
 }
 
 func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, repoURL, branch, accessToken string) (*store.RadarSource, string, error) {
@@ -395,8 +404,10 @@ func (s *Service) scanSource(ctx context.Context, projectID, sourceID string) ([
 }
 
 func (s *Service) RecordFindings(ctx context.Context, projectID string, sourceID *string, matches []Match) error {
+	var newlyInserted []Match
 	for _, m := range matches {
-		_, err := s.store.Pool.Exec(ctx, `
+		var inserted bool
+		err := s.store.Pool.QueryRow(ctx, `
 			INSERT INTO radar_findings(
 				id, source_id, project_id, rule_id, rule_name, severity, file_path, line_number,
 				commit_sha, author, fingerprint, match_preview_redacted, status
@@ -404,10 +415,17 @@ func (s *Service) RecordFindings(ctx context.Context, projectID string, sourceID
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'open')
 			ON CONFLICT (project_id, fingerprint) DO UPDATE
 			SET updated_at = NOW(), line_number = EXCLUDED.line_number, commit_sha = COALESCE(NULLIF(EXCLUDED.commit_sha, ''), radar_findings.commit_sha)
-		`, uuid.NewString(), sourceID, projectID, m.RuleID, m.RuleName, m.Severity, m.FilePath, m.LineNumber, m.CommitSHA, m.Author, m.Fingerprint, m.MatchPreviewRedacted)
+			RETURNING (xmax = 0)
+		`, uuid.NewString(), sourceID, projectID, m.RuleID, m.RuleName, m.Severity, m.FilePath, m.LineNumber, m.CommitSHA, m.Author, m.Fingerprint, m.MatchPreviewRedacted).Scan(&inserted)
 		if err != nil {
 			return err
 		}
+		if inserted {
+			newlyInserted = append(newlyInserted, m)
+		}
+	}
+	if len(newlyInserted) > 0 && s.newFindingsHook != nil {
+		s.newFindingsHook(ctx, projectID, sourceID, newlyInserted)
 	}
 	return nil
 }

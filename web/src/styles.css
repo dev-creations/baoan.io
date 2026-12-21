@@ -1120,6 +1120,23 @@ tbody tr:hover td {
   flex-wrap: wrap;
 }
 
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: color 120ms ease;
+}
+
+.link-btn:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
 /* Step indicator inside drawers */
 .steps-bar {
   display: flex;
