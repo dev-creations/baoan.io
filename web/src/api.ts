@@ -60,9 +60,44 @@ export interface UserProfile {
   name: string
   role: string
   has_password: boolean
+  totp_enabled: boolean
+  recovery_codes_remaining: number
   created_at: string
   identities: UserIdentity[]
   available_providers: PublicSSOProvider[]
+}
+
+export interface UserInvite {
+  id: string
+  email: string
+  name: string
+  role: string
+  expires_at: string
+  created_at: string
+}
+
+export interface PublicInviteInfo {
+  email: string
+  name: string
+  role: string
+  expires_at: string
+  sso_providers?: PublicSSOProvider[]
+}
+
+export interface UserSession {
+  id: string
+  ip_address: string
+  user_agent: string
+  current: boolean
+  created_at: string
+  last_seen_at: string
+  expires_at: string
+}
+
+export interface TOTPSetupResponse {
+  secret: string
+  otpauth_uri: string
+  qr_svg: string
 }
 
 export interface SSOProviderConfig {
@@ -227,6 +262,7 @@ export interface RadarSource {
   provider: string
   repo_url: string
   branch: string
+  has_access_token?: boolean
   enabled: boolean
   last_scanned_at?: string
 }
@@ -312,7 +348,21 @@ export const api = {
   setup: (body: { email: string; name: string; password: string }) =>
     req<{ user: { email: string; name: string } }>('/api/v1/auth/setup', { method: 'POST', body: JSON.stringify(body) }),
   login: (body: { email: string; password: string }) =>
-    req<{ user: { email: string; name: string } }>('/api/v1/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+    req<{ user?: { email: string; name: string }; mfa_required?: boolean; challenge_token?: string }>('/api/v1/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  loginTOTP: (body: { challenge_token: string; code: string }) =>
+    req<{ user: { email: string; name: string }; used_recovery?: boolean }>('/api/v1/auth/login/totp', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getPublicInvite: (token: string) => req<PublicInviteInfo>(`/api/v1/auth/invite/${encodeURIComponent(token)}`),
+  acceptInvite: (token: string, body: { name: string; password: string }) =>
+    req<{ user: { email: string; name: string } }>(`/api/v1/auth/invite/${encodeURIComponent(token)}/accept`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
   logout: () => req('/api/v1/auth/logout', { method: 'POST' }),
   me: () => req<{ UserID: string; Email: string; Name: string; Role: string }>('/api/v1/auth/me'),
   getProfile: () => req<UserProfile>('/api/v1/auth/profile'),
@@ -322,6 +372,25 @@ export const api = {
     req<{ unlinked: boolean }>(`/api/v1/auth/identities/${encodeURIComponent(provider)}`, { method: 'DELETE' }),
   changePassword: (body: { current_password: string; new_password: string }) =>
     req<{ ok: boolean }>('/api/v1/auth/change-password', { method: 'POST', body: JSON.stringify(body) }),
+  beginTOTPSetup: () => req<TOTPSetupResponse>('/api/v1/auth/totp/setup', { method: 'POST' }),
+  enableTOTP: (code: string) =>
+    req<{ enabled: boolean; recovery_codes: string[] }>('/api/v1/auth/totp/enable', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  disableTOTP: (body: { password: string; code: string }) =>
+    req<{ disabled: boolean }>('/api/v1/auth/totp/disable', { method: 'POST', body: JSON.stringify(body) }),
+  regenerateRecoveryCodes: (code: string) =>
+    req<{ recovery_codes: string[] }>('/api/v1/auth/totp/recovery-codes', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  listSessions: () => req<UserSession[]>('/api/v1/auth/sessions'),
+  revokeSession: (sessionId: string) =>
+    req<{ revoked: boolean; was_current: boolean }>(`/api/v1/auth/sessions/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+    }),
+  revokeOtherSessions: () => req<{ revoked_count: number }>('/api/v1/auth/sessions', { method: 'DELETE' }),
   listSSOProviders: () => req<SSOProviderConfig[]>('/api/v1/sso/providers'),
   upsertSSOProvider: (
     provider: string,
@@ -337,6 +406,13 @@ export const api = {
   updateUserRole: (userId: string, role: string) =>
     req<{ role: string }>(`/api/v1/users/${userId}`, { method: 'PATCH', body: JSON.stringify({ role }) }),
   deleteUser: (userId: string) => req(`/api/v1/users/${userId}`, { method: 'DELETE' }),
+  listInvites: () => req<UserInvite[]>('/api/v1/invites'),
+  createInvite: (body: { email: string; name?: string; role: string; ttl_hours?: number }) =>
+    req<{ invite: UserInvite; invite_token: string; invite_url: string }>('/api/v1/invites', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  revokeInvite: (inviteId: string) => req(`/api/v1/invites/${encodeURIComponent(inviteId)}`, { method: 'DELETE' }),
 
   listProjectMembers: (projectId: string) => req<ProjectMember[]>(`/api/v1/projects/${projectId}/members`),
   upsertProjectMember: (projectId: string, body: { email?: string; user_id?: string; role: string }) =>
@@ -347,9 +423,15 @@ export const api = {
   listProjects: () => req<Project[]>('/api/v1/projects'),
   createProject: (body: { name: string; slug?: string; description?: string }) =>
     req<Project>('/api/v1/projects', { method: 'POST', body: JSON.stringify(body) }),
+  updateProject: (id: string, body: { name: string; description?: string }) =>
+    req<Project>(`/api/v1/projects/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteProject: (id: string) => req(`/api/v1/projects/${id}`, { method: 'DELETE' }),
   createEnvironment: (projectId: string, body: { name: string; slug?: string }) =>
     req<Environment>(`/api/v1/projects/${projectId}/environments`, { method: 'POST', body: JSON.stringify(body) }),
+  updateEnvironment: (projectId: string, envId: string, body: { name: string }) =>
+    req<Environment>(`/api/v1/projects/${projectId}/environments/${envId}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  deleteEnvironment: (projectId: string, envId: string) =>
+    req(`/api/v1/projects/${projectId}/environments/${envId}`, { method: 'DELETE' }),
 
   listSecrets: (projectId: string, env: string, folder = '*') =>
     req<SecretItem[]>(`/api/v1/projects/${projectId}/secrets?env=${encodeURIComponent(env)}&folder=${encodeURIComponent(folder)}`),
@@ -363,16 +445,22 @@ export const api = {
     req<SecretItem>(`/api/v1/projects/${projectId}/secrets/${secretId}/rollback`, { method: 'POST', body: JSON.stringify({ version }) }),
   importSecrets: (projectId: string, body: { env: string; folder_path: string; format: string; content: string }) =>
     req<{ imported: number }>(`/api/v1/projects/${projectId}/secrets/import`, { method: 'POST', body: JSON.stringify(body) }),
+  copySecrets: (projectId: string, body: { source_env: string; target_env: string; folder_path?: string; keys?: string[]; overwrite?: boolean }) =>
+    req<{ copied: number; skipped: number }>(`/api/v1/projects/${projectId}/secrets/copy`, { method: 'POST', body: JSON.stringify(body) }),
 
   listSyncProviders: () => req<SyncProviderMeta[]>('/api/v1/sync/providers'),
   listSyncConnections: (projectId: string) => req<SyncConnection[]>(`/api/v1/projects/${projectId}/sync/connections`),
   createSyncConnection: (projectId: string, body: { name: string; provider: string; config: Record<string, unknown> }) =>
     req<SyncConnection>(`/api/v1/projects/${projectId}/sync/connections`, { method: 'POST', body: JSON.stringify(body) }),
+  updateSyncConnection: (projectId: string, connId: string, body: { name?: string; config?: Record<string, unknown> }) =>
+    req<SyncConnection>(`/api/v1/projects/${projectId}/sync/connections/${connId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteSyncConnection: (projectId: string, connId: string) =>
     req(`/api/v1/projects/${projectId}/sync/connections/${connId}`, { method: 'DELETE' }),
   listSyncs: (projectId: string) => req<SecretSync[]>(`/api/v1/projects/${projectId}/syncs`),
   createSync: (projectId: string, body: Record<string, unknown>) =>
     req<SecretSync>(`/api/v1/projects/${projectId}/syncs`, { method: 'POST', body: JSON.stringify(body) }),
+  updateSync: (projectId: string, syncId: string, body: Record<string, unknown>) =>
+    req<SecretSync>(`/api/v1/projects/${projectId}/syncs/${syncId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteSync: (projectId: string, syncId: string) =>
     req(`/api/v1/projects/${projectId}/syncs/${syncId}`, { method: 'DELETE' }),
   diffSync: (projectId: string, syncId: string) =>
@@ -385,6 +473,8 @@ export const api = {
   listAgentBundles: (projectId: string) => req<AgentBundle[]>(`/api/v1/projects/${projectId}/agent/bundles`),
   createAgentBundle: (projectId: string, body: Record<string, unknown>) =>
     req<AgentBundle>(`/api/v1/projects/${projectId}/agent/bundles`, { method: 'POST', body: JSON.stringify(body) }),
+  updateAgentBundle: (projectId: string, bundleId: string, body: Record<string, unknown>) =>
+    req<AgentBundle>(`/api/v1/projects/${projectId}/agent/bundles/${bundleId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteAgentBundle: (projectId: string, bundleId: string) =>
     req(`/api/v1/projects/${projectId}/agent/bundles/${bundleId}`, { method: 'DELETE' }),
   listAgentSessions: (projectId: string) => req<AgentSession[]>(`/api/v1/projects/${projectId}/agent/sessions`),
@@ -400,8 +490,10 @@ export const api = {
     ),
 
   listRadarSources: (projectId: string) => req<RadarSource[]>(`/api/v1/projects/${projectId}/radar/sources`),
-  createRadarSource: (projectId: string, body: { name: string; provider: string; repo_url: string; branch: string }) =>
+  createRadarSource: (projectId: string, body: { name: string; provider: string; repo_url: string; branch: string; access_token?: string }) =>
     req<{ source: RadarSource; webhook_secret: string; webhook_path: string }>(`/api/v1/projects/${projectId}/radar/sources`, { method: 'POST', body: JSON.stringify(body) }),
+  updateRadarSource: (projectId: string, sourceId: string, body: { name?: string; repo_url?: string; branch?: string; enabled?: boolean; access_token?: string; clear_access_token?: boolean }) =>
+    req<RadarSource>(`/api/v1/projects/${projectId}/radar/sources/${sourceId}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteRadarSource: (projectId: string, sourceId: string) =>
     req(`/api/v1/projects/${projectId}/radar/sources/${sourceId}`, { method: 'DELETE' }),
   scanRadarSource: (projectId: string, sourceId: string) =>

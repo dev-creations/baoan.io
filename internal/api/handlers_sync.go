@@ -44,6 +44,29 @@ func (s *Server) handleCreateSyncConnection(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusCreated, conn)
 }
 
+func (s *Server) handleUpdateSyncConnection(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "admin")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	var req struct {
+		Name   string         `json:"name"`
+		Config map[string]any `json:"config"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	conn, err := s.sync.UpdateConnection(r.Context(), proj.ID, r.PathValue("connId"), req.Name, req.Config)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "sync.connection.update", "sync_connection", conn.ID, &proj.ID, map[string]any{"name": conn.Name}, p.IPAddress)
+	writeJSON(w, http.StatusOK, conn)
+}
+
 func (s *Server) handleDeleteSyncConnection(w http.ResponseWriter, r *http.Request) {
 	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "admin")
 	if err != nil {
@@ -108,6 +131,48 @@ func (s *Server) handleCreateSync(w http.ResponseWriter, r *http.Request) {
 	}
 	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "sync.create", "secret_sync", sy.ID, &proj.ID, map[string]any{"name": sy.Name, "env": env.Slug}, p.IPAddress)
 	writeJSON(w, http.StatusCreated, sy)
+}
+
+func (s *Server) handleUpdateSync(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "syncs:manage", "admin")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	var req struct {
+		Name          string         `json:"name"`
+		Env           string         `json:"env"`
+		FolderPath    string         `json:"folder_path"`
+		ConnectionID  string         `json:"connection_id"`
+		TargetConfig  map[string]any `json:"target_config"`
+		AutoSync      bool           `json:"auto_sync"`
+		DeleteRemoved bool           `json:"delete_removed"`
+		Enabled       *bool          `json:"enabled"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	env, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.Env)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	if !p.CanAccessEnv(env.Slug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for environment "+env.Slug)
+		return
+	}
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	sy, err := s.sync.UpdateSync(r.Context(), proj.ID, r.PathValue("syncId"), env.ID, req.FolderPath, req.ConnectionID, req.Name, req.TargetConfig, req.AutoSync, req.DeleteRemoved, enabled)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "sync.update", "secret_sync", sy.ID, &proj.ID, map[string]any{"name": sy.Name, "env": env.Slug, "enabled": sy.Enabled}, p.IPAddress)
+	writeJSON(w, http.StatusOK, sy)
 }
 
 func (s *Server) handleDeleteSync(w http.ResponseWriter, r *http.Request) {

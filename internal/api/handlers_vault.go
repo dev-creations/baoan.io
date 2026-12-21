@@ -59,6 +59,34 @@ func (s *Server) handleGetProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, proj)
 }
 
+func (s *Server) handleUpdateProject(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*", "admin")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only users can update project settings")
+		return
+	}
+	var req struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	updated, err := s.vault.UpdateProject(r.Context(), proj.ID, req.Name, req.Description)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	updated.ProjectRole = proj.ProjectRole
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "project.update", "project", proj.ID, &proj.ID, map[string]any{"name": updated.Name}, p.IPAddress)
+	writeJSON(w, http.StatusOK, updated)
+}
+
 func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "*", "owner")
 	if err != nil {
@@ -102,6 +130,88 @@ func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request)
 	}
 	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "environment.create", "environment", env.ID, &proj.ID, map[string]any{"slug": env.Slug}, p.IPAddress)
 	writeJSON(w, http.StatusCreated, env)
+}
+
+func (s *Server) handleUpdateEnvironment(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write", "admin")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	env, err := s.vault.UpdateEnvironment(r.Context(), proj.ID, r.PathValue("envId"), req.Name)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "environment.update", "environment", env.ID, &proj.ID, map[string]any{"name": env.Name}, p.IPAddress)
+	writeJSON(w, http.StatusOK, env)
+}
+
+func (s *Server) handleDeleteEnvironment(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write", "admin")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	envID := r.PathValue("envId")
+	if err := s.vault.DeleteEnvironment(r.Context(), proj.ID, envID); err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "environment.delete", "environment", envID, &proj.ID, nil, p.IPAddress)
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
+}
+
+func (s *Server) handleCopySecrets(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write", "editor")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	var req struct {
+		SourceEnv  string   `json:"source_env"`
+		TargetEnv  string   `json:"target_env"`
+		FolderPath string   `json:"folder_path"`
+		Keys       []string `json:"keys"`
+		Overwrite  bool     `json:"overwrite"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	srcEnv, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.SourceEnv)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "source environment not found")
+		return
+	}
+	dstEnv, err := s.vault.ResolveEnvironment(r.Context(), proj.ID, req.TargetEnv)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, "target environment not found")
+		return
+	}
+	if !p.CanAccessEnv(srcEnv.Slug) || !p.CanAccessEnv(dstEnv.Slug) {
+		writeErr(w, http.StatusForbidden, "token not authorized for source or target environment")
+		return
+	}
+	copied, skipped, err := s.vault.CopySecrets(r.Context(), proj.ID, srcEnv.ID, dstEnv.ID, req.FolderPath, req.Keys, req.Overwrite, p.ActorLabel())
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.copy", "environment", dstEnv.ID, &proj.ID, map[string]any{
+		"source_env": srcEnv.Slug,
+		"target_env": dstEnv.Slug,
+		"copied":     copied,
+		"skipped":    skipped,
+	}, p.IPAddress)
+	writeJSON(w, http.StatusOK, map[string]int{"copied": copied, "skipped": skipped})
 }
 
 func (s *Server) handleListSecrets(w http.ResponseWriter, r *http.Request) {

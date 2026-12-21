@@ -34,12 +34,22 @@ export const SECTION_TITLES: Record<Section, string> = {
 export interface ParsedRoute {
   projectSlug: string | null
   section: Section
+  inviteToken?: string | null
 }
 
 export function parseLocation(pathname: string): ParsedRoute {
   const parts = pathname.split('/').filter(Boolean)
   if (parts.length === 0) {
     return { projectSlug: null, section: 'vault' }
+  }
+  if (parts[0] === 'invite' && parts[1]) {
+    let tok = parts[1]
+    try {
+      tok = decodeURIComponent(parts[1])
+    } catch {
+      // keep raw
+    }
+    return { projectSlug: null, section: 'vault', inviteToken: tok }
   }
   if (parts[0] === 'team') {
     return { projectSlug: null, section: 'team' }

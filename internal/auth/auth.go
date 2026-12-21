@@ -24,16 +24,17 @@ const (
 )
 
 type Principal struct {
-	Type             string // "user" | "service_token"
-	UserID           string
-	Email            string
-	Name             string
-	Role             string // "owner" | "admin" | "member"
-	TokenID          string
-	TokenProjectID   string
-	TokenScopes      []string
-	TokenEnvSlugs    []string
-	IPAddress        string
+	Type           string // "user" | "service_token"
+	UserID         string
+	SessionID      string
+	Email          string
+	Name           string
+	Role           string // "owner" | "admin" | "member"
+	TokenID        string
+	TokenProjectID string
+	TokenScopes    []string
+	TokenEnvSlugs  []string
+	IPAddress      string
 }
 
 func (p *Principal) ActorLabel() string {
@@ -241,9 +242,9 @@ func (s *Service) AuthenticatePassword(ctx context.Context, email, password stri
 	email = strings.ToLower(strings.TrimSpace(email))
 	var u store.User
 	err := s.store.Pool.QueryRow(ctx, `
-		SELECT id, email, name, password_hash, role, oidc_sub, created_at
+		SELECT id, email, name, password_hash, role, oidc_sub, totp_enabled, created_at
 		FROM users WHERE email = $1
-	`, email).Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.OIDCSub, &u.CreatedAt)
+	`, email).Scan(&u.ID, &u.Email, &u.Name, &u.PasswordHash, &u.Role, &u.OIDCSub, &u.TOTPEnabled, &u.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		crypto.VerifyDummyPassword(password)
 		return nil, errors.New("invalid email or password")
@@ -261,16 +262,39 @@ func (s *Service) AuthenticatePassword(ctx context.Context, email, password stri
 	return &u, nil
 }
 
+func (s *Service) GetUserByID(ctx context.Context, userID string) (*store.User, error) {
+	var u store.User
+	err := s.store.Pool.QueryRow(ctx, `
+		SELECT id, email, name, role, oidc_sub, totp_enabled, created_at
+		FROM users WHERE id = $1
+	`, userID).Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.OIDCSub, &u.TOTPEnabled, &u.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, &StatusError{Code: http.StatusNotFound, Message: "user not found"}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
 func (s *Service) CreateSession(ctx context.Context, userID string) (string, time.Time, error) {
+	return s.CreateSessionWithMeta(ctx, userID, "", "")
+}
+
+func (s *Service) CreateSessionWithMeta(ctx context.Context, userID, ipAddress, userAgent string) (string, time.Time, error) {
 	token, _, hash, err := crypto.GeneratePrefixedToken("bn_sess_")
 	if err != nil {
 		return "", time.Time{}, err
 	}
+	userAgent = strings.TrimSpace(userAgent)
+	if len(userAgent) > 300 {
+		userAgent = userAgent[:300]
+	}
 	exp := time.Now().Add(7 * 24 * time.Hour)
 	_, err = s.store.Pool.Exec(ctx, `
-		INSERT INTO sessions(id, user_id, token_hash, expires_at)
-		VALUES($1, $2, $3, $4)
-	`, uuid.NewString(), userID, hash, exp)
+		INSERT INTO sessions(id, user_id, token_hash, ip_address, user_agent, last_seen_at, expires_at)
+		VALUES($1, $2, $3, $4, $5, NOW(), $6)
+	`, uuid.NewString(), userID, hash, strings.TrimSpace(ipAddress), userAgent, exp)
 	if err != nil {
 		return "", time.Time{}, err
 	}
@@ -411,16 +435,20 @@ func (s *Service) lookupSession(ctx context.Context, rawToken, ip string) (*Prin
 	hash := crypto.HashToken(rawToken)
 	var p Principal
 	err := s.store.Pool.QueryRow(ctx, `
-		SELECT u.id, u.email, u.name, u.role
+		SELECT s.id, u.id, u.email, u.name, u.role
 		FROM sessions s
 		JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $1 AND s.expires_at > NOW()
-	`, hash).Scan(&p.UserID, &p.Email, &p.Name, &p.Role)
+	`, hash).Scan(&p.SessionID, &p.UserID, &p.Email, &p.Name, &p.Role)
 	if err != nil {
 		return nil, errors.New("invalid or expired session")
 	}
 	p.Type = "user"
 	p.IPAddress = ip
+	_, _ = s.store.Pool.Exec(ctx, `
+		UPDATE sessions SET last_seen_at = NOW()
+		WHERE id = $1 AND last_seen_at < NOW() - INTERVAL '1 minute'
+	`, p.SessionID)
 	return &p, nil
 }
 

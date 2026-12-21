@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -29,9 +31,13 @@ import (
 
 func main() {
 	healthcheck := flag.Bool("healthcheck", false, "Probe local /api/v1/health endpoint and exit 0 if healthy")
+	rotateKey := flag.Bool("rotate-master-key", false, "Atomically re-encrypt all master-key-wrapped records to BAOAN_NEW_MASTER_KEY and exit")
 	flag.Parse()
 	if *healthcheck {
 		os.Exit(runHealthcheck())
+	}
+	if *rotateKey {
+		os.Exit(runRotateMasterKey())
 	}
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -128,6 +134,73 @@ func main() {
 	defer cancel()
 	_ = httpServer.Shutdown(shutdownCtx)
 	_ = proxyServer.Shutdown(shutdownCtx)
+}
+
+func runRotateMasterKey() int {
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	slog.SetDefault(logger)
+
+	cfg, err := config.Load()
+	if err != nil {
+		slog.Error("failed to load configuration", "err", err)
+		return 1
+	}
+
+	rawNew := strings.TrimSpace(os.Getenv("BAOAN_NEW_MASTER_KEY"))
+	if rawNew == "" {
+		if path := strings.TrimSpace(os.Getenv("BAOAN_NEW_MASTER_KEY_FILE")); path != "" {
+			b, err := os.ReadFile(path)
+			if err != nil {
+				slog.Error("failed to read BAOAN_NEW_MASTER_KEY_FILE", "err", err)
+				return 1
+			}
+			rawNew = strings.TrimSpace(string(b))
+		}
+	}
+	if rawNew == "" {
+		slog.Error("BAOAN_NEW_MASTER_KEY or BAOAN_NEW_MASTER_KEY_FILE must be set for --rotate-master-key")
+		return 1
+	}
+	newKey, err := config.DecodeMasterKey(rawNew)
+	if err != nil {
+		slog.Error("invalid BAOAN_NEW_MASTER_KEY", "err", err)
+		return 1
+	}
+	if bytes.Equal(cfg.MasterKey, newKey) {
+		slog.Error("BAOAN_NEW_MASTER_KEY must differ from current BAOAN_MASTER_KEY")
+		return 1
+	}
+
+	oldCipher, err := crypto.NewCipher(cfg.MasterKey)
+	if err != nil {
+		slog.Error("failed to initialize current cipher", "err", err)
+		return 1
+	}
+	newCipher, err := crypto.NewCipher(newKey)
+	if err != nil {
+		slog.Error("failed to initialize new cipher", "err", err)
+		return 1
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	st, err := store.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		slog.Error("failed to connect to PostgreSQL", "err", err)
+		return 1
+	}
+	defer st.Close()
+
+	report, err := st.RotateMasterKey(ctx, oldCipher, newCipher)
+	if err != nil {
+		slog.Error("master key rotation failed (transaction rolled back cleanly)", "err", err)
+		return 1
+	}
+	out, _ := json.Marshal(report)
+	slog.Info("master key rotation completed successfully", "report", string(out))
+	slog.Info("next step: replace BAOAN_MASTER_KEY with the new key and restart baoan-server")
+	return 0
 }
 
 func runHealthcheck() int {

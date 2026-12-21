@@ -1,11 +1,12 @@
 import React, { useEffect, useState } from 'react'
-import { Check, Copy, Key, Plus, RefreshCw, Trash2, UserPlus, Users, X } from 'lucide-react'
-import { api, AuditLog, Project, ProjectMember, ServiceToken, UserAccount } from '../api'
+import { Check, Copy, Key, Pencil, Plus, RefreshCw, Trash2, UserPlus, Users, X } from 'lucide-react'
+import { api, AuditLog, Environment, Project, ProjectMember, ServiceToken, UserAccount } from '../api'
 
 interface Props {
   project: Project
   isOrgAdmin: boolean
   isOrgOwner: boolean
+  onRefreshProjects: () => void
   onProjectDeleted: () => void
 }
 
@@ -20,7 +21,7 @@ const SCOPE_OPTIONS = [
   { id: 'audit:read', label: 'Read project audit logs' },
 ]
 
-export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onProjectDeleted }: Props) {
+export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProjects, onProjectDeleted }: Props) {
   const isOwner = isOrgOwner || project.project_role === 'owner'
   const isAdmin = isOwner || isOrgAdmin || project.project_role === 'admin'
   const [tab, setTab] = useState<'members' | 'tokens' | 'audit' | 'settings'>('members')
@@ -29,6 +30,19 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onProjectDele
   const [tokens, setTokens] = useState<ServiceToken[]>([])
   const [logs, setLogs] = useState<AuditLog[]>([])
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+
+  // Settings edit state
+  const [editProjName, setEditProjName] = useState(project.name)
+  const [editProjDesc, setEditProjDesc] = useState(project.description || '')
+  const [savingProj, setSavingProj] = useState(false)
+  const [renamingEnv, setRenamingEnv] = useState<Environment | null>(null)
+  const [envRenameVal, setEnvRenameVal] = useState('')
+
+  useEffect(() => {
+    setEditProjName(project.name)
+    setEditProjDesc(project.description || '')
+  }, [project.id, project.name, project.description])
 
   // Add member drawer
   const [showAddMember, setShowAddMember] = useState(false)
@@ -128,6 +142,7 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onProjectDele
       </div>
 
       {error && <div className="alert err">{error}</div>}
+      {notice && <div className="alert ok">{notice}</div>}
 
       {createdToken && (
         <div className="alert ok">
@@ -337,22 +352,152 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onProjectDele
       {tab === 'settings' && (
         <div className="form-stack">
           <div className="card">
-            <div className="card-header"><span className="card-title">Project details</span></div>
-            <div className="card-body form-grid-2">
-              <div>
-                <div className="label">Name</div>
-                <div style={{ marginTop: 4 }}>{project.name}</div>
+            <div className="card-header">
+              <span className="card-title">Project details</span>
+              <span className="tag">{formatRole(project.project_role)}</span>
+            </div>
+            {isAdmin ? (
+              <form
+                className="card-body form-stack"
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  setError('')
+                  setNotice('')
+                  setSavingProj(true)
+                  try {
+                    await api.updateProject(project.id, { name: editProjName, description: editProjDesc })
+                    setNotice('Project details updated.')
+                    onRefreshProjects()
+                  } catch (err) {
+                    setError((err as Error).message)
+                  } finally {
+                    setSavingProj(false)
+                  }
+                }}
+              >
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="label">Name</label>
+                    <input className="input" required value={editProjName} onChange={(e) => setEditProjName(e.target.value)} />
+                  </div>
+                  <div className="field">
+                    <label className="label">Slug</label>
+                    <input className="input mono" value={project.slug} disabled style={{ opacity: 0.7 }} />
+                  </div>
+                </div>
+                <div className="field">
+                  <label className="label">Description <span className="hint">(optional)</span></label>
+                  <input className="input" value={editProjDesc} onChange={(e) => setEditProjDesc(e.target.value)} placeholder="Service or team description" />
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                  <button
+                    type="submit"
+                    className="btn btn-primary"
+                    disabled={savingProj || (editProjName.trim() === project.name && editProjDesc.trim() === (project.description || ''))}
+                  >
+                    {savingProj ? 'Saving…' : 'Save changes'}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div className="card-body form-grid-2">
+                <div>
+                  <div className="label">Name</div>
+                  <div style={{ marginTop: 4 }}>{project.name}</div>
+                </div>
+                <div>
+                  <div className="label">Slug</div>
+                  <div className="mono" style={{ marginTop: 4 }}>{project.slug}</div>
+                </div>
+                {project.description && (
+                  <div style={{ gridColumn: '1 / -1' }}>
+                    <div className="label">Description</div>
+                    <div className="hint" style={{ marginTop: 4 }}>{project.description}</div>
+                  </div>
+                )}
               </div>
-              <div>
-                <div className="label">Slug</div>
-                <div className="mono" style={{ marginTop: 4 }}>{project.slug}</div>
+            )}
+          </div>
+
+          {isAdmin && (
+            <div className="card">
+              <div className="card-header">
+                <span className="card-title">Environments</span>
+                <span className="tab-count">{(project.environments || []).length}</span>
               </div>
-              <div>
-                <div className="label">Your role</div>
-                <div style={{ marginTop: 6 }}><span className="tag">{formatRole(project.project_role)}</span></div>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr><th>Name</th><th>Slug</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
+                  </thead>
+                  <tbody>
+                    {(project.environments || []).map((env) => (
+                      <tr key={env.id}>
+                        <td>
+                          {renamingEnv?.id === env.id ? (
+                            <form
+                              className="row"
+                              onSubmit={async (e) => {
+                                e.preventDefault()
+                                setError('')
+                                setNotice('')
+                                try {
+                                  await api.updateEnvironment(project.id, env.id, { name: envRenameVal })
+                                  setRenamingEnv(null)
+                                  setNotice(`Environment renamed to "${envRenameVal}".`)
+                                  onRefreshProjects()
+                                } catch (err) {
+                                  setError((err as Error).message)
+                                }
+                              }}
+                            >
+                              <input className="input" style={{ maxWidth: 220, padding: '5px 8px' }} required autoFocus value={envRenameVal} onChange={(e) => setEnvRenameVal(e.target.value)} />
+                              <button type="submit" className="btn btn-sm btn-primary">Save</button>
+                              <button type="button" className="btn btn-sm" onClick={() => setRenamingEnv(null)}>Cancel</button>
+                            </form>
+                          ) : (
+                            <span style={{ fontWeight: 500 }}>{env.name}</span>
+                          )}
+                        </td>
+                        <td className="mono hint">{env.slug}</td>
+                        <td style={{ textAlign: 'right' }}>
+                          <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
+                            <button
+                              className="btn btn-ghost btn-icon-sm"
+                              title="Rename environment"
+                              onClick={() => { setRenamingEnv(env); setEnvRenameVal(env.name) }}
+                            >
+                              <Pencil size={14} />
+                            </button>
+                            {(project.environments || []).length > 1 && (
+                              <button
+                                className="btn btn-ghost btn-icon-sm"
+                                title="Delete environment"
+                                onClick={async () => {
+                                  if (!confirm(`Delete environment "${env.name}" and all secrets inside it?`)) return
+                                  setError('')
+                                  setNotice('')
+                                  try {
+                                    await api.deleteEnvironment(project.id, env.id)
+                                    setNotice(`Environment "${env.name}" deleted.`)
+                                    onRefreshProjects()
+                                  } catch (err) {
+                                    setError((err as Error).message)
+                                  }
+                                }}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
-          </div>
+          )}
 
           {isOwner ? (
             <div className="card">

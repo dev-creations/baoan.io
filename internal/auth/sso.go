@@ -969,14 +969,25 @@ func (s *Service) CompleteSSOLogin(ctx context.Context, ident *ExternalIdentity)
 		return nil, err
 	}
 
-	// 3. Provision new user (first-ever user becomes organization owner)
+	// 3. Provision new user (first-ever user becomes organization owner; pending invites grant invited role)
 	var userCount int
 	if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM users`).Scan(&userCount); err != nil {
 		return nil, err
 	}
 	role := "member"
+	var consumedInviteID string
 	if userCount == 0 {
 		role = "owner"
+	} else {
+		var invID, invRole string
+		if invErr := tx.QueryRow(ctx, `
+			SELECT id, role FROM user_invites
+			WHERE email = $1 AND accepted_at IS NULL AND expires_at > NOW()
+			ORDER BY created_at DESC LIMIT 1
+		`, ident.Email).Scan(&invID, &invRole); invErr == nil {
+			role = invRole
+			consumedInviteID = invID
+		}
 	}
 	name := strings.TrimSpace(ident.Name)
 	if name == "" {
@@ -1007,6 +1018,9 @@ func (s *Service) CompleteSSOLogin(ctx context.Context, ident *ExternalIdentity)
 		VALUES($1, $2, $3, $4, $5, $6)
 	`, uuid.NewString(), u.ID, ident.Provider, ident.Subject, ident.Email, ident.Username); err != nil {
 		return nil, err
+	}
+	if consumedInviteID != "" {
+		_, _ = tx.Exec(ctx, `UPDATE user_invites SET accepted_at = NOW() WHERE id = $1`, consumedInviteID)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return nil, err

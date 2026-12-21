@@ -20,6 +20,12 @@ type RemoteRepoScanner interface {
 	ScanRemoteRepo(ctx context.Context, repoURL, branch string, customRules []store.RadarRule) ([]Match, error)
 }
 
+// AuthRemoteRepoScanner extends RemoteRepoScanner with authenticated private-repository cloning.
+type AuthRemoteRepoScanner interface {
+	RemoteRepoScanner
+	ScanRemoteRepoWithAuth(ctx context.Context, repoURL, branch, provider, accessToken string, customRules []store.RadarRule) ([]Match, error)
+}
+
 type Service struct {
 	store         *store.Store
 	cipher        *crypto.Cipher
@@ -36,7 +42,7 @@ func (s *Service) SetRemoteScanner(scanner RemoteRepoScanner) {
 	s.remoteScanner = scanner
 }
 
-func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, repoURL, branch string) (*store.RadarSource, string, error) {
+func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, repoURL, branch, accessToken string) (*store.RadarSource, string, error) {
 	if strings.TrimSpace(name) == "" {
 		return nil, "", errors.New("source name is required")
 	}
@@ -44,8 +50,8 @@ func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, r
 	if provider == "" {
 		provider = "github"
 	}
-	if provider != "github" && provider != "gitlab" {
-		return nil, "", errors.New("provider must be github or gitlab")
+	if provider != "github" && provider != "gitlab" && provider != "git_url" {
+		return nil, "", errors.New("provider must be github, gitlab, or git_url")
 	}
 	branch = strings.TrimSpace(branch)
 	if branch == "" {
@@ -60,31 +66,44 @@ func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, r
 			return nil, "", err
 		}
 	}
+	accessToken = strings.TrimSpace(accessToken)
 	webhookSecret, _, whHash, err := crypto.GeneratePrefixedToken("bn_wh_")
 	if err != nil {
 		return nil, "", err
 	}
 	src := &store.RadarSource{
-		ID:        uuid.NewString(),
-		ProjectID: projectID,
-		Name:      strings.TrimSpace(name),
-		Provider:  provider,
-		RepoURL:   repoURL,
-		Branch:    branch,
-		Enabled:   true,
+		ID:             uuid.NewString(),
+		ProjectID:      projectID,
+		Name:           strings.TrimSpace(name),
+		Provider:       provider,
+		RepoURL:        repoURL,
+		Branch:         branch,
+		HasAccessToken: accessToken != "",
+		Enabled:        true,
 	}
 	var encSecret, nonce []byte
+	var encToken, tokenNonce []byte
 	if s.cipher != nil {
 		encSecret, nonce, err = s.cipher.EncryptWithMaster([]byte(webhookSecret), crypto.RadarWebhookAAD(projectID, src.ID))
 		if err != nil {
 			return nil, "", err
 		}
+		if accessToken != "" {
+			encToken, tokenNonce, err = s.cipher.EncryptWithMaster([]byte(accessToken), crypto.RadarAccessTokenAAD(projectID, src.ID))
+			if err != nil {
+				return nil, "", err
+			}
+		}
 	}
 	err = s.store.Pool.QueryRow(ctx, `
-		INSERT INTO radar_sources(id, project_id, name, provider, repo_url, branch, webhook_secret_hash, encrypted_webhook_secret, webhook_secret_nonce, enabled)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,TRUE)
+		INSERT INTO radar_sources(
+			id, project_id, name, provider, repo_url, branch,
+			webhook_secret_hash, encrypted_webhook_secret, webhook_secret_nonce,
+			encrypted_access_token, access_token_nonce, enabled
+		)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,TRUE)
 		RETURNING created_at
-	`, src.ID, src.ProjectID, src.Name, src.Provider, src.RepoURL, src.Branch, whHash, encSecret, nonce).Scan(&src.CreatedAt)
+	`, src.ID, src.ProjectID, src.Name, src.Provider, src.RepoURL, src.Branch, whHash, encSecret, nonce, encToken, tokenNonce).Scan(&src.CreatedAt)
 	if err != nil {
 		return nil, "", err
 	}
@@ -92,9 +111,77 @@ func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, r
 	return src, webhookSecret, nil
 }
 
+func (s *Service) UpdateSource(ctx context.Context, projectID, sourceID, name, repoURL, branch string, enabled *bool, accessToken string, clearAccessToken bool) (*store.RadarSource, error) {
+	var cur store.RadarSource
+	var curEncTok, curTokNonce []byte
+	err := s.store.Pool.QueryRow(ctx, `
+		SELECT id, project_id, name, provider, repo_url, branch, enabled, last_scanned_at, created_at,
+		       encrypted_access_token, access_token_nonce
+		FROM radar_sources WHERE id = $1 AND project_id = $2
+	`, sourceID, projectID).Scan(
+		&cur.ID, &cur.ProjectID, &cur.Name, &cur.Provider, &cur.RepoURL, &cur.Branch,
+		&cur.Enabled, &cur.LastScannedAt, &cur.CreatedAt, &curEncTok, &curTokNonce,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errors.New("radar source not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	if strings.TrimSpace(name) != "" {
+		cur.Name = strings.TrimSpace(name)
+	}
+	if strings.TrimSpace(branch) != "" {
+		if err := ValidateBranch(branch); err != nil {
+			return nil, err
+		}
+		cur.Branch = strings.TrimSpace(branch)
+	}
+	if repoURL != "" {
+		repoURL = strings.TrimSpace(repoURL)
+		if err := ValidateRepoURL(ctx, repoURL, s.allowPrivate); err != nil {
+			return nil, err
+		}
+		cur.RepoURL = repoURL
+	}
+	if enabled != nil {
+		cur.Enabled = *enabled
+	}
+
+	accessToken = strings.TrimSpace(accessToken)
+	if clearAccessToken {
+		curEncTok = nil
+		curTokNonce = nil
+	} else if accessToken != "" {
+		if s.cipher == nil {
+			return nil, errors.New("encryption cipher not initialized")
+		}
+		curEncTok, curTokNonce, err = s.cipher.EncryptWithMaster([]byte(accessToken), crypto.RadarAccessTokenAAD(projectID, sourceID))
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	_, err = s.store.Pool.Exec(ctx, `
+		UPDATE radar_sources
+		SET name = $3, repo_url = $4, branch = $5, enabled = $6,
+		    encrypted_access_token = $7, access_token_nonce = $8
+		WHERE id = $1 AND project_id = $2
+	`, sourceID, projectID, cur.Name, cur.RepoURL, cur.Branch, cur.Enabled, curEncTok, curTokNonce)
+	if err != nil {
+		return nil, err
+	}
+	cur.HasAccessToken = len(curEncTok) > 0
+	cur.RepoURL = RedactURLCredentials(cur.RepoURL)
+	return &cur, nil
+}
+
 func (s *Service) ListSources(ctx context.Context, projectID string) ([]store.RadarSource, error) {
 	rows, err := s.store.Pool.Query(ctx, `
-		SELECT id, project_id, name, provider, repo_url, branch, enabled, last_scanned_at, created_at
+		SELECT id, project_id, name, provider, repo_url, branch,
+		       (encrypted_access_token IS NOT NULL AND octet_length(encrypted_access_token) > 0) AS has_access_token,
+		       enabled, last_scanned_at, created_at
 		FROM radar_sources WHERE project_id = $1 ORDER BY created_at DESC
 	`, projectID)
 	if err != nil {
@@ -104,7 +191,7 @@ func (s *Service) ListSources(ctx context.Context, projectID string) ([]store.Ra
 	out := []store.RadarSource{}
 	for rows.Next() {
 		var src store.RadarSource
-		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Name, &src.Provider, &src.RepoURL, &src.Branch, &src.Enabled, &src.LastScannedAt, &src.CreatedAt); err != nil {
+		if err := rows.Scan(&src.ID, &src.ProjectID, &src.Name, &src.Provider, &src.RepoURL, &src.Branch, &src.HasAccessToken, &src.Enabled, &src.LastScannedAt, &src.CreatedAt); err != nil {
 			return nil, err
 		}
 		src.RepoURL = RedactURLCredentials(src.RepoURL)
@@ -254,6 +341,23 @@ func (s *Service) ScanSource(ctx context.Context, sourceID string) ([]Match, err
 	return s.scanSource(ctx, "", sourceID)
 }
 
+func (s *Service) sourceAccessToken(ctx context.Context, projectID, sourceID string) string {
+	if s.cipher == nil {
+		return ""
+	}
+	var encTok, nonce []byte
+	if err := s.store.Pool.QueryRow(ctx, `
+		SELECT encrypted_access_token, access_token_nonce FROM radar_sources WHERE id = $1 AND project_id = $2
+	`, sourceID, projectID).Scan(&encTok, &nonce); err != nil || len(encTok) == 0 || len(nonce) == 0 {
+		return ""
+	}
+	pt, err := s.cipher.DecryptWithMaster(encTok, nonce, crypto.RadarAccessTokenAAD(projectID, sourceID))
+	if err != nil {
+		return ""
+	}
+	return string(pt)
+}
+
 func (s *Service) scanSource(ctx context.Context, projectID, sourceID string) ([]Match, error) {
 	src, _, _, err := s.GetSource(ctx, sourceID)
 	if err != nil {
@@ -269,11 +373,16 @@ func (s *Service) scanSource(ctx context.Context, projectID, sourceID string) ([
 	if err != nil {
 		return nil, err
 	}
+	accessToken := s.sourceAccessToken(ctx, src.ProjectID, src.ID)
 	var matches []Match
 	if s.remoteScanner != nil {
-		matches, err = s.remoteScanner.ScanRemoteRepo(ctx, src.RepoURL, src.Branch, customRules)
+		if authScanner, ok := s.remoteScanner.(AuthRemoteRepoScanner); ok {
+			matches, err = authScanner.ScanRemoteRepoWithAuth(ctx, src.RepoURL, src.Branch, src.Provider, accessToken, customRules)
+		} else {
+			matches, err = s.remoteScanner.ScanRemoteRepo(ctx, src.RepoURL, src.Branch, customRules)
+		}
 	} else {
-		matches, err = NewEngine(customRules).ScanRemoteRepo(ctx, src.RepoURL, src.Branch, s.allowPrivate)
+		matches, err = NewEngine(customRules).ScanRemoteRepoWithAuth(ctx, src.RepoURL, src.Branch, src.Provider, accessToken, s.allowPrivate)
 	}
 	if err != nil {
 		return nil, err

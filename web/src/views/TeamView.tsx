@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react'
-import { Check, Copy, Plus, Settings, Trash2, Users, X } from 'lucide-react'
-import { api, SSOProviderConfig, UserAccount } from '../api'
+import { Check, Copy, Link2, Plus, Settings, Trash2, Users, X } from 'lucide-react'
+import { api, SSOProviderConfig, UserAccount, UserInvite } from '../api'
 import { ProviderIcon } from '../components/ProviderIcon'
 
 interface Props {
@@ -41,11 +41,21 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
   const canManageSSO = currentUserRole === 'owner' || currentUserRole === 'admin'
   const [tab, setTab] = useState<'users' | 'sso'>(canManageSSO ? initialTab : 'users')
   const [users, setUsers] = useState<UserAccount[]>([])
+  const [invites, setInvites] = useState<UserInvite[]>([])
   const [ssoProviders, setSsoProviders] = useState<SSOProviderConfig[]>([])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
-  // Add user drawer
+  // Invite drawer
+  const [showInvite, setShowInvite] = useState(false)
+  const [invEmail, setInvEmail] = useState('')
+  const [invName, setInvName] = useState('')
+  const [invRole, setInvRole] = useState('member')
+  const [invTTL, setInvTTL] = useState(48)
+  const [invErr, setInvErr] = useState('')
+  const [createdInviteURL, setCreatedInviteURL] = useState('')
+
+  // Direct create user drawer
   const [showCreate, setShowCreate] = useState(false)
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -73,8 +83,9 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
   const load = async () => {
     setError('')
     try {
-      const u = await api.listUsers()
+      const [u, inv] = await Promise.all([api.listUsers(), api.listInvites()])
       setUsers(u)
+      setInvites(inv)
       if (canManageSSO) {
         setSsoProviders(await api.listSSOProviders())
       }
@@ -86,6 +97,28 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
   useEffect(() => {
     load()
   }, [canManageSSO])
+
+  const handleCreateInvite = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setInvErr('')
+    setNotice('')
+    try {
+      const res = await api.createInvite({
+        email: invEmail,
+        name: invName,
+        role: isOrgOwner ? invRole : 'member',
+        ttl_hours: invTTL,
+      })
+      setShowInvite(false)
+      setInvEmail('')
+      setInvName('')
+      setInvRole('member')
+      setCreatedInviteURL(res.invite_url)
+      await load()
+    } catch (err) {
+      setInvErr((err as Error).message)
+    }
+  }
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -120,6 +153,16 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
     setError('')
     try {
       await api.deleteUser(u.id)
+      await load()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
+
+  const handleRevokeInvite = async (inv: UserInvite) => {
+    setError('')
+    try {
+      await api.revokeInvite(inv.id)
       await load()
     } catch (err) {
       setError((err as Error).message)
@@ -195,9 +238,14 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
           </p>
         </div>
         {tab === 'users' && (
-          <button className="btn btn-primary" onClick={() => { setCreateErr(''); setRole('member'); setShowCreate(true) }}>
-            <Plus size={14} /> Add user
-          </button>
+          <div className="row">
+            <button className="btn" onClick={() => { setCreateErr(''); setRole('member'); setShowCreate(true) }}>
+              <Plus size={14} /> Create manually
+            </button>
+            <button className="btn btn-primary" onClick={() => { setInvErr(''); setInvRole('member'); setShowInvite(true) }}>
+              <Link2 size={14} /> Invite user
+            </button>
+          </div>
         )}
       </div>
 
@@ -215,65 +263,128 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
       {error && <div className="alert err">{error}</div>}
       {notice && <div className="alert ok">{notice}</div>}
 
-      {tab === 'users' && (
-        <div className="card">
-          <div className="table-scroll">
-            {users.length === 0 ? (
-              <div className="empty">
-                <div className="empty-icon"><Users size={18} /></div>
-                <div className="empty-title">No users</div>
-              </div>
-            ) : (
-              <table>
-                <thead>
-                  <tr>
-                    <th>User</th>
-                    <th>Organization role</th>
-                    <th>Created</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.map((u) => {
-                    const canDelete = u.id !== currentUserId && (isOrgOwner || u.role === 'member')
-                    return (
-                      <tr key={u.id}>
-                        <td>
-                          <div style={{ fontWeight: 500 }}>
-                            {u.name} {u.id === currentUserId && <span className="tag" style={{ marginLeft: 6 }}>You</span>}
-                          </div>
-                          <div className="hint mono">{u.email}</div>
-                        </td>
-                        <td style={{ width: 170 }}>
-                          {isOrgOwner ? (
-                            <select
-                              className="select-clean"
-                              value={u.role}
-                              onChange={(e) => handleRoleChange(u, e.target.value)}
-                            >
-                              <option value="owner">Owner</option>
-                              <option value="admin">Admin</option>
-                              <option value="member">Member</option>
-                            </select>
-                          ) : (
-                            <span className="tag">{formatRole(u.role)}</span>
-                          )}
-                        </td>
-                        <td className="hint">{new Date(u.created_at).toLocaleDateString()}</td>
-                        <td style={{ textAlign: 'right' }}>
-                          {canDelete && (
-                            <button className="btn btn-ghost btn-icon-sm" title="Delete user" onClick={() => handleDelete(u)}>
-                              <Trash2 size={14} />
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            )}
+      {createdInviteURL && (
+        <div className="alert ok">
+          <div className="row-between">
+            <span style={{ fontWeight: 500 }}>One-time invite link created — share it with the user (shown once):</span>
+            <div className="row">
+              <button className="btn btn-sm" onClick={() => copyText('invite-url', createdInviteURL)}>
+                {copiedId === 'invite-url' ? <Check size={12} /> : <Copy size={12} />}
+                {copiedId === 'invite-url' ? 'Copied' : 'Copy link'}
+              </button>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setCreatedInviteURL('')}>
+                <X size={14} />
+              </button>
+            </div>
           </div>
+          <div className="code-box">{createdInviteURL}</div>
+        </div>
+      )}
+
+      {tab === 'users' && (
+        <div className="form-stack" style={{ gap: 20 }}>
+          <div className="card">
+            <div className="table-scroll">
+              {users.length === 0 ? (
+                <div className="empty">
+                  <div className="empty-icon"><Users size={18} /></div>
+                  <div className="empty-title">No users</div>
+                </div>
+              ) : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>User</th>
+                      <th>Organization role</th>
+                      <th>Created</th>
+                      <th style={{ textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {users.map((u) => {
+                      const canDelete = u.id !== currentUserId && (isOrgOwner || u.role === 'member')
+                      return (
+                        <tr key={u.id}>
+                          <td>
+                            <div style={{ fontWeight: 500 }}>
+                              {u.name} {u.id === currentUserId && <span className="tag" style={{ marginLeft: 6 }}>You</span>}
+                            </div>
+                            <div className="hint mono">{u.email}</div>
+                          </td>
+                          <td style={{ width: 170 }}>
+                            {isOrgOwner ? (
+                              <select
+                                className="select-clean"
+                                value={u.role}
+                                onChange={(e) => handleRoleChange(u, e.target.value)}
+                              >
+                                <option value="owner">Owner</option>
+                                <option value="admin">Admin</option>
+                                <option value="member">Member</option>
+                              </select>
+                            ) : (
+                              <span className="tag">{formatRole(u.role)}</span>
+                            )}
+                          </td>
+                          <td className="hint">{new Date(u.created_at).toLocaleDateString()}</td>
+                          <td style={{ textAlign: 'right' }}>
+                            {canDelete && (
+                              <button className="btn btn-ghost btn-icon-sm" title="Delete user" onClick={() => handleDelete(u)}>
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+
+          {invites.length > 0 && (
+            <div className="card">
+              <div className="card-header">
+                <span className="card-title">Pending invitations</span>
+                <span className="tab-count">{invites.length}</span>
+              </div>
+              <div className="table-scroll">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Email</th>
+                      <th>Role</th>
+                      <th>Expires</th>
+                      <th style={{ textAlign: 'right' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {invites.map((inv) => {
+                      const canRevoke = isOrgOwner || inv.role === 'member'
+                      return (
+                        <tr key={inv.id}>
+                          <td>
+                            <div className="mono" style={{ fontWeight: 500, fontSize: 12.5 }}>{inv.email}</div>
+                            {inv.name && <div className="hint">{inv.name}</div>}
+                          </td>
+                          <td><span className="tag">{formatRole(inv.role)}</span></td>
+                          <td className="hint">{new Date(inv.expires_at).toLocaleString()}</td>
+                          <td style={{ textAlign: 'right' }}>
+                            {canRevoke && (
+                              <button className="btn btn-ghost btn-icon-sm" title="Revoke invitation" onClick={() => handleRevokeInvite(inv)}>
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -332,12 +443,62 @@ export function TeamView({ currentUserId, currentUserRole, initialTab = 'users' 
         </div>
       )}
 
-      {/* Add User Drawer */}
+      {/* Invite User Drawer */}
+      {showInvite && (
+        <div className="overlay" onClick={() => setShowInvite(false)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-title">Invite user</div>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowInvite(false)}><X size={16} /></button>
+            </div>
+            <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleCreateInvite}>
+              <div className="drawer-body form-stack">
+                {invErr && <div className="alert err" style={{ marginBottom: 0 }}>{invErr}</div>}
+                <p className="hint">
+                  Generate a one-time invitation link. The recipient chooses their own password or signs in with an enabled SSO provider.
+                </p>
+                <div className="field">
+                  <label className="label">Email</label>
+                  <input className="input" type="email" required autoFocus placeholder="jordan@company.com" value={invEmail} onChange={(e) => setInvEmail(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label className="label">Full name <span className="hint">(optional)</span></label>
+                  <input className="input" placeholder="Jordan Lee" value={invName} onChange={(e) => setInvName(e.target.value)} />
+                </div>
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="label">Organization role</label>
+                    <select className="select-clean" value={isOrgOwner ? invRole : 'member'} disabled={!isOrgOwner} onChange={(e) => setInvRole(e.target.value)}>
+                      <option value="member">Member</option>
+                      {isOrgOwner && <option value="admin">Admin</option>}
+                      {isOrgOwner && <option value="owner">Owner</option>}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="label">Link expires in</label>
+                    <select className="select-clean" value={invTTL} onChange={(e) => setInvTTL(Number(e.target.value))}>
+                      <option value={24}>24 hours</option>
+                      <option value={48}>48 hours</option>
+                      <option value={168}>7 days</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+              <div className="drawer-foot">
+                <button type="button" className="btn" onClick={() => setShowInvite(false)}>Cancel</button>
+                <button type="submit" className="btn btn-primary">Create invite link</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Manual Create User Drawer */}
       {showCreate && (
         <div className="overlay" onClick={() => setShowCreate(false)}>
           <div className="drawer" onClick={(e) => e.stopPropagation()}>
             <div className="drawer-head">
-              <div className="drawer-title">Add user</div>
+              <div className="drawer-title">Create user manually</div>
               <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowCreate(false)}><X size={16} /></button>
             </div>
             <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleCreate}>

@@ -91,6 +91,8 @@ func main() {
 func runOneshot() int {
 	repoURL := strings.TrimSpace(os.Getenv("BAOAN_SCAN_REPO_URL"))
 	branch := strings.TrimSpace(os.Getenv("BAOAN_SCAN_BRANCH"))
+	provider := strings.TrimSpace(os.Getenv("BAOAN_SCAN_PROVIDER"))
+	accessToken := strings.TrimSpace(os.Getenv("BAOAN_SCAN_ACCESS_TOKEN"))
 	allowPrivate := envBool("BAOAN_SCAN_ALLOW_PRIVATE", false)
 
 	var customRules []store.RadarRule
@@ -104,7 +106,7 @@ func runOneshot() int {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	matches, err := radar.NewEngine(customRules).ScanRemoteRepo(ctx, repoURL, branch, allowPrivate)
+	matches, err := radar.NewEngine(customRules).ScanRemoteRepoWithAuth(ctx, repoURL, branch, provider, accessToken, allowPrivate)
 	if err != nil {
 		emitOneshot(sandbox.ScanResult{Error: err.Error()})
 		return 1

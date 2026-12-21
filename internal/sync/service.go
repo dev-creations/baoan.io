@@ -123,6 +123,63 @@ func (s *Service) ListConnections(ctx context.Context, projectID string) ([]stor
 	return out, nil
 }
 
+func (s *Service) UpdateConnection(ctx context.Context, projectID, connID, name string, cfg map[string]any) (*store.SyncConnection, error) {
+	var cur store.SyncConnection
+	err := s.store.Pool.QueryRow(ctx, `
+		SELECT id, project_id, name, provider, encrypted_config, config_nonce, created_at, updated_at
+		FROM sync_connections WHERE id = $1 AND project_id = $2
+	`, connID, projectID).Scan(&cur.ID, &cur.ProjectID, &cur.Name, &cur.Provider, &cur.EncryptedConfig, &cur.ConfigNonce, &cur.CreatedAt, &cur.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errors.New("sync connection not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	prov, ok := s.providers[cur.Provider]
+	if !ok {
+		return nil, fmt.Errorf("unknown sync provider %q", cur.Provider)
+	}
+	if strings.TrimSpace(name) != "" {
+		cur.Name = strings.TrimSpace(name)
+	}
+
+	merged := map[string]any{}
+	if pt, err := s.cipher.DecryptWithMaster(cur.EncryptedConfig, cur.ConfigNonce, crypto.SyncConfigAAD(projectID, connID)); err == nil {
+		_ = json.Unmarshal(pt, &merged)
+	}
+	for k, v := range cfg {
+		if strings.HasPrefix(k, "_") {
+			continue
+		}
+		// Keep existing secret value when submitted blank during edit
+		if str, isStr := v.(string); isStr && strings.TrimSpace(str) == "" {
+			continue
+		}
+		merged[k] = v
+	}
+	if err := prov.ValidateConnection(ctx, withProjectScope(merged, projectID)); err != nil {
+		return nil, err
+	}
+	rawCfg, err := json.Marshal(merged)
+	if err != nil {
+		return nil, err
+	}
+	encCfg, nonce, err := s.cipher.EncryptWithMaster(rawCfg, crypto.SyncConfigAAD(projectID, connID))
+	if err != nil {
+		return nil, err
+	}
+	err = s.store.Pool.QueryRow(ctx, `
+		UPDATE sync_connections SET name = $3, encrypted_config = $4, config_nonce = $5, updated_at = NOW()
+		WHERE id = $1 AND project_id = $2
+		RETURNING updated_at
+	`, connID, projectID, cur.Name, encCfg, nonce).Scan(&cur.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	cur.ConfigPreview = s.redactConfig(prov.Meta(), merged)
+	return &cur, nil
+}
+
 func (s *Service) DeleteConnection(ctx context.Context, projectID, connID string) error {
 	_, err := s.store.Pool.Exec(ctx, `DELETE FROM sync_connections WHERE id = $1 AND project_id = $2`, connID, projectID)
 	return err
@@ -225,6 +282,47 @@ func (s *Service) ListSyncs(ctx context.Context, projectID string) ([]store.Secr
 		out = append(out, sy)
 	}
 	return out, nil
+}
+
+func (s *Service) UpdateSync(ctx context.Context, projectID, syncID, envID, folderPath, connectionID, name string, targetCfg map[string]any, autoSync, deleteRemoved, enabled bool) (*store.SecretSync, error) {
+	if strings.TrimSpace(name) == "" {
+		return nil, errors.New("sync name is required")
+	}
+	var connExists bool
+	if err := s.store.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sync_connections WHERE id = $1 AND project_id = $2)`, connectionID, projectID).Scan(&connExists); err != nil {
+		return nil, err
+	}
+	if !connExists {
+		return nil, errors.New("sync connection not found in project")
+	}
+	if folderPath != "*" {
+		folderPath = vault.NormalizeFolder(folderPath)
+	}
+	if targetCfg == nil {
+		targetCfg = map[string]any{}
+	}
+	targetJSON, _ := json.Marshal(targetCfg)
+
+	var sy store.SecretSync
+	err := s.store.Pool.QueryRow(ctx, `
+		UPDATE secret_syncs
+		SET environment_id = $3, folder_path = $4, connection_id = $5, name = $6,
+		    target_config = $7, auto_sync = $8, delete_removed = $9, enabled = $10, updated_at = NOW()
+		WHERE id = $1 AND project_id = $2
+		RETURNING id, project_id, environment_id, folder_path, connection_id, name,
+		          auto_sync, delete_removed, enabled, last_synced_at, last_status, last_error, created_at, updated_at
+	`, syncID, projectID, envID, folderPath, connectionID, strings.TrimSpace(name), targetJSON, autoSync, deleteRemoved, enabled).Scan(
+		&sy.ID, &sy.ProjectID, &sy.EnvironmentID, &sy.FolderPath, &sy.ConnectionID, &sy.Name,
+		&sy.AutoSync, &sy.DeleteRemoved, &sy.Enabled, &sy.LastSyncedAt, &sy.LastStatus, &sy.LastError, &sy.CreatedAt, &sy.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errors.New("sync not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	sy.TargetConfig = targetCfg
+	return &sy, nil
 }
 
 func (s *Service) DeleteSync(ctx context.Context, projectID, syncID string) error {

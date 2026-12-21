@@ -238,6 +238,105 @@ func (s *Service) GetProject(ctx context.Context, idOrSlug string) (*store.Proje
 	return &p, nil
 }
 
+func (s *Service) UpdateProject(ctx context.Context, projectID, name, description string) (*store.Project, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("project name is required")
+	}
+	description = strings.TrimSpace(description)
+	tag, err := s.store.Pool.Exec(ctx, `
+		UPDATE projects SET name = $2, description = $3, updated_at = NOW()
+		WHERE id = $1
+	`, projectID, name, description)
+	if err != nil {
+		return nil, err
+	}
+	if tag.RowsAffected() == 0 {
+		return nil, errors.New("project not found")
+	}
+	return s.GetProject(ctx, projectID)
+}
+
+func (s *Service) UpdateEnvironment(ctx context.Context, projectID, envID, name string) (*store.Environment, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("environment name is required")
+	}
+	var env store.Environment
+	err := s.store.Pool.QueryRow(ctx, `
+		UPDATE environments SET name = $3
+		WHERE id = $1 AND project_id = $2
+		RETURNING id, project_id, slug, name, position, created_at
+	`, envID, projectID, name).Scan(&env.ID, &env.ProjectID, &env.Slug, &env.Name, &env.Position, &env.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, errors.New("environment not found")
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &env, nil
+}
+
+func (s *Service) DeleteEnvironment(ctx context.Context, projectID, envID string) error {
+	var total int
+	if err := s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM environments WHERE project_id = $1`, projectID).Scan(&total); err != nil {
+		return err
+	}
+	if total <= 1 {
+		return errors.New("cannot delete the last remaining environment in a project")
+	}
+	tag, err := s.store.Pool.Exec(ctx, `DELETE FROM environments WHERE id = $1 AND project_id = $2`, envID, projectID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("environment not found")
+	}
+	return nil
+}
+
+// CopySecrets copies secrets from sourceEnvID into targetEnvID (optionally restricted to selected keys).
+func (s *Service) CopySecrets(ctx context.Context, projectID, sourceEnvID, targetEnvID, folderPath string, keys []string, overwrite bool, actor string) (copied int, skipped int, err error) {
+	if sourceEnvID == targetEnvID {
+		return 0, 0, errors.New("source and target environments must differ")
+	}
+	if folderPath == "" {
+		folderPath = "*"
+	}
+	srcSecrets, err := s.ListSecrets(ctx, projectID, sourceEnvID, folderPath)
+	if err != nil {
+		return 0, 0, err
+	}
+	dstSecrets, err := s.ListSecrets(ctx, projectID, targetEnvID, folderPath)
+	if err != nil {
+		return 0, 0, err
+	}
+	existing := make(map[string]bool, len(dstSecrets))
+	for _, ds := range dstSecrets {
+		existing[ds.FolderPath+"::"+ds.Key] = true
+	}
+	keyFilter := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		if tk := strings.TrimSpace(k); tk != "" {
+			keyFilter[tk] = true
+		}
+	}
+	for _, sec := range srcSecrets {
+		if len(keyFilter) > 0 && !keyFilter[sec.Key] {
+			continue
+		}
+		if !overwrite && existing[sec.FolderPath+"::"+sec.Key] {
+			skipped++
+			continue
+		}
+		if _, err := s.UpsertSecret(ctx, projectID, targetEnvID, sec.FolderPath, sec.Key, sec.Value, sec.Description, "Copied from another environment", actor); err != nil {
+			return copied, skipped, err
+		}
+		copied++
+	}
+	return copied, skipped, nil
+}
+
 func (s *Service) DeleteProject(ctx context.Context, projectID string) error {
 	_, err := s.store.Pool.Exec(ctx, `DELETE FROM projects WHERE id = $1`, projectID)
 	return err

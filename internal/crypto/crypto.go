@@ -131,9 +131,19 @@ func RadarWebhookAAD(projectID, sourceID string) []byte {
 	return []byte(fmt.Sprintf("baoan:radar-webhook:%s:%s", projectID, sourceID))
 }
 
+// RadarAccessTokenAAD binds an encrypted Radar private-repo access token to its project and source ID.
+func RadarAccessTokenAAD(projectID, sourceID string) []byte {
+	return []byte(fmt.Sprintf("baoan:radar-token:%s:%s", projectID, sourceID))
+}
+
 // SSOProviderAAD binds an encrypted SSO OAuth/OIDC client secret to its provider identifier.
 func SSOProviderAAD(provider string) []byte {
 	return []byte(fmt.Sprintf("baoan:sso-provider:%s", provider))
+}
+
+// UserTOTPAAD binds an encrypted user TOTP secret to its user ID.
+func UserTOTPAAD(userID string) []byte {
+	return []byte(fmt.Sprintf("baoan:user-totp:%s", userID))
 }
 
 // HashPassword hashes a user password with Argon2id (64 MiB, 3 iterations, 1 thread).

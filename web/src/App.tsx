@@ -14,7 +14,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
-import { api, OverviewStats, Project, PublicSSOProvider } from './api'
+import { api, OverviewStats, Project, PublicInviteInfo, PublicSSOProvider } from './api'
 import { VaultView } from './views/VaultView'
 import { SyncsView } from './views/SyncsView'
 import { AgentVaultView } from './views/AgentVaultView'
@@ -62,6 +62,13 @@ export default function App() {
   const [password, setPassword] = useState('')
   const [authError, setAuthError] = useState('')
   const [authBusy, setAuthBusy] = useState(false)
+  const [mfaChallenge, setMfaChallenge] = useState('')
+  const [mfaCode, setMfaCode] = useState('')
+
+  // Invitation acceptance flow (/invite/<token>)
+  const [inviteToken, setInviteToken] = useState<string | null>(parseLocation(window.location.pathname).inviteToken || null)
+  const [inviteInfo, setInviteInfo] = useState<PublicInviteInfo | null>(null)
+  const [inviteErr, setInviteErr] = useState('')
 
   // Workspace (initialized from current URL permalink)
   const initialRoute = parseLocation(window.location.pathname)
@@ -108,7 +115,23 @@ export default function App() {
             : []
       setSsoProviders(providers)
       if (st.authenticated) {
+        setInviteToken(null)
         await loadWorkspace()
+      } else {
+        const parsed = parseLocation(window.location.pathname)
+        if (parsed.inviteToken) {
+          setInviteToken(parsed.inviteToken)
+          try {
+            const info = await api.getPublicInvite(parsed.inviteToken)
+            setInviteInfo(info)
+            setName(info.name || '')
+            if (info.sso_providers && info.sso_providers.length > 0) {
+              setSsoProviders(info.sso_providers)
+            }
+          } catch (err) {
+            setInviteErr((err as Error).message)
+          }
+        }
       }
     } finally {
       setBooting(false)
@@ -190,12 +213,40 @@ export default function App() {
     setAuthError('')
     setAuthBusy(true)
     try {
-      if (needsSetup) {
+      if (mfaChallenge) {
+        await api.loginTOTP({ challenge_token: mfaChallenge, code: mfaCode })
+        setMfaChallenge('')
+        setMfaCode('')
+      } else if (needsSetup) {
         await api.setup({ email, name, password })
       } else {
-        await api.login({ email, password })
+        const res = await api.login({ email, password })
+        if (res.mfa_required && res.challenge_token) {
+          setMfaChallenge(res.challenge_token)
+          setMfaCode('')
+          return
+        }
       }
       setNeedsSetup(false)
+      setAuthed(true)
+      await loadWorkspace()
+    } catch (err) {
+      setAuthError((err as Error).message)
+    } finally {
+      setAuthBusy(false)
+    }
+  }
+
+  const handleAcceptInvite = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!inviteToken) return
+    setAuthError('')
+    setAuthBusy(true)
+    try {
+      await api.acceptInvite(inviteToken, { name, password })
+      setInviteToken(null)
+      setInviteInfo(null)
+      window.history.replaceState(null, '', '/')
       setAuthed(true)
       await loadWorkspace()
     } catch (err) {
@@ -230,6 +281,80 @@ export default function App() {
     )
   }
 
+  if (!authed && inviteToken) {
+    return (
+      <div className="auth-page">
+        <div className="auth-box">
+          <div className="auth-head">
+            <div className="brand" style={{ padding: 0, marginBottom: 8 }}>
+              <div className="brand-icon"><Shield size={15} /></div>
+              <span>Baoan</span>
+            </div>
+            <h1 className="auth-title" data-testid="auth-heading">Accept invitation</h1>
+            <p className="auth-sub">
+              {inviteInfo
+                ? `You’ve been invited as ${inviteInfo.role.charAt(0).toUpperCase() + inviteInfo.role.slice(1)}.`
+                : 'Complete your account setup to join this workspace.'}
+            </p>
+          </div>
+
+          {inviteErr ? (
+            <div className="form-stack">
+              <div className="alert err" style={{ marginBottom: 0 }}>{inviteErr}</div>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setInviteToken(null)
+                  setInviteErr('')
+                  window.history.replaceState(null, '', '/')
+                }}
+              >
+                Go to sign in
+              </button>
+            </div>
+          ) : inviteInfo ? (
+            <>
+              {authError && <div className="alert err">{authError}</div>}
+              <form className="form-stack" onSubmit={handleAcceptInvite}>
+                <div className="field">
+                  <label className="label">Email</label>
+                  <input className="input mono" value={inviteInfo.email} disabled style={{ opacity: 0.7 }} />
+                </div>
+                <div className="field">
+                  <label className="label">Full name</label>
+                  <input className="input" required autoFocus placeholder="Alex Morgan" value={name} onChange={(e) => setName(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label className="label">Choose a password</label>
+                  <input className="input" type="password" required minLength={8} placeholder="At least 8 characters" value={password} onChange={(e) => setPassword(e.target.value)} />
+                </div>
+                <button type="submit" className="btn btn-primary" disabled={authBusy} style={{ width: '100%', height: 38, marginTop: 4 }}>
+                  <Lock size={14} /> {authBusy ? 'Creating account…' : 'Create account & join'}
+                </button>
+              </form>
+              {ssoProviders.length > 0 && (
+                <>
+                  <div className="auth-divider"><span>or join with SSO</span></div>
+                  <div className="sso-auth-stack">
+                    {ssoProviders.map((prov) => (
+                      <a key={prov.id} className="btn sso-login-btn" href={`/api/v1/auth/sso/${encodeURIComponent(prov.id)}/login`}>
+                        <ProviderIcon provider={prov.id} size={15} />
+                        <span>Continue with {prov.name}</span>
+                      </a>
+                    ))}
+                  </div>
+                </>
+              )}
+            </>
+          ) : (
+            <div className="hint">Checking invitation…</div>
+          )}
+        </div>
+      </div>
+    )
+  }
+
   if (!authed) {
     return (
       <div className="auth-page">
@@ -239,37 +364,71 @@ export default function App() {
               <div className="brand-icon"><Shield size={15} /></div>
               <span>Baoan</span>
             </div>
-            <h1 className="auth-title" data-testid="auth-heading">{needsSetup ? 'Create owner account' : 'Sign in'}</h1>
+            <h1 className="auth-title" data-testid="auth-heading">
+              {mfaChallenge ? 'Two-factor authentication' : needsSetup ? 'Create owner account' : 'Sign in'}
+            </h1>
             <p className="auth-sub">
-              {needsSetup
-                ? 'Set up your organization’s first owner account.'
-                : 'Enter your credentials to access your workspace.'}
+              {mfaChallenge
+                ? 'Enter the 6-digit code from your authenticator app or an 8-character recovery code.'
+                : needsSetup
+                  ? 'Set up your organization’s first owner account.'
+                  : 'Enter your credentials to access your workspace.'}
             </p>
           </div>
 
           {authError && <div className="alert err">{authError}</div>}
 
           <form className="form-stack" onSubmit={handleAuthSubmit}>
-            {needsSetup && (
-              <div className="field">
-                <label className="label">Full name</label>
-                <input className="input" required autoFocus placeholder="Alex Morgan" value={name} onChange={(e) => setName(e.target.value)} />
-              </div>
+            {mfaChallenge ? (
+              <>
+                <div className="field">
+                  <label className="label">Authentication code</label>
+                  <input
+                    className="input mono"
+                    required
+                    autoFocus
+                    autoComplete="one-time-code"
+                    placeholder="123456 or XXXX-XXXX"
+                    value={mfaCode}
+                    onChange={(e) => setMfaCode(e.target.value)}
+                  />
+                </div>
+                <button type="submit" className="btn btn-primary" disabled={authBusy} style={{ width: '100%', height: 38, marginTop: 4 }}>
+                  <Lock size={14} /> {authBusy ? 'Verifying…' : 'Verify & sign in'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ width: '100%' }}
+                  onClick={() => { setMfaChallenge(''); setMfaCode(''); setAuthError('') }}
+                >
+                  Back to sign in
+                </button>
+              </>
+            ) : (
+              <>
+                {needsSetup && (
+                  <div className="field">
+                    <label className="label">Full name</label>
+                    <input className="input" required autoFocus placeholder="Alex Morgan" value={name} onChange={(e) => setName(e.target.value)} />
+                  </div>
+                )}
+                <div className="field">
+                  <label className="label">Email</label>
+                  <input className="input" type="email" required autoFocus={!needsSetup} placeholder="name@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
+                </div>
+                <div className="field">
+                  <label className="label">Password</label>
+                  <input className="input" type="password" required minLength={8} placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
+                </div>
+                <button type="submit" className="btn btn-primary" disabled={authBusy} style={{ width: '100%', height: 38, marginTop: 4 }}>
+                  <Lock size={14} /> {authBusy ? 'Please wait…' : needsSetup ? 'Create account' : 'Sign in'}
+                </button>
+              </>
             )}
-            <div className="field">
-              <label className="label">Email</label>
-              <input className="input" type="email" required autoFocus={!needsSetup} placeholder="name@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-            </div>
-            <div className="field">
-              <label className="label">Password</label>
-              <input className="input" type="password" required minLength={8} placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
-            </div>
-            <button type="submit" className="btn btn-primary" disabled={authBusy} style={{ width: '100%', height: 38, marginTop: 4 }}>
-              <Lock size={14} /> {authBusy ? 'Please wait…' : needsSetup ? 'Create account' : 'Sign in'}
-            </button>
           </form>
 
-          {ssoProviders.length > 0 && !needsSetup && (
+          {ssoProviders.length > 0 && !needsSetup && !mfaChallenge && (
             <>
               <div className="auth-divider"><span>or continue with</span></div>
               <div className="sso-auth-stack">
@@ -487,6 +646,7 @@ export default function App() {
               initialNotice={profileNotice}
               initialError={profileError}
               onProfileUpdated={(updatedName) => setUserName(updatedName)}
+              onSignedOut={() => setAuthed(false)}
               onOpenSSOConfig={
                 isOrgAdmin
                   ? () => {
@@ -522,6 +682,7 @@ export default function App() {
                   project={activeProject}
                   isOrgAdmin={isOrgAdmin}
                   isOrgOwner={isOrgOwner}
+                  onRefreshProjects={loadWorkspace}
                   onProjectDeleted={async () => {
                     syncURL('vault', null, true)
                     await loadWorkspace()

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Bot, Check, Copy, Download, KeyRound, Play, Plus, RefreshCw, Shield, Trash2, X } from 'lucide-react'
+import { Bot, Check, Copy, Download, KeyRound, Pencil, Play, Plus, RefreshCw, Shield, Trash2, X } from 'lucide-react'
 import { AgentAuditEvent, AgentBundle, AgentSession, api, Project, SecretItem } from '../api'
 
 interface Props {
@@ -15,7 +15,13 @@ interface DraftRule {
   header_name: string
 }
 
+const ROLE_RANK: Record<string, number> = { viewer: 1, editor: 2, admin: 3, owner: 4 }
+
 export function AgentVaultView({ project, proxyPort }: Props) {
+  const rank = ROLE_RANK[(project.project_role || '').toLowerCase()] || 0
+  const canEdit = rank >= 2
+  const canAdmin = rank >= 3
+
   const [tab, setTab] = useState<'policies' | 'sessions' | 'activity'>('policies')
   const [bundles, setBundles] = useState<AgentBundle[]>([])
   const [sessions, setSessions] = useState<AgentSession[]>([])
@@ -27,8 +33,9 @@ export function AgentVaultView({ project, proxyPort }: Props) {
   // Newly created session banner
   const [minted, setMinted] = useState<{ token: string; proxyURL: string; label: string } | null>(null)
 
-  // Create Policy Drawer
+  // Create / Edit Policy Drawer
   const [showPolicy, setShowPolicy] = useState(false)
+  const [editingBundle, setEditingBundle] = useState<AgentBundle | null>(null)
   const [bName, setBName] = useState('')
   const [bEnv, setBEnv] = useState(project.environments?.[0]?.slug || 'development')
   const [bDefaultAction, setBDefaultAction] = useState('deny')
@@ -81,6 +88,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
   }, [showPolicy, project.id, bEnv])
 
   const openPolicyDrawer = () => {
+    setEditingBundle(null)
     setBName('')
     setBEnv(project.environments?.[0]?.slug || 'development')
     setBDefaultAction('deny')
@@ -92,36 +100,65 @@ export function AgentVaultView({ project, proxyPort }: Props) {
     setShowPolicy(true)
   }
 
+  const openEditPolicy = (b: AgentBundle) => {
+    setEditingBundle(b)
+    setBName(b.name)
+    setBEnv(b.environment_slug || project.environments?.[0]?.slug || 'development')
+    setBDefaultAction(b.default_action || 'deny')
+    setRules(
+      (b.rules || []).length > 0
+        ? b.rules.map((r) => ({
+            secret_key: r.secret_key,
+            allowed_hosts: (r.allowed_hosts || []).join(', '),
+            allowed_path_prefixes: (r.allowed_path_prefixes || ['/']).join(', '),
+            inject_as: r.inject_as || 'bearer',
+            header_name: r.header_name || '',
+          }))
+        : [{ secret_key: '', allowed_hosts: '', allowed_path_prefixes: '/', inject_as: 'bearer', header_name: '' }],
+    )
+    setMcpEnabled(!!b.mcp_policy?.enabled)
+    setMcpAllow((b.mcp_policy?.allow_tools || []).join(', '))
+    setMcpDeny((b.mcp_policy?.deny_tools || []).join(', '))
+    setPolicyErr('')
+    setShowPolicy(true)
+  }
+
   const updateRule = (idx: number, patch: Partial<DraftRule>) => {
     setRules((prev) => prev.map((r, i) => (i === idx ? { ...r, ...patch } : r)))
   }
 
-  const handleCreatePolicy = async (e: React.FormEvent) => {
+  const handleSavePolicy = async (e: React.FormEvent) => {
     e.preventDefault()
     setPolicyErr('')
     const split = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
+    const payload = {
+      name: bName,
+      env: bEnv,
+      folder_path: '*',
+      default_action: bDefaultAction,
+      rules: rules
+        .filter((r) => r.secret_key.trim() && r.allowed_hosts.trim())
+        .map((r) => ({
+          secret_key: r.secret_key.trim(),
+          allowed_hosts: split(r.allowed_hosts),
+          allowed_path_prefixes: split(r.allowed_path_prefixes),
+          inject_as: r.inject_as,
+          ...(r.inject_as === 'header' && r.header_name ? { header_name: r.header_name.trim() } : {}),
+        })),
+      mcp_policy: {
+        enabled: mcpEnabled,
+        allow_tools: split(mcpAllow),
+        deny_tools: split(mcpDeny),
+      },
+    }
     try {
-      await api.createAgentBundle(project.id, {
-        name: bName,
-        env: bEnv,
-        folder_path: '*',
-        default_action: bDefaultAction,
-        rules: rules
-          .filter((r) => r.secret_key.trim() && r.allowed_hosts.trim())
-          .map((r) => ({
-            secret_key: r.secret_key.trim(),
-            allowed_hosts: split(r.allowed_hosts),
-            allowed_path_prefixes: split(r.allowed_path_prefixes),
-            inject_as: r.inject_as,
-            ...(r.inject_as === 'header' && r.header_name ? { header_name: r.header_name.trim() } : {}),
-          })),
-        mcp_policy: {
-          enabled: mcpEnabled,
-          allow_tools: split(mcpAllow),
-          deny_tools: split(mcpDeny),
-        },
-      })
+      if (editingBundle) {
+        await api.updateAgentBundle(project.id, editingBundle.id, payload)
+      } else {
+        await api.createAgentBundle(project.id, payload)
+      }
       setShowPolicy(false)
+      setEditingBundle(null)
       await loadAll()
     } catch (err) {
       setPolicyErr((err as Error).message)
@@ -181,12 +218,16 @@ export function AgentVaultView({ project, proxyPort }: Props) {
           <a className="btn" href="/api/v1/agent/ca.crt" download="baoan-agent-ca.crt">
             <Download size={14} /> Proxy CA
           </a>
-          <button className="btn" onClick={() => setShowTest(true)}>
-            <Play size={14} /> Test proxy
-          </button>
-          <button className="btn btn-primary" onClick={openPolicyDrawer}>
-            <Plus size={14} /> New policy
-          </button>
+          {canEdit && (
+            <button className="btn" onClick={() => setShowTest(true)}>
+              <Play size={14} /> Test proxy
+            </button>
+          )}
+          {canAdmin && (
+            <button className="btn btn-primary" onClick={openPolicyDrawer}>
+              <Plus size={14} /> New policy
+            </button>
+          )}
         </div>
       </div>
 
@@ -238,9 +279,11 @@ export function AgentVaultView({ project, proxyPort }: Props) {
                 <p className="empty-desc">
                   Define which secrets can be injected into specific hostnames and paths, and optionally restrict MCP tool calls.
                 </p>
-                <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={openPolicyDrawer}>
-                  <Plus size={14} /> New policy
-                </button>
+                {canAdmin && (
+                  <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={openPolicyDrawer}>
+                    <Plus size={14} /> New policy
+                  </button>
+                )}
               </div>
             ) : (
               <table>
@@ -249,7 +292,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
                     <th>Policy</th>
                     <th>Credential rules</th>
                     <th>MCP filter</th>
-                    <th style={{ textAlign: 'right' }}>Actions</th>
+                    {(canEdit || canAdmin) && <th style={{ textAlign: 'right' }}>Actions</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -276,32 +319,43 @@ export function AgentVaultView({ project, proxyPort }: Props) {
                           <span className="hint">Disabled</span>
                         )}
                       </td>
-                      <td>
-                        <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                          <button
-                            className="btn btn-sm"
-                            onClick={() => {
-                              setSessErr('')
-                              setSessionForBundle(b)
-                              setSessLabel('')
-                              setSessTTL(60)
-                            }}
-                          >
-                            <KeyRound size={12} /> Create session
-                          </button>
-                          <button
-                            className="btn btn-ghost btn-icon-sm"
-                            title="Delete policy"
-                            onClick={async () => {
-                              if (!confirm(`Delete policy "${b.name}"?`)) return
-                              await api.deleteAgentBundle(project.id, b.id)
-                              await loadAll()
-                            }}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </td>
+                      {(canEdit || canAdmin) && (
+                        <td>
+                          <div className="row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                            {canEdit && (
+                              <button
+                                className="btn btn-sm"
+                                onClick={() => {
+                                  setSessErr('')
+                                  setSessionForBundle(b)
+                                  setSessLabel('')
+                                  setSessTTL(60)
+                                }}
+                              >
+                                <KeyRound size={12} /> Create session
+                              </button>
+                            )}
+                            {canAdmin && (
+                              <>
+                                <button className="btn btn-ghost btn-icon-sm" title="Edit policy" onClick={() => openEditPolicy(b)}>
+                                  <Pencil size={14} />
+                                </button>
+                                <button
+                                  className="btn btn-ghost btn-icon-sm"
+                                  title="Delete policy"
+                                  onClick={async () => {
+                                    if (!confirm(`Delete policy "${b.name}"?`)) return
+                                    await api.deleteAgentBundle(project.id, b.id)
+                                    await loadAll()
+                                  }}
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </>
+                            )}
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -324,23 +378,27 @@ export function AgentVaultView({ project, proxyPort }: Props) {
                     : 'Issue a short-lived session token from any policy to authenticate an agent with the proxy.'}
                 </p>
                 {bundles.length === 0 ? (
-                  <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={openPolicyDrawer}>
-                    <Plus size={14} /> New policy
-                  </button>
+                  canAdmin && (
+                    <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={openPolicyDrawer}>
+                      <Plus size={14} /> New policy
+                    </button>
+                  )
                 ) : (
-                  <button
-                    className="btn btn-primary"
-                    style={{ marginTop: 6 }}
-                    onClick={() => { setSessErr(''); setSessionForBundle(bundles[0]); setSessLabel(''); setSessTTL(60) }}
-                  >
-                    <KeyRound size={14} /> Create session
-                  </button>
+                  canEdit && (
+                    <button
+                      className="btn btn-primary"
+                      style={{ marginTop: 6 }}
+                      onClick={() => { setSessErr(''); setSessionForBundle(bundles[0]); setSessLabel(''); setSessTTL(60) }}
+                    >
+                      <KeyRound size={14} /> Create session
+                    </button>
+                  )
                 )}
               </div>
             ) : (
               <table>
                 <thead>
-                  <tr><th>Session</th><th>Policy</th><th>Token prefix</th><th>Expires</th><th>Status</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
+                  <tr><th>Session</th><th>Policy</th><th>Token prefix</th><th>Expires</th><th>Status</th>{canEdit && <th style={{ textAlign: 'right' }}>Actions</th>}</tr>
                 </thead>
                 <tbody>
                   {sessions.map((s) => {
@@ -356,19 +414,21 @@ export function AgentVaultView({ project, proxyPort }: Props) {
                             {s.revoked_at ? 'Revoked' : expired ? 'Expired' : 'Active'}
                           </span>
                         </td>
-                        <td style={{ textAlign: 'right' }}>
-                          {!s.revoked_at && !expired && (
-                            <button
-                              className="btn btn-sm btn-danger"
-                              onClick={async () => {
-                                await api.revokeAgentSession(project.id, s.id)
-                                await loadAll()
-                              }}
-                            >
-                              Revoke
-                            </button>
-                          )}
-                        </td>
+                        {canEdit && (
+                          <td style={{ textAlign: 'right' }}>
+                            {!s.revoked_at && !expired && (
+                              <button
+                                className="btn btn-sm btn-danger"
+                                onClick={async () => {
+                                  await api.revokeAgentSession(project.id, s.id)
+                                  await loadAll()
+                                }}
+                              >
+                                Revoke
+                              </button>
+                            )}
+                          </td>
+                        )}
                       </tr>
                     )
                   })}
@@ -422,15 +482,15 @@ export function AgentVaultView({ project, proxyPort }: Props) {
         </div>
       )}
 
-      {/* Create Policy Drawer */}
+      {/* Create / Edit Policy Drawer */}
       {showPolicy && (
         <div className="overlay" onClick={() => setShowPolicy(false)}>
           <div className="drawer" onClick={(e) => e.stopPropagation()}>
             <div className="drawer-head">
-              <div className="drawer-title">New access policy</div>
+              <div className="drawer-title">{editingBundle ? `Edit ${editingBundle.name}` : 'New access policy'}</div>
               <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowPolicy(false)}><X size={16} /></button>
             </div>
-            <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleCreatePolicy}>
+            <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleSavePolicy}>
               <div className="drawer-body form-stack">
                 {policyErr && <div className="alert err" style={{ marginBottom: 0 }}>{policyErr}</div>}
                 <div className="form-grid-2">
@@ -552,7 +612,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
               </div>
               <div className="drawer-foot">
                 <button type="button" className="btn" onClick={() => setShowPolicy(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Create policy</button>
+                <button type="submit" className="btn btn-primary">{editingBundle ? 'Save changes' : 'Create policy'}</button>
               </div>
             </form>
           </div>

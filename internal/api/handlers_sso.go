@@ -220,7 +220,7 @@ func (s *Server) completeSSOCallback(w http.ResponseWriter, r *http.Request, pro
 		redirectWithSSOError(w, r, "login", err.Error())
 		return
 	}
-	tok, exp, err := s.auth.CreateSession(r.Context(), u.ID)
+	tok, exp, err := s.auth.CreateSessionWithMeta(r.Context(), u.ID, s.auth.ClientIP(r), r.UserAgent())
 	if err != nil {
 		redirectWithSSOError(w, r, "login", "failed to create session")
 		return

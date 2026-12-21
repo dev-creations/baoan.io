@@ -3,7 +3,9 @@ package auth
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/dev-creations/baoan.io/internal/config"
 )
@@ -126,5 +128,43 @@ func TestSSOStateSigningAndTamperDetection(t *testing.T) {
 	})
 	if _, err := svc.VerifySSOState(expired, SSOProviderGitHub, "st_old"); err == nil {
 		t.Fatalf("expected expired SSO state to fail")
+	}
+}
+
+func TestTOTPAndQRAndMFAChallenge(t *testing.T) {
+	// RFC 6238 / RFC 4226 standard Base32 test secret ("12345678901234567890")
+	const secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	at := time.Unix(59, 0).UTC()
+	code, err := GenerateTOTPCode(secret, at)
+	if err != nil {
+		t.Fatalf("GenerateTOTPCode: %v", err)
+	}
+	if code != "287082" {
+		t.Fatalf("RFC 6238 vector mismatch: got %q want 287082", code)
+	}
+	step, ok := VerifyTOTPCode(secret, code, at)
+	if !ok || step != 1 {
+		t.Fatalf("expected VerifyTOTPCode to succeed at step 1, got (%d, %v)", step, ok)
+	}
+	if _, ok := VerifyTOTPCode(secret, "000000", at); ok {
+		t.Fatalf("expected wrong TOTP code to fail")
+	}
+
+	svg, err := RenderQRSVG("otpauth://totp/Baoan:test@example.com?secret=" + secret + "&issuer=Baoan")
+	if err != nil || !strings.Contains(svg, "<svg") || !strings.Contains(svg, "<path") {
+		t.Fatalf("unexpected QR SVG: err=%v len=%d", err, len(svg))
+	}
+
+	svc := NewService(nil, &config.Config{MasterKey: []byte("0123456789abcdef0123456789abcdef")})
+	tok, err := svc.SignMFAChallenge("user-99")
+	if err != nil {
+		t.Fatalf("SignMFAChallenge: %v", err)
+	}
+	uid, err := svc.VerifyMFAChallenge(tok)
+	if err != nil || uid != "user-99" {
+		t.Fatalf("VerifyMFAChallenge: got (%q, %v)", uid, err)
+	}
+	if _, err := svc.VerifyMFAChallenge(tok + "tampered"); err == nil {
+		t.Fatalf("expected tampered MFA challenge to fail")
 	}
 }

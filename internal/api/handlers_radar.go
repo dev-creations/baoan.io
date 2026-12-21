@@ -31,26 +31,54 @@ func (s *Server) handleCreateRadarSource(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	var req struct {
-		Name     string `json:"name"`
-		Provider string `json:"provider"`
-		RepoURL  string `json:"repo_url"`
-		Branch   string `json:"branch"`
+		Name        string `json:"name"`
+		Provider    string `json:"provider"`
+		RepoURL     string `json:"repo_url"`
+		Branch      string `json:"branch"`
+		AccessToken string `json:"access_token"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	src, whSecret, err := s.radar.CreateSource(r.Context(), proj.ID, req.Name, req.Provider, req.RepoURL, req.Branch)
+	src, whSecret, err := s.radar.CreateSource(r.Context(), proj.ID, req.Name, req.Provider, req.RepoURL, req.Branch, req.AccessToken)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "radar.source.create", "radar_source", src.ID, &proj.ID, map[string]any{"name": src.Name, "provider": src.Provider}, p.IPAddress)
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "radar.source.create", "radar_source", src.ID, &proj.ID, map[string]any{"name": src.Name, "provider": src.Provider, "private": src.HasAccessToken}, p.IPAddress)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"source":         src,
 		"webhook_secret": whSecret,
 		"webhook_path":   "/api/v1/radar/webhooks/" + src.Provider + "/" + src.ID,
 	})
+}
+
+func (s *Server) handleUpdateRadarSource(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "radar:manage", "admin")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	var req struct {
+		Name             string `json:"name"`
+		RepoURL          string `json:"repo_url"`
+		Branch           string `json:"branch"`
+		Enabled          *bool  `json:"enabled"`
+		AccessToken      string `json:"access_token"`
+		ClearAccessToken bool   `json:"clear_access_token"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	src, err := s.radar.UpdateSource(r.Context(), proj.ID, r.PathValue("sourceId"), req.Name, req.RepoURL, req.Branch, req.Enabled, req.AccessToken, req.ClearAccessToken)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "radar.source.update", "radar_source", src.ID, &proj.ID, map[string]any{"name": src.Name, "private": src.HasAccessToken}, p.IPAddress)
+	writeJSON(w, http.StatusOK, src)
 }
 
 func (s *Server) handleDeleteRadarSource(w http.ResponseWriter, r *http.Request) {

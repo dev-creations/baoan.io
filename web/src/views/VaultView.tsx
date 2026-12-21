@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react'
-import { Check, Copy, Download, Eye, EyeOff, History, KeyRound, Pencil, Plus, RotateCcw, Search, Trash2, Upload, X } from 'lucide-react'
+import { Check, Copy, Download, Eye, EyeOff, GitCompare, History, KeyRound, Pencil, Plus, RotateCcw, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { api, Project, SecretItem, SecretVersion } from '../api'
 
 interface Props {
@@ -7,13 +7,40 @@ interface Props {
   onRefreshProjects: () => void
 }
 
+const ROLE_RANK: Record<string, number> = { viewer: 1, editor: 2, admin: 3, owner: 4 }
+
+function generateSecretValue(mode: 'hex' | 'base64url' | 'password' | 'token'): string {
+  const bytes = new Uint8Array(32)
+  window.crypto.getRandomValues(bytes)
+  if (mode === 'hex') {
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  }
+  if (mode === 'base64url') {
+    let bin = ''
+    bytes.forEach((b) => { bin += String.fromCharCode(b) })
+    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+  }
+  const alphabet =
+    mode === 'token'
+      ? 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+      : 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%^&*-_'
+  const len = mode === 'token' ? 48 : 24
+  const rand = new Uint8Array(len)
+  window.crypto.getRandomValues(rand)
+  return Array.from(rand, (b) => alphabet[b % alphabet.length]).join('')
+}
+
 export function VaultView({ project, onRefreshProjects }: Props) {
+  const rank = ROLE_RANK[(project.project_role || '').toLowerCase()] || 0
+  const canEdit = rank >= 2
+
   const [envSlug, setEnvSlug] = useState(project.environments?.[0]?.slug || 'development')
   const [secrets, setSecrets] = useState<SecretItem[]>([])
   const [search, setSearch] = useState('')
   const [revealed, setRevealed] = useState<Record<string, boolean>>({})
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [copiedId, setCopiedId] = useState('')
 
   // Add / Edit drawer
@@ -31,6 +58,18 @@ export function VaultView({ project, onRefreshProjects }: Props) {
   const [importFormat, setImportFormat] = useState('auto')
   const [importContent, setImportContent] = useState('')
   const [importErr, setImportErr] = useState('')
+
+  // Compare & copy drawer
+  const [showCompare, setShowCompare] = useState(false)
+  const [cmpSource, setCmpSource] = useState('')
+  const [cmpTarget, setCmpTarget] = useState('')
+  const [cmpSrcSecrets, setCmpSrcSecrets] = useState<SecretItem[]>([])
+  const [cmpDstSecrets, setCmpDstSecrets] = useState<SecretItem[]>([])
+  const [cmpLoading, setCmpLoading] = useState(false)
+  const [cmpSelected, setCmpSelected] = useState<string[]>([])
+  const [cmpOverwrite, setCmpOverwrite] = useState(false)
+  const [cmpErr, setCmpErr] = useState('')
+  const [cmpBusy, setCmpBusy] = useState(false)
 
   // Add env dialog
   const [showAddEnv, setShowAddEnv] = useState(false)
@@ -63,6 +102,55 @@ export function VaultView({ project, onRefreshProjects }: Props) {
   useEffect(() => {
     loadSecrets()
   }, [project.id, envSlug])
+
+  useEffect(() => {
+    if (!showCompare || !cmpSource || !cmpTarget || cmpSource === cmpTarget) return
+    setCmpLoading(true)
+    setCmpErr('')
+    Promise.all([api.listSecrets(project.id, cmpSource), api.listSecrets(project.id, cmpTarget)])
+      .then(([srcList, dstList]) => {
+        setCmpSrcSecrets(srcList)
+        setCmpDstSecrets(dstList)
+        const dstKeys = new Set(dstList.map((d) => d.key))
+        setCmpSelected(srcList.filter((s) => !dstKeys.has(s.key)).map((s) => s.key))
+      })
+      .catch((err) => setCmpErr((err as Error).message))
+      .finally(() => setCmpLoading(false))
+  }, [showCompare, project.id, cmpSource, cmpTarget])
+
+  const openCompare = () => {
+    const envs = project.environments || []
+    if (envs.length < 2) return
+    const src = envSlug
+    const dst = envs.find((e) => e.slug !== src)?.slug || envs[0].slug
+    setCmpSource(src)
+    setCmpTarget(dst)
+    setCmpOverwrite(false)
+    setCmpErr('')
+    setShowCompare(true)
+  }
+
+  const handleCopySelected = async () => {
+    if (cmpSelected.length === 0) return
+    setCmpErr('')
+    setCmpBusy(true)
+    try {
+      const res = await api.copySecrets(project.id, {
+        source_env: cmpSource,
+        target_env: cmpTarget,
+        keys: cmpSelected,
+        overwrite: cmpOverwrite,
+      })
+      setShowCompare(false)
+      setNotice(`Copied ${res.copied} secret(s) from ${cmpSource} to ${cmpTarget}${res.skipped > 0 ? ` (${res.skipped} skipped)` : ''}.`)
+      await loadSecrets()
+      onRefreshProjects()
+    } catch (err) {
+      setCmpErr((err as Error).message)
+    } finally {
+      setCmpBusy(false)
+    }
+  }
 
   const openNew = () => {
     setEditingKey(false)
@@ -108,9 +196,14 @@ export function VaultView({ project, onRefreshProjects }: Props) {
 
   const handleDelete = async (s: SecretItem) => {
     if (!confirm(`Delete "${s.key}" from ${envSlug}?`)) return
-    await api.deleteSecret(project.id, s.id)
-    await loadSecrets()
-    onRefreshProjects()
+    setError('')
+    try {
+      await api.deleteSecret(project.id, s.id)
+      await loadSecrets()
+      onRefreshProjects()
+    } catch (err) {
+      setError((err as Error).message)
+    }
   }
 
   const openVersions = async (s: SecretItem) => {
@@ -167,6 +260,15 @@ export function VaultView({ project, onRefreshProjects }: Props) {
       s.description.toLowerCase().includes(search.toLowerCase()),
   )
 
+  const cmpRows = (() => {
+    const dstByKey = new Map(cmpDstSecrets.map((d) => [d.key, d]))
+    return cmpSrcSecrets.map((s) => {
+      const match = dstByKey.get(s.key)
+      const status: 'missing' | 'different' | 'same' = !match ? 'missing' : match.value !== s.value ? 'different' : 'same'
+      return { key: s.key, status }
+    })
+  })()
+
   return (
     <div>
       <div className="page-head">
@@ -175,9 +277,16 @@ export function VaultView({ project, onRefreshProjects }: Props) {
           <p className="page-desc">Manage environment variables and credentials for {project.name}.</p>
         </div>
         <div className="row">
-          <button className="btn" onClick={() => { setImportErr(''); setShowImport(true) }}>
-            <Upload size={14} /> Import
-          </button>
+          {(project.environments?.length || 0) >= 2 && (
+            <button className="btn" onClick={openCompare}>
+              <GitCompare size={14} /> Compare envs
+            </button>
+          )}
+          {canEdit && (
+            <button className="btn" onClick={() => { setImportErr(''); setShowImport(true) }}>
+              <Upload size={14} /> Import
+            </button>
+          )}
           <a
             className="btn"
             href={`/api/v1/projects/${project.id}/secrets/export?env=${encodeURIComponent(envSlug)}&format=dotenv`}
@@ -185,13 +294,16 @@ export function VaultView({ project, onRefreshProjects }: Props) {
           >
             <Download size={14} /> Export
           </a>
-          <button className="btn btn-primary" onClick={openNew}>
-            <Plus size={14} /> Add secret
-          </button>
+          {canEdit && (
+            <button className="btn btn-primary" onClick={openNew}>
+              <Plus size={14} /> Add secret
+            </button>
+          )}
         </div>
       </div>
 
       {error && <div className="alert err">{error}</div>}
+      {notice && <div className="alert ok">{notice}</div>}
 
       <div className="toolbar">
         <div className="seg-tabs" style={{ marginBottom: 0 }}>
@@ -200,9 +312,11 @@ export function VaultView({ project, onRefreshProjects }: Props) {
               {e.name}
             </button>
           ))}
-          <button className="seg-tab" title="Add environment" onClick={() => { setEnvErr(''); setShowAddEnv(true) }}>
-            <Plus size={13} />
-          </button>
+          {canEdit && (
+            <button className="seg-tab" title="Add environment" onClick={() => { setEnvErr(''); setShowAddEnv(true) }}>
+              <Plus size={13} />
+            </button>
+          )}
         </div>
 
         <div className="search-wrap">
@@ -230,9 +344,11 @@ export function VaultView({ project, onRefreshProjects }: Props) {
               <p className="empty-desc">
                 {search
                   ? 'Try adjusting your search query.'
-                  : 'Add your first secret or import an existing .env or JSON file.'}
+                  : canEdit
+                    ? 'Add your first secret or import an existing .env or JSON file.'
+                    : 'No secrets have been added to this environment yet.'}
               </p>
-              {!search && (
+              {!search && canEdit && (
                 <div className="row" style={{ marginTop: 6 }}>
                   <button className="btn" onClick={() => { setImportErr(''); setShowImport(true) }}>Import file</button>
                   <button className="btn btn-primary" onClick={openNew}><Plus size={14} /> Add secret</button>
@@ -297,12 +413,16 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                           <button className="btn btn-ghost btn-icon-sm" title="Version history" onClick={() => openVersions(s)}>
                             <History size={14} />
                           </button>
-                          <button className="btn btn-ghost btn-icon-sm" title="Edit" onClick={() => openEdit(s)}>
-                            <Pencil size={14} />
-                          </button>
-                          <button className="btn btn-ghost btn-icon-sm" title="Delete" onClick={() => handleDelete(s)}>
-                            <Trash2 size={14} />
-                          </button>
+                          {canEdit && (
+                            <>
+                              <button className="btn btn-ghost btn-icon-sm" title="Edit" onClick={() => openEdit(s)}>
+                                <Pencil size={14} />
+                              </button>
+                              <button className="btn btn-ghost btn-icon-sm" title="Delete" onClick={() => handleDelete(s)}>
+                                <Trash2 size={14} />
+                              </button>
+                            </>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -338,7 +458,18 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                   />
                 </div>
                 <div className="field">
-                  <label className="label">Value</label>
+                  <div className="row-between">
+                    <label className="label">Value</label>
+                    <div className="gen-bar">
+                      <span className="hint" style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <Sparkles size={11} /> Generate:
+                      </span>
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => setVal(generateSecretValue('hex'))}>Hex 32B</button>
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => setVal(generateSecretValue('base64url'))}>Base64</button>
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => setVal(generateSecretValue('token'))}>Token</button>
+                      <button type="button" className="btn btn-sm btn-ghost" onClick={() => setVal(generateSecretValue('password'))}>Password</button>
+                    </div>
+                  </div>
                   <textarea
                     className="textarea"
                     rows={4}
@@ -369,6 +500,104 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                 <button type="submit" className="btn btn-primary">Save secret</button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Compare & Copy Environments Drawer */}
+      {showCompare && (
+        <div className="overlay" onClick={() => setShowCompare(false)}>
+          <div className="drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="drawer-head">
+              <div className="drawer-title">Compare environments</div>
+              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowCompare(false)}><X size={16} /></button>
+            </div>
+            <div className="drawer-body form-stack">
+              {cmpErr && <div className="alert err" style={{ marginBottom: 0 }}>{cmpErr}</div>}
+              <div className="form-grid-2">
+                <div className="field">
+                  <label className="label">Source environment</label>
+                  <select className="select-clean" value={cmpSource} onChange={(e) => setCmpSource(e.target.value)}>
+                    {(project.environments || []).map((e) => <option key={e.id} value={e.slug}>{e.name}</option>)}
+                  </select>
+                </div>
+                <div className="field">
+                  <label className="label">Target environment</label>
+                  <select className="select-clean" value={cmpTarget} onChange={(e) => setCmpTarget(e.target.value)}>
+                    {(project.environments || []).map((e) => <option key={e.id} value={e.slug}>{e.name}</option>)}
+                  </select>
+                </div>
+              </div>
+
+              {cmpSource === cmpTarget ? (
+                <div className="hint">Select two different environments to compare.</div>
+              ) : cmpLoading ? (
+                <div className="hint">Comparing secrets…</div>
+              ) : cmpRows.length === 0 ? (
+                <div className="hint">No secrets found in {cmpSource}.</div>
+              ) : (
+                <>
+                  {canEdit && (
+                    <label className="checkbox-row">
+                      <input type="checkbox" checked={cmpOverwrite} onChange={(e) => setCmpOverwrite(e.target.checked)} />
+                      Overwrite existing keys in {cmpTarget}
+                    </label>
+                  )}
+                  <div className="card">
+                    <table>
+                      <thead>
+                        <tr>
+                          {canEdit && <th style={{ width: 32 }}></th>}
+                          <th>Key</th>
+                          <th style={{ textAlign: 'right' }}>Status in {cmpTarget}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {cmpRows.map((row) => {
+                          const checked = cmpSelected.includes(row.key)
+                          return (
+                            <tr key={row.key}>
+                              {canEdit && (
+                                <td>
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() =>
+                                      setCmpSelected((prev) =>
+                                        prev.includes(row.key) ? prev.filter((k) => k !== row.key) : [...prev, row.key],
+                                      )
+                                    }
+                                  />
+                                </td>
+                              )}
+                              <td className="mono" style={{ fontSize: 12.5 }}>{row.key}</td>
+                              <td style={{ textAlign: 'right' }}>
+                                <span className={`tag ${row.status === 'missing' ? 'err' : row.status === 'different' ? 'warn' : 'ok'}`}>
+                                  {row.status === 'missing' ? 'Missing' : row.status === 'different' ? 'Different value' : 'Matching'}
+                                </span>
+                              </td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="drawer-foot">
+              <button type="button" className="btn" onClick={() => setShowCompare(false)}>Close</button>
+              {canEdit && cmpSource !== cmpTarget && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={cmpBusy || cmpSelected.length === 0}
+                  onClick={handleCopySelected}
+                >
+                  {cmpBusy ? 'Copying…' : `Copy ${cmpSelected.length} selected to ${cmpTarget}`}
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -429,7 +658,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                       <span className={`tag mono ${v.version === versionSecret.current_version ? 'ok' : ''}`}>v{v.version}</span>
                       <span className="hint">{new Date(v.created_at).toLocaleString()}</span>
                     </div>
-                    {v.version !== versionSecret.current_version && (
+                    {canEdit && v.version !== versionSecret.current_version && (
                       <button className="btn btn-sm" onClick={() => handleRollback(v.version)}>
                         <RotateCcw size={12} /> Restore
                       </button>
