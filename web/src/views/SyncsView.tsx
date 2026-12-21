@@ -282,11 +282,11 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
     <div>
       <div className="page-head">
         <div>
-          <h1 className="page-title">Syncs</h1>
+          <h1 className="page-title" data-testid="syncs-heading">Syncs</h1>
           <p className="page-desc">Automatically deliver environment secrets to external platforms and files.</p>
         </div>
         {canAdmin && (
-          <button className="btn btn-primary" onClick={openWizard}>
+          <button data-testid="syncs-add-btn" className="btn btn-primary" onClick={openWizard}>
             <Plus size={14} /> Add sync
           </button>
         )}
@@ -296,10 +296,10 @@ export function SyncsView({ project, onRefreshOverview }: Props) {
       {notice && <div className="alert ok">{notice}</div>}
 
       <div className="seg-tabs">
-        <button className={`seg-tab ${tab === 'syncs' ? 'active' : ''}`} onClick={() => setTab('syncs')}>
+        <button data-testid="syncs-tab-syncs" className={`seg-tab ${tab === 'syncs' ? 'active' : ''}`} onClick={() => setTab('syncs')}>
           Syncs <span className="tab-count">{syncs.length}</span>
         </button>
-        <button className={`seg-tab ${tab === 'connections' ? 'active' : ''}`} onClick={() => setTab('connections')}>
+        <button data-testid="syncs-tab-connections" className={`seg-tab ${tab === 'connections' ? 'active' : ''}`} onClick={() => setTab('connections')}>
           Saved connections <span className="tab-count">{connections.length}</span>
         </button>
       </div>

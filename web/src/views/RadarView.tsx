@@ -169,7 +169,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
     <div>
       <div className="page-head">
         <div>
-          <h1 className="page-title">Secret Scanning</h1>
+          <h1 className="page-title" data-testid="radar-heading">Secret Scanning</h1>
           <p className="page-desc">Monitor public or private repositories and code snippets for exposed credentials.</p>
         </div>
         {canAdmin && (
@@ -212,18 +212,18 @@ export function RadarView({ project, onRefreshOverview }: Props) {
       )}
 
       <div className="seg-tabs">
-        <button className={`seg-tab ${tab === 'findings' ? 'active' : ''}`} onClick={() => setTab('findings')}>
+        <button data-testid="radar-tab-findings" className={`seg-tab ${tab === 'findings' ? 'active' : ''}`} onClick={() => setTab('findings')}>
           Findings <span className="tab-count">{findings.length}</span>
         </button>
-        <button className={`seg-tab ${tab === 'sources' ? 'active' : ''}`} onClick={() => setTab('sources')}>
+        <button data-testid="radar-tab-sources" className={`seg-tab ${tab === 'sources' ? 'active' : ''}`} onClick={() => setTab('sources')}>
           Repositories <span className="tab-count">{sources.length}</span>
         </button>
         {canEdit && (
-          <button className={`seg-tab ${tab === 'scanner' ? 'active' : ''}`} onClick={() => setTab('scanner')}>
+          <button data-testid="radar-tab-scanner" className={`seg-tab ${tab === 'scanner' ? 'active' : ''}`} onClick={() => setTab('scanner')}>
             Scan snippet
           </button>
         )}
-        <button className={`seg-tab ${tab === 'rules' ? 'active' : ''}`} onClick={() => setTab('rules')}>
+        <button data-testid="radar-tab-rules" className={`seg-tab ${tab === 'rules' ? 'active' : ''}`} onClick={() => setTab('rules')}>
           Rules <span className="tab-count">{rules.length}</span>
         </button>
       </div>
@@ -419,6 +419,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
             <div className="field">
               <label className="label">Content to scan</label>
               <textarea
+                data-testid="radar-scan-content"
                 className="textarea"
                 rows={8}
                 required
@@ -428,7 +429,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
               />
             </div>
             <div>
-              <button type="submit" className="btn btn-primary"><SearchCode size={14} /> Scan content</button>
+              <button type="submit" data-testid="radar-scan-submit" className="btn btn-primary"><SearchCode size={14} /> Scan content</button>
             </div>
             {scanMatches && (
               <div className="code-box">

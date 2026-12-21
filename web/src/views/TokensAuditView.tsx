@@ -125,7 +125,7 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
     <div>
       <div className="page-head">
         <div>
-          <h1 className="page-title">Access &amp; Audit</h1>
+          <h1 className="page-title" data-testid="access-heading">Access &amp; Audit</h1>
           <p className="page-desc">Manage project members, service tokens, audit logs, and project settings.</p>
         </div>
         {isAdmin && tab === 'members' && (
@@ -134,7 +134,7 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
           </button>
         )}
         {isAdmin && tab === 'tokens' && (
-          <button className="btn btn-primary" onClick={() => { setTokenErr(''); setShowCreateToken(true) }}>
+          <button data-testid="access-new-token-btn" className="btn btn-primary" onClick={() => { setTokenErr(''); setShowCreateToken(true) }}>
             <Plus size={14} /> New service token
           </button>
         )}
@@ -166,18 +166,18 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
       )}
 
       <div className="seg-tabs">
-        <button className={`seg-tab ${tab === 'members' ? 'active' : ''}`} onClick={() => setTab('members')}>
+        <button data-testid="access-tab-members" className={`seg-tab ${tab === 'members' ? 'active' : ''}`} onClick={() => setTab('members')}>
           Members <span className="tab-count">{members.length}</span>
         </button>
         {isAdmin && (
-          <button className={`seg-tab ${tab === 'tokens' ? 'active' : ''}`} onClick={() => setTab('tokens')}>
+          <button data-testid="access-tab-tokens" className={`seg-tab ${tab === 'tokens' ? 'active' : ''}`} onClick={() => setTab('tokens')}>
             Service tokens <span className="tab-count">{tokens.length}</span>
           </button>
         )}
-        <button className={`seg-tab ${tab === 'audit' ? 'active' : ''}`} onClick={() => setTab('audit')}>
+        <button data-testid="access-tab-audit" className={`seg-tab ${tab === 'audit' ? 'active' : ''}`} onClick={() => setTab('audit')}>
           Audit log
         </button>
-        <button className={`seg-tab ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
+        <button data-testid="access-tab-settings" className={`seg-tab ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
           Settings
         </button>
       </div>
@@ -596,7 +596,7 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
                 {tokenErr && <div className="alert err" style={{ marginBottom: 0 }}>{tokenErr}</div>}
                 <div className="field">
                   <label className="label">Token name</label>
-                  <input className="input" required autoFocus placeholder="e.g. GitHub Actions CI" value={name} onChange={(e) => setName(e.target.value)} />
+                  <input data-testid="token-name-input" className="input" required autoFocus placeholder="e.g. GitHub Actions CI" value={name} onChange={(e) => setName(e.target.value)} />
                 </div>
                 <div className="field">
                   <label className="label">Permissions</label>
@@ -621,7 +621,7 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
               </div>
               <div className="drawer-foot">
                 <button type="button" className="btn" onClick={() => setShowCreateToken(false)}>Cancel</button>
-                <button type="submit" className="btn btn-primary">Create token</button>
+                <button type="submit" data-testid="token-create-submit" className="btn btn-primary">Create token</button>
               </div>
             </form>
           </div>

@@ -513,27 +513,159 @@ export const baoanForgotPasswordStory = "baoan-forgot-password";
 export const baoanForgotPasswordDeepLinkStory = "baoan-forgot-password-permalink";
 
 /**
- * @story Admin creates a project, navigates all workspace & team settings tabs, and cleans up automatically
+ * @story Admin creates a secret using the built-in generator and opens cross-env comparison
  * @feature Vault
  * @as admin
  * @target /
  * @step goto "/"
  * @step expect visible "new-project-btn"
  * @step click "new-project-btn"
- * @step fill "project-name-input" = "Auon Project {{run_id}}"
- * @step fill "project-desc-input" = "Automated E2E verification"
+ * @step fill "project-name-input" = "Auon Vault {{run_id}}"
+ * @step fill "project-desc-input" = "Automated Vault E2E flow"
  * @step click "project-create-submit"
  * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
- * @step expect visible "nav-syncs"
- * @step click "nav-syncs"
- * @step click "nav-agent"
- * @step click "nav-radar"
- * @step click "nav-access"
- * @step click "nav-team"
- * @step expect visible "team-tab-email"
- * @step click "team-tab-sso"
- * @step click "team-tab-email"
- * @step click "nav-profile"
+ * @step expect visible "vault-heading"
+ * @step click "vault-add-secret-btn"
+ * @step fill "secret-key-input" = "API_KEY_{{run_id}}"
+ * @step click "secret-gen-hex-btn"
+ * @step click "secret-save-btn"
+ * @step expect api POST /api/v1/projects/{{projectId}}/secrets -> 200
+ * @step expect text "API_KEY_{{run_id}}"
+ * @step click "vault-compare-btn"
+ * @step expect text "Compare environments"
  * @cleanup api DELETE /api/v1/projects/{{projectId}} -> 200
  */
-export const baoanWorkspaceStory = "baoan-workspace";
+export const baoanSecretsCrudStory = "baoan-secrets-crud";
+
+/**
+ * @story Admin bulk-imports dotenv secrets into a project environment
+ * @feature Vault
+ * @as admin
+ * @target /
+ * @step goto "/"
+ * @step expect visible "new-project-btn"
+ * @step click "new-project-btn"
+ * @step fill "project-name-input" = "Auon Import {{run_id}}"
+ * @step click "project-create-submit"
+ * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
+ * @step expect visible "vault-import-btn"
+ * @step click "vault-import-btn"
+ * @step fill "vault-import-content" = '{"APP_ENV":"staging","SERVICE_PORT":"8080"}'
+ * @step click "vault-import-submit"
+ * @step expect api POST /api/v1/projects/{{projectId}}/secrets/import -> 200
+ * @step expect text "APP_ENV"
+ * @step expect text "SERVICE_PORT"
+ * @cleanup api DELETE /api/v1/projects/{{projectId}} -> 200
+ */
+export const baoanVaultImportStory = "baoan-vault-import";
+
+/**
+ * @story Admin opens the Syncs workflow, launches the destination wizard, and inspects saved connections
+ * @feature Syncs
+ * @as admin
+ * @target /
+ * @step goto "/"
+ * @step expect visible "new-project-btn"
+ * @step click "new-project-btn"
+ * @step fill "project-name-input" = "Auon Syncs {{run_id}}"
+ * @step click "project-create-submit"
+ * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
+ * @step click "nav-syncs"
+ * @step expect visible "syncs-heading"
+ * @step expect visible "syncs-add-btn"
+ * @step click "syncs-tab-connections"
+ * @step expect text "Saved connections"
+ * @step click "syncs-add-btn"
+ * @step expect text "Destination"
+ * @cleanup api DELETE /api/v1/projects/{{projectId}} -> 200
+ */
+export const baoanSyncsWorkflowStory = "baoan-syncs-workflow";
+
+/**
+ * @story Admin inspects Agent Vault policies, sessions, activity, and opens the new policy drawer
+ * @feature Agent Vault
+ * @as admin
+ * @target /
+ * @step goto "/"
+ * @step expect visible "new-project-btn"
+ * @step click "new-project-btn"
+ * @step fill "project-name-input" = "Auon Agent {{run_id}}"
+ * @step click "project-create-submit"
+ * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
+ * @step click "nav-agent"
+ * @step expect visible "agent-heading"
+ * @step click "agent-tab-sessions"
+ * @step click "agent-tab-activity"
+ * @step click "agent-tab-policies"
+ * @step click "agent-new-policy-btn"
+ * @step expect text "New access policy"
+ * @cleanup api DELETE /api/v1/projects/{{projectId}} -> 200
+ */
+export const baoanAgentVaultWorkflowStory = "baoan-agent-vault-workflow";
+
+/**
+ * @story Admin scans a code snippet with Secret Scanning and verifies finding detection
+ * @feature Secret Scanning
+ * @as admin
+ * @target /
+ * @step goto "/"
+ * @step expect visible "new-project-btn"
+ * @step click "new-project-btn"
+ * @step fill "project-name-input" = "Auon Radar {{run_id}}"
+ * @step click "project-create-submit"
+ * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
+ * @step click "nav-radar"
+ * @step expect visible "radar-heading"
+ * @step click "radar-tab-scanner"
+ * @step fill "radar-scan-content" = "AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE"
+ * @step click "radar-scan-submit"
+ * @step expect api POST /api/v1/projects/{{projectId}}/radar/scan -> 200
+ * @step expect text "Scan complete"
+ * @step click "radar-tab-rules"
+ * @step click "radar-tab-sources"
+ * @cleanup api DELETE /api/v1/projects/{{projectId}} -> 200
+ */
+export const baoanRadarScanStory = "baoan-radar-scan";
+
+/**
+ * @story Admin creates a scoped service token and reviews Access & Audit tabs
+ * @feature Access & Audit
+ * @as admin
+ * @target /
+ * @step goto "/"
+ * @step expect visible "new-project-btn"
+ * @step click "new-project-btn"
+ * @step fill "project-name-input" = "Auon Access {{run_id}}"
+ * @step click "project-create-submit"
+ * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
+ * @step click "nav-access"
+ * @step expect visible "access-heading"
+ * @step click "access-tab-tokens"
+ * @step click "access-new-token-btn"
+ * @step fill "token-name-input" = "CI Token {{run_id}}"
+ * @step click "token-create-submit"
+ * @step expect api POST /api/v1/projects/{{projectId}}/tokens -> 201
+ * @step expect text "Service token created"
+ * @step click "access-tab-audit"
+ * @step click "access-tab-settings"
+ * @cleanup api DELETE /api/v1/projects/{{projectId}} -> 200
+ */
+export const baoanAccessAuditStory = "baoan-access-audit";
+
+/**
+ * @story Admin manages Team tabs (Users, SSO Providers, Email & Alerts) and opens Profile
+ * @feature Team & Profile
+ * @as admin
+ * @target /
+ * @step goto "/team"
+ * @step expect visible "team-heading"
+ * @step expect visible "team-tab-users"
+ * @step click "team-tab-sso"
+ * @step expect text "Google"
+ * @step click "team-tab-email"
+ * @step expect text "SMTP"
+ * @step click "nav-profile"
+ * @step expect visible "profile-heading"
+ * @step expect text "Two-factor authentication"
+ */
+export const baoanTeamAndProfileStory = "baoan-team-and-profile";
