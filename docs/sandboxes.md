@@ -36,6 +36,8 @@ docker compose --profile sandbox up -d
 
 The `scanner` container has no published host ports, no database credentials, no `BAOAN_MASTER_KEY`, and no `/data` mount. It only accepts authenticated `POST /scan` requests from `baoan-server` over the internal network (for private repositories, the repository's read-only token is passed per-scan in memory via ephemeral `GIT_CONFIG_*` environment variables and never persisted) and returns redacted findings.
 
+> **Writable `/tmp` with `--read-only`:** `devcreations/baoan-scanner` runs as non-root UID `65532` and creates temporary clone directories under `/tmp`. When running the scanner container with `--read-only` (manually or in Coolify), always pass `mode=1777` on the tmpfs mount (`--tmpfs /tmp:rw,noexec,nosuid,size=512m,mode=1777`) — otherwise `/tmp` can be mounted owned by `root` without write permissions for UID `65532`, causing scans to fail with `sandbox sidecar scan failed: mkdir /tmp/baoan-radar-...: permission denied`.
+
 ### Kubernetes (`kubernetes` + optional gVisor/Kata)
 
 1. Apply the isolated sandbox namespace, least-privilege RBAC, and `NetworkPolicy` manifests:

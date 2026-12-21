@@ -8,6 +8,49 @@ interface Props {
   onRefreshOverview: () => void
 }
 
+const RADAR_PROVIDER_META: Record<
+  string,
+  {
+    repoPlaceholder: string
+    repoHint: string
+    tokenPlaceholder: string
+    tokenRequirements: string
+    webhookSupported: boolean
+    webhookRequirements: string
+  }
+> = {
+  github: {
+    repoPlaceholder: 'https://github.com/org/repo.git',
+    repoHint: 'Use an https:// or http:// clone URL (SSH git@ URLs are not supported). Leave blank to scan GitHub push webhook commit messages only.',
+    tokenPlaceholder: 'github_pat_... or ghp_... (Contents: Read-only)',
+    tokenRequirements:
+      'Minimum permissions: Fine-grained PAT with Contents: Read-only (Metadata: Read-only is added automatically) on this repository — or Classic PAT with repo scope for private repos.',
+    webhookSupported: true,
+    webhookRequirements:
+      'No token scopes needed (repository Admin permission to create). Set Payload URL, Content type: application/json, Secret (verified via X-Hub-Signature-256), and Events: Just the push event. Optional if Baoan is behind Tailscale/VPN — trigger scans manually with Scan or via API/CLI.',
+  },
+  gitlab: {
+    repoPlaceholder: 'https://gitlab.com/group/project.git',
+    repoHint: 'Use an https:// or http:// clone URL (SSH git@ URLs are not supported). Required for manual scans and GitLab push webhooks.',
+    tokenPlaceholder: 'glpat-... (read_repository scope)',
+    tokenRequirements:
+      'Minimum permissions: Project, Group, or Personal Access Token (glpat-...) with read_repository scope and at least the Reporter role (Guest cannot clone; read_api is insufficient; full api is unnecessary). Deploy tokens are not supported (Git auth uses oauth2).',
+    webhookSupported: true,
+    webhookRequirements:
+      'No token scopes needed (Maintainer role in GitLab to create). Set URL, Secret token (verified via X-Gitlab-Token), and Trigger: Push events only. Optional if Baoan is behind Tailscale/VPN — trigger scans manually with Scan or via API/CLI.',
+  },
+  git_url: {
+    repoPlaceholder: 'https://git.example.com/org/repo.git',
+    repoHint: 'Use an https:// or http:// clone URL (SSH git@ URLs are not supported).',
+    tokenPlaceholder: 'Read-only HTTPS clone token',
+    tokenRequirements:
+      'Minimum permissions: Read-only HTTPS repository pull/clone token (sent as HTTP Basic auth oauth2:<token> during shallow git clone).',
+    webhookSupported: false,
+    webhookRequirements:
+      'Generic Git sources do not use provider webhooks. Trigger scans manually with Scan, via the scan API endpoint, or with the baoan scan CLI.',
+  },
+}
+
 export function RadarView({ project, onRefreshOverview }: Props) {
   const canEdit = hasProjectRole(project.project_role, 'editor')
   const canAdmin = hasProjectRole(project.project_role, 'admin')
@@ -37,7 +80,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
   const [srcToken, setSrcToken] = useState('')
   const [clearToken, setClearToken] = useState(false)
   const [sourceErr, setSourceErr] = useState('')
-  const [createdWebhook, setCreatedWebhook] = useState<{ path: string; secret: string } | null>(null)
+  const [createdWebhook, setCreatedWebhook] = useState<{ provider: string; path: string; secret: string } | null>(null)
 
   // Custom rule drawer
   const [showRule, setShowRule] = useState(false)
@@ -132,7 +175,12 @@ export function RadarView({ project, onRefreshOverview }: Props) {
           branch: srcBranch,
           access_token: srcToken || undefined,
         })
-        setCreatedWebhook({ path: res.webhook_path, secret: res.webhook_secret })
+        if (RADAR_PROVIDER_META[srcProvider]?.webhookSupported) {
+          setCreatedWebhook({ provider: srcProvider, path: res.webhook_path, secret: res.webhook_secret })
+        } else {
+          setCreatedWebhook(null)
+          setNotice(`Repository "${srcName}" connected. Trigger scans on demand with Scan or via the API.`)
+        }
         setShowSource(false)
         setTab('sources')
       }
@@ -190,7 +238,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
       {createdWebhook && (
         <div className="alert ok">
           <div className="row-between">
-            <span style={{ fontWeight: 500 }}>Repository connected — add this webhook in your Git provider:</span>
+            <span style={{ fontWeight: 500 }}>Repository connected — add this optional webhook in your Git provider:</span>
             <div className="row">
               <button
                 className="btn btn-sm"
@@ -208,6 +256,11 @@ export function RadarView({ project, onRefreshOverview }: Props) {
           <div className="code-box">
             {`URL: ${window.location.origin}${createdWebhook.path}\nSecret: ${createdWebhook.secret}`}
           </div>
+          {RADAR_PROVIDER_META[createdWebhook.provider] && (
+            <span className="hint" style={{ color: 'inherit', opacity: 0.9, lineHeight: 1.5 }}>
+              {RADAR_PROVIDER_META[createdWebhook.provider].webhookRequirements}
+            </span>
+          )}
         </div>
       )}
 
@@ -479,7 +532,9 @@ export function RadarView({ project, onRefreshOverview }: Props) {
       )}
 
       {/* Connect / Edit Repository Drawer */}
-      {showSource && (
+      {showSource && (() => {
+        const providerMeta = RADAR_PROVIDER_META[srcProvider] || RADAR_PROVIDER_META.git_url
+        return (
         <div className="overlay" onClick={() => setShowSource(false)}>
           <div className="drawer" onClick={(e) => e.stopPropagation()}>
             <div className="drawer-head">
@@ -508,9 +563,17 @@ export function RadarView({ project, onRefreshOverview }: Props) {
                   </div>
                 </div>
                 <div className="field">
-                  <label className="label">Repository HTTPS URL <span className="hint">(optional for webhook-only)</span></label>
-                  <input className="input mono" placeholder="https://github.com/org/repo.git" value={srcRepoURL} onChange={(e) => { setSrcRepoURL(e.target.value); if (sourceErr) setSourceErr('') }} />
-                  <span className="hint">Use an https:// or http:// clone URL (SSH git@ URLs are not supported).</span>
+                  <label className="label">
+                    Repository HTTPS URL
+                    {srcProvider === 'github' && <span className="hint"> (optional for webhook-only)</span>}
+                  </label>
+                  <input
+                    className="input mono"
+                    placeholder={providerMeta.repoPlaceholder}
+                    value={srcRepoURL}
+                    onChange={(e) => { setSrcRepoURL(e.target.value); if (sourceErr) setSourceErr('') }}
+                  />
+                  <span className="hint">{providerMeta.repoHint}</span>
                 </div>
                 <div className="field">
                   <label className="label">
@@ -523,11 +586,14 @@ export function RadarView({ project, onRefreshOverview }: Props) {
                     placeholder={
                       editingSource?.has_access_token
                         ? 'Leave blank to keep stored token'
-                        : 'ghp_... / glpat-... (read-only repo scope)'
+                        : providerMeta.tokenPlaceholder
                     }
                     value={srcToken}
                     onChange={(e) => setSrcToken(e.target.value)}
                   />
+                  <span className="hint" style={{ lineHeight: 1.5 }}>
+                    {providerMeta.tokenRequirements}
+                  </span>
                   <span className="hint">
                     Encrypted at rest with AES-256-GCM and passed only via ephemeral Git auth headers during scans.
                   </span>
@@ -538,6 +604,15 @@ export function RadarView({ project, onRefreshOverview }: Props) {
                     </label>
                   )}
                 </div>
+                <div className="rule-box" style={{ gap: 6, padding: '10px 12px' }}>
+                  <div style={{ fontWeight: 500, fontSize: 12.5 }}>
+                    Webhook permissions &amp; setup{' '}
+                    {providerMeta.webhookSupported && <span className="hint">(optional)</span>}
+                  </div>
+                  <span className="hint" style={{ lineHeight: 1.5 }}>
+                    {providerMeta.webhookRequirements}
+                  </span>
+                </div>
               </div>
               <div className="drawer-foot">
                 <button type="button" className="btn" onClick={() => setShowSource(false)}>Cancel</button>
@@ -546,7 +621,8 @@ export function RadarView({ project, onRefreshOverview }: Props) {
             </form>
           </div>
         </div>
-      )}
+        )
+      })()}
 
       {/* Custom Rule Drawer */}
       {showRule && (

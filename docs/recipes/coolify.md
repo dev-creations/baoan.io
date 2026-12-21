@@ -54,8 +54,9 @@ openssl rand -hex 32
    - **Ports Mappings:** leave **EMPTY**
    - **Custom Docker Options** *(`--network-alias baoan-scanner` keeps `http://baoan-scanner:8090` stable across rolling updates)*:
      ```text
-     --network-alias baoan-scanner --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,size=512m --pids-limit=64 --memory=512m --cpus=1.0
+     --network-alias baoan-scanner --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,size=512m,mode=1777 --pids-limit=64 --memory=512m --cpus=1.0
      ```
+   - *Important:* Keep `mode=1777` on `--tmpfs /tmp:...`. The scanner runs as non-root UID `65532` on a read-only rootfs and creates temporary clone directories under `/tmp`. Omitting `mode=1777` can mount `/tmp` owned by `root` without write permissions for UID `65532` (e.g. `2755`), causing scans to fail with `sandbox sidecar scan failed: mkdir /tmp/baoan-radar-...: permission denied`.
 3. **Configuration → Advanced:**
    - Enable **Connect to Predefined Network** *(same Coolify network as PostgreSQL and `baoan`)*.
 4. **Configuration → Healthcheck:**
