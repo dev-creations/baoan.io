@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.8.0](https://github.com/dev-creations/baoan.io/compare/v0.7.0...v0.8.0) (2026-12-21)
+
+
+### Features
+
+* **auth,ui:** add owner role, user profile, multi-provider SSO, and permalink routing ([a5ad3d2](https://github.com/dev-creations/baoan.io/commit/a5ad3d2141261f31e35d842e0b31604d85207005))
+* **mail,auth,radar:** add SMTP delivery, password reset, invite emails, and security alert notifications ([d69e1bd](https://github.com/dev-creations/baoan.io/commit/d69e1bd34d2d8d8ec3366a91ac6fb7c19840048e))
+* **security,ui:** add 2FA TOTP, active sessions, team invites, private Radar repos, inline editing, and master-key rotation ([bfb3322](https://github.com/dev-creations/baoan.io/commit/bfb3322280bdc4c27ab134db82786a58ee4f039a))
+
+
+### Bug Fixes
+
+* **ui:** add proper chevron padding and custom styling to select dropdowns ([e3693c6](https://github.com/dev-creations/baoan.io/commit/e3693c662c231b76532724362c29aa81c0cade5b))
+
 ## [0.7.0](https://github.com/dev-creations/baoan.io/compare/v0.6.0...v0.7.0) (2026-12-20)
 
 
