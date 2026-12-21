@@ -277,7 +277,7 @@ button {
   font-variant-numeric: tabular-nums;
 }
 
-.nav-meta.alert {
+.nav-meta-alert {
   color: var(--status-err);
   font-weight: 600;
 }
