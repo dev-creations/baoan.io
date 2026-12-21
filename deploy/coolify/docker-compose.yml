@@ -1,4 +1,6 @@
-# Coolify All-in-One Docker Compose Recipe for Baoan
+# Coolify All-in-One Docker Compose Recipe for Baoan (Quickstart, Non-Rolling)
+# Note: For zero-downtime rolling updates in Coolify, deploy individual Docker Image resources
+#       as documented in docs/recipes/coolify.md (Option A).
 #
 # Deploys:
 #   1. postgres (PostgreSQL 19 on an internal-only network)
@@ -48,11 +50,14 @@ services:
       SERVICE_FQDN_BAOAN_8080: "${SERVICE_FQDN_BAOAN_8080:-}"
       BAOAN_PORT: "8080"
       BAOAN_AGENT_PROXY_PORT: "8443"
+      # External base URL used for SSO callbacks, invite/reset links, and email alert links
+      BAOAN_PUBLIC_URL: "${SERVICE_URL_BAOAN_8080:-}"
       BAOAN_DATABASE_URL: "postgres://baoan:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/baoan?sslmode=disable"
       # Strongly recommended: set explicitly in Coolify Env UI (`openssl rand -hex 32`) and back up separately
       BAOAN_MASTER_KEY: "${BAOAN_MASTER_KEY:-}"
       BAOAN_DATA_DIR: "/data"
       BAOAN_COOKIE_SECURE: "true"
+      BAOAN_TRUSTED_PROXIES: "${BAOAN_TRUSTED_PROXIES:-10.0.0.0/8,172.16.0.0/12}"
       BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM: "${BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM:-false}"
       BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM: "${BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM:-false}"
       # Delegate remote Radar Git scans to the isolated zero-secret sidecar

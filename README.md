@@ -20,8 +20,8 @@ Open `http://localhost:8080` to create the initial owner account.
 
 ## Documentation
 
-- [Self-Hosting Guide (Docker, Backups, OIDC)](docs/self-hosting.md)
-- [Coolify Deployment Recipe (Compose Stack & Scanner App)](docs/recipes/coolify.md)
+- [Self-Hosting Guide (Docker, Backups, SSO, SMTP, Key Rotation)](docs/self-hosting.md)
+- [Coolify Deployment Recipe (Rolling Updates & Isolated Scanner)](docs/recipes/coolify.md)
 - [Kubernetes Deployment Recipe (Kustomize, NetworkPolicies & gVisor/Kata)](docs/recipes/kubernetes.md)
 - [Syncing Secrets to Coolify](docs/coolify-sync.md)
 - [Agent Vault Proxy & MCP Filtering](docs/agent-vault.md)
@@ -52,8 +52,9 @@ baoan push --project api --env staging --file .env
 # Scan a repository or CI workspace for leaked credentials
 baoan scan . --git --fail-on-findings --report --project api
 
-# Run an AI agent or CLI routed through Agent Vault
+# Run an AI agent or CLI routed through Agent Vault (optionally inside a hardened Docker or Kubernetes sandbox)
 baoan agent exec --session bn_ag_... -- <command>
+baoan agent exec --session bn_ag_... --sandbox docker --image node:26-alpine -- node agent.mjs
 ```
 
 ## License

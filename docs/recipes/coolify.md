@@ -1,105 +1,145 @@
 # Coolify Deployment Recipe
 
-Baoan ships as **two minimal, hardened multi-arch Docker images**:
+Baoan ships as **two minimal, hardened multi-arch Docker Hub images**:
 
 | Image | Base | Purpose |
 | :--- | :--- | :--- |
-| `devcreations/baoan` | `distroless/static-debian12:nonroot` (~15 MB) | Control plane API, embedded web UI, sync worker, Agent Vault proxy. **No shell, no `git`, no package manager.** |
-| `devcreations/baoan-scanner` | `alpine:3.25` + `git` | Isolated, zero-secret Radar Git repository scanner sidecar. **No DB credentials, no `BAOAN_MASTER_KEY`, no `/data`.** |
+| `devcreations/baoan` | `distroless/static-debian12:nonroot` (~18 MB) | Control plane API, embedded web UI, sync worker, SMTP/alerts, Agent Vault proxy. **No shell, no `git`, no `curl`/`wget`.** |
+| `devcreations/baoan-scanner` | `alpine:3.25` + `git` | Isolated, zero-secret Radar Git repository scanner sidecar (supports public & private repos). **No DB credentials, no `BAOAN_MASTER_KEY`, no `/data`.** |
 
-You can deploy Baoan on Coolify either as a **single Docker Compose resource (recommended — fastest & cleanest)** or as **two separate Coolify apps** (if you want to run the scanner on a dedicated worker server).
-
----
-
-## Option A: Single Coolify Docker Compose Stack (Recommended)
-
-This is the easiest way on Coolify: PostgreSQL 19, `baoan`, and `baoan-scanner` run in one stack with an isolated internal Docker network and automatically generated internal secrets.
-
-### 1. Create the Resource in Coolify
-1. Open your Coolify project → **+ New Resource** → **Docker Compose** (or select your Git repo with Compose location `/deploy/coolify/docker-compose.yml`).
-2. Paste the contents of [`deploy/coolify/docker-compose.yml`](../../deploy/coolify/docker-compose.yml).
-
-### 2. Configure Environment Variables
-In Coolify's **Environment Variables** tab, set:
-
-| Variable | Value | Notes |
-| :--- | :--- | :--- |
-| `BAOAN_IMAGE` | `devcreations/baoan:latest` | Or pin a release tag such as `:0.5.0` |
-| `BAOAN_SCANNER_IMAGE` | `devcreations/baoan-scanner:latest` | Match the same version tag as `BAOAN_IMAGE` |
-| `BAOAN_MASTER_KEY` | Output of `openssl rand -hex 32` | **Back up separately from PostgreSQL backups!** |
-
-Coolify automatically generates and shares:
-- `SERVICE_PASSWORD_POSTGRES` (shared between `postgres` and `baoan`)
-- `SERVICE_PASSWORD_64_SCANNER` (shared between `baoan` and `scanner` for authenticated internal `POST /scan` calls)
-
-### 3. Assign Domain & Deploy
-1. On the **`baoan`** service only, assign your HTTPS domain (for example `https://secrets.example.com:8080`).
-2. Leave **no domain / no public ports** on `postgres` or `scanner`.
-3. Click **Deploy**.
-4. Open `https://secrets.example.com` and create your first administrator account.
-
-### 4. Configure Backups
-Enable scheduled S3 backups on the PostgreSQL volume/database and store `BAOAN_MASTER_KEY` in a separate password manager or offline vault.
+For production on Coolify, deploy **Option A (Individual Docker Image Resources)** for **zero-downtime rolling updates**. Use **Option B (Docker Compose Stack)** only if you prefer a single-resource quickstart without rolling updates.
 
 ---
 
-## Option B: Two Separate Coolify Apps (or Dedicated Scanner Server)
+## Option A: Individual Coolify Resources (Recommended — Zero-Downtime Rolling Updates)
 
-Use this layout if you already manage PostgreSQL separately in Coolify or want to isolate `baoan-scanner` onto a separate VPS/server.
+Each service is deployed as its own Coolify resource so Coolify can perform healthcheck-gated rolling updates (start new container → wait until `healthy` → switch proxy traffic → stop old container).
 
-### 1. Deploy PostgreSQL
-Create a **PostgreSQL 19** database resource in Coolify and copy its internal connection URL.
+> **Why Baoan is rolling-update safe:**
+> - Both images ship with a built-in exec `HEALTHCHECK` (`baoan-server -healthcheck` / `baoan-scanner -healthcheck`).
+> - Database migrations are idempotent and the PostgreSQL job queue uses `FOR UPDATE SKIP LOCKED`, so overlapping containers never duplicate background jobs.
+> - With `BAOAN_MASTER_KEY` configured as an environment variable, `/data` only stores the Agent Vault Root CA certificate and optional file-sync outputs.
 
-### 2. Deploy the Isolated Scanner App (`baoan-scanner`)
-1. **+ New Resource → Docker Image** → `devcreations/baoan-scanner:latest`.
-2. **Networking:**
-   - Do **not** assign a public domain or expose port `8090` publicly.
-   - Enable **Connect to Predefined Network** (so `baoan` can reach it by container/service name, e.g. `http://baoan-scanner:8090`) — or put it behind a private Tailscale/WireGuard endpoint if hosted on a separate VPS.
-   - Set **Ports Exposes** to `8090`.
-3. **Environment Variables:**
-   - `BAOAN_SCANNER_ADDR=:8090`
-   - `BAOAN_SANDBOX_SIDECAR_TOKEN=<output of openssl rand -hex 32>`
-   - `BAOAN_SCANNER_ALLOW_PRIVATE=false`
-4. **Hardening (Recommended — Custom Docker Options in Coolify):**
-   ```text
-   --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,size=512m --pids-limit=64 --memory=512m --cpus=1.0
-   ```
-5. **Healthcheck:** Built into the image (`baoan-scanner -healthcheck`).
+### 1. Generate Bootstrap Secrets Locally
 
-### 3. Deploy the Baoan Server App (`baoan`)
-1. **+ New Resource → Docker Image** → `devcreations/baoan:latest`.
-2. **Networking:**
-   - Assign your HTTPS domain (e.g. `https://secrets.example.com`) mapped to port **`8080`**.
-   - **Never publicly expose port `8443`** (Agent Vault proxy).
-   - Enable **Connect to Predefined Network** (same network as PostgreSQL and `baoan-scanner`).
-3. **Persistent Storage:**
-   - Add a persistent volume mounted at `/data`.
-4. **Environment Variables:**
+Generate two separate 32-byte hex keys:
+
+```bash
+# 1. Root Master Key (store separately from DB backups in your password manager!)
+openssl rand -hex 32
+
+# 2. Internal shared secret between baoan and baoan-scanner
+openssl rand -hex 32
+```
+
+### 2. Deploy PostgreSQL 19
+
+1. Open your Coolify project → **+ New Resource → Database → PostgreSQL**.
+2. Configure:
+   - **Image:** `postgres:19-alpine`
+   - **Database Name:** `baoan`
+   - **Username:** `baoan`
+   - **Publicly Accessible:** leave **OFF**.
+3. Click **Start** and copy the **Postgres URL (internal)** (e.g. `postgres://baoan:<password>@<pg-uuid>:5432/baoan`).
+4. Under **Backups**, configure scheduled S3 database backups. Keep `BAOAN_MASTER_KEY` backed up **separately**.
+
+### 3. Deploy the Isolated Scanner App (`devcreations/baoan-scanner`)
+
+1. **+ New Resource → Docker Image**:
+   - **Image Name:** `devcreations/baoan-scanner`
+   - **Image Tag:** `latest` *(or a pinned release tag such as `0.7.0`)*
+2. **Configuration → General:**
+   - **Domains:** leave **EMPTY** (never expose the scanner publicly).
+   - **Ports Exposes:** `8090`
+   - **Ports Mappings:** leave **EMPTY**
+   - **Custom Docker Options** *(`--network-alias baoan-scanner` keeps `http://baoan-scanner:8090` stable across rolling updates)*:
+     ```text
+     --network-alias baoan-scanner --read-only --cap-drop=ALL --security-opt=no-new-privileges:true --tmpfs /tmp:rw,noexec,nosuid,size=512m --pids-limit=64 --memory=512m --cpus=1.0
+     ```
+3. **Configuration → Advanced:**
+   - Enable **Connect to Predefined Network** *(same Coolify network as PostgreSQL and `baoan`)*.
+4. **Configuration → Healthcheck:**
+   - Leave Coolify's dashboard HTTP healthcheck **DISABLED**.
+   - *Important:* Coolify's dashboard healthcheck runs `curl`/`wget` inside the container, which are intentionally omitted from both Baoan images. Leaving it disabled lets Coolify automatically use the image's built-in `HEALTHCHECK CMD ["/usr/local/bin/baoan-scanner", "-healthcheck"]` for zero-downtime rolling updates.
+5. **Environment Variables:**
 
 | Variable | Value |
 | :--- | :--- |
-| `BAOAN_PORT` | `8080` |
-| `BAOAN_AGENT_PROXY_PORT` | `8443` |
-| `BAOAN_DATA_DIR` | `/data` |
-| `BAOAN_DATABASE_URL` | Internal PostgreSQL URL from Step 1 |
-| `BAOAN_MASTER_KEY` | 64-hex-char key (`openssl rand -hex 32`) |
-| `BAOAN_COOKIE_SECURE` | `true` |
-| `BAOAN_SANDBOX_DRIVER` | `sidecar` |
-| `BAOAN_SANDBOX_SIDECAR_URL` | `http://<scanner-service-name>:8090` |
-| `BAOAN_SANDBOX_SIDECAR_TOKEN` | Exact same token as on `baoan-scanner` |
-| `BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM` | `false` |
-| `BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM` | `false` |
+| `BAOAN_SCANNER_ADDR` | `:8090` |
+| `BAOAN_SANDBOX_SIDECAR_TOKEN` | Your 2nd generated hex key from Step 1 |
+| `BAOAN_SCANNER_ALLOW_PRIVATE` | `false` *(set `true` only to scan private LAN/internal Git servers)* |
 
-5. **Hardening (Custom Docker Options):**
-   ```text
-   --read-only --cap-drop=ALL --security-opt=no-new-privileges:true
-   ```
-6. **Deploy** — Baoan will log `Radar repo scan sandbox configured driver=sidecar`.
+6. Click **Deploy** and confirm the status becomes `Running (healthy)`.
+
+### 4. Deploy the Baoan Server App (`devcreations/baoan`)
+
+1. **+ New Resource → Docker Image**:
+   - **Image Name:** `devcreations/baoan`
+   - **Image Tag:** `latest` *(match the same tag as `devcreations/baoan-scanner`)*
+2. **Configuration → General:**
+   - **Domains:** `https://secrets.example.com`
+   - **Ports Exposes:** `8080`
+   - **Ports Mappings:** leave **EMPTY** *(never expose Agent Vault proxy port `8443` publicly)*.
+   - **Custom Docker Options:**
+     ```text
+     --read-only --cap-drop=ALL --security-opt=no-new-privileges:true
+     ```
+3. **Configuration → Storages → + Add → Volume Mount:**
+   - **Name:** `baoan-data`
+   - **Destination Path:** `/data`
+4. **Configuration → Advanced:**
+   - Enable **Connect to Predefined Network** *(same network as PostgreSQL and `baoan-scanner`)*.
+5. **Configuration → Healthcheck:**
+   - Leave Coolify's dashboard HTTP healthcheck **DISABLED**.
+   - `devcreations/baoan` is **distroless** (no shell, no `curl`, no `wget`). Coolify automatically honors the built-in `HEALTHCHECK CMD ["/usr/local/bin/baoan-server", "-healthcheck"]` (which probes `/api/v1/health` including the PostgreSQL ping) for zero-downtime rolling updates.
+6. **Environment Variables:**
+
+| Variable | Value | Notes |
+| :--- | :--- | :--- |
+| `BAOAN_PORT` | `8080` | Web UI & REST API |
+| `BAOAN_AGENT_PROXY_PORT` | `8443` | Internal Agent Vault proxy |
+| `BAOAN_DATA_DIR` | `/data` | Persistent volume mount |
+| `BAOAN_PUBLIC_URL` | `https://secrets.example.com` | Required for SSO callbacks, team invites, password resets, and alert email links |
+| `BAOAN_DATABASE_URL` | Internal Postgres URL from Step 2 | e.g. `postgres://baoan:...@<pg-uuid>:5432/baoan?sslmode=disable` |
+| `BAOAN_MASTER_KEY` | Your 1st generated hex key from Step 1 | **Back up separately from PostgreSQL backups!** |
+| `BAOAN_COOKIE_SECURE` | `true` | Required over HTTPS |
+| `BAOAN_TRUSTED_PROXIES` | `10.0.0.0/8,172.16.0.0/12` | Preserves real client IPs behind Coolify's proxy for rate limiting & audit logs |
+| `BAOAN_SANDBOX_DRIVER` | `sidecar` | Delegates Radar Git scans to `baoan-scanner` |
+| `BAOAN_SANDBOX_SIDECAR_URL` | `http://baoan-scanner:8090` | Uses the stable `--network-alias` from Step 3 |
+| `BAOAN_SANDBOX_SIDECAR_TOKEN` | Your 2nd generated hex key from Step 1 | Must match `baoan-scanner` |
+| `BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM` | `false` | Keeps SSRF protection active |
+| `BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM` | `false` | Set `true` only if Coolify's API or sync targets live on a private LAN/Docker IP |
+
+7. Click **Deploy** and verify in logs:
+   - `Radar repo scan sandbox configured driver=sidecar`
+   - `Baoan Agent Vault MITM/MCP Proxy listening addr=:8443`
+   - `Baoan Server (API + Dashboard) listening addr=:8080`
+
+### 5. First-Time Workspace Setup
+
+1. Open `https://secrets.example.com` and create the first account — it automatically receives the organization **`owner`** role.
+2. **Enable 2FA (TOTP):** Click your profile in the bottom-left sidebar → enable 2FA and store the recovery codes safely.
+3. **Configure SMTP & Security Alerts (optional, no restart required):** Open **Team → Email & Alerts**, enter your SMTP credentials, and click **Send test email**. This enables invite emails, self-service password resets, and automated alerts for new Radar findings and failed syncs.
+4. **Configure SSO (optional, no restart required):** Open **Team → SSO Providers** to enable **Google**, **GitHub**, **GitLab**, or **Custom OIDC**. Callback URLs:
+   - `https://secrets.example.com/api/v1/auth/sso/google/callback`
+   - `https://secrets.example.com/api/v1/auth/sso/github/callback`
+   - `https://secrets.example.com/api/v1/auth/sso/gitlab/callback`
+   - `https://secrets.example.com/api/v1/auth/sso/oidc/callback`
 
 ---
 
-## Using Coolify Sync (Self-Management Warning)
+## Option B: Single Coolify Docker Compose Stack (Quickstart, Non-Rolling)
 
-When syncing application secrets from Baoan into other Coolify services:
-- Keep Baoan's **own** bootstrap variables (`BAOAN_DATABASE_URL`, `BAOAN_MASTER_KEY`, `BAOAN_SANDBOX_SIDECAR_TOKEN`) directly in Coolify rather than synced by Baoan itself, so restarts never deadlock.
-- If Coolify's API is only reachable over your private LAN/Docker network, set `BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM=true` on `baoan` (cloud metadata endpoints remain blocked).
+If you prefer a single-resource quickstart and do not need Coolify's zero-downtime rolling updates:
+
+1. In Coolify: **+ New Resource → Docker Compose** and paste [`deploy/coolify/docker-compose.yml`](../../deploy/coolify/docker-compose.yml) (or point Coolify at `/deploy/coolify/docker-compose.yml`).
+2. Set `BAOAN_MASTER_KEY` (`openssl rand -hex 32`) in **Environment Variables** (Coolify auto-generates `SERVICE_PASSWORD_POSTGRES` and `SERVICE_PASSWORD_64_SCANNER`).
+3. Assign your HTTPS domain only to the **`baoan`** service (`https://secrets.example.com:8080`) and leave no domains/ports on `postgres` or `scanner`.
+4. Verify `BAOAN_PUBLIC_URL` resolves to `https://secrets.example.com` (without `:8080`) and click **Deploy**.
+
+---
+
+## Operations: Coolify Sync & Master-Key Rotation
+
+- **Coolify Sync Self-Management Rule:** When syncing secrets from Baoan to other Coolify apps, keep Baoan's **own** bootstrap variables (`BAOAN_DATABASE_URL`, `BAOAN_MASTER_KEY`, `BAOAN_SANDBOX_SIDECAR_TOKEN`) directly in Coolify rather than synced by Baoan itself so restarts never deadlock.
+- **Rotating `BAOAN_MASTER_KEY`:** Stop `baoan`, run a one-shot container on the same Docker network with your current `BAOAN_DATABASE_URL`, current `BAOAN_MASTER_KEY`, and `BAOAN_NEW_MASTER_KEY=<new-64-hex-key>` passing `--rotate-master-key`, then update `BAOAN_MASTER_KEY` in Coolify and start `baoan` again. See [Self-Hosting Guide → Rotating `BAOAN_MASTER_KEY`](../self-hosting.md#rotating-baoan_master_key).

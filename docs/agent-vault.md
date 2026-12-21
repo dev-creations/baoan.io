@@ -34,6 +34,22 @@ baoan agent exec \
   -- <agent-command>
 ```
 
+For **unbypassable sandboxed execution** (blocking direct internet egress so even a prompt-injected agent cannot bypass Agent Vault), run with `--sandbox docker` (optionally `--runtime runsc` for gVisor) or `--sandbox kubernetes`:
+
+```bash
+# Hardened Docker sandbox on an internal-only network (VPS / local)
+baoan agent exec \
+  --session bn_ag_... \
+  --sandbox docker \
+  --runtime runsc \
+  --image node:26-alpine \
+  --network baoan-agent-isolated \
+  --proxy baoan:8443 \
+  -- node agent.mjs
+```
+
+See [Sandboxes (VPS / Docker / gVisor & Kubernetes)](sandboxes.md) for full Docker and Kubernetes `NetworkPolicy` setup instructions.
+
 ### Manual Configuration
 
 1. Download the Proxy CA certificate:
