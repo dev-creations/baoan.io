@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
-import { Check, Copy, Key, Pencil, Plus, RefreshCw, Trash2, UserPlus, Users, X } from 'lucide-react'
+import { Check, Copy, Key, Plus, RefreshCw, Settings, Trash2, UserPlus, Users, X } from 'lucide-react'
 import { api, AuditLog, Environment, Project, ProjectMember, ServiceToken, UserAccount } from '../api'
 import { formatRole } from '../utils/format'
+import { EnvironmentSettingsDrawer } from '../components/EnvironmentSettingsDrawer'
 
 interface Props {
   project: Project
@@ -35,8 +36,7 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
   const [editProjName, setEditProjName] = useState(project.name)
   const [editProjDesc, setEditProjDesc] = useState(project.description || '')
   const [savingProj, setSavingProj] = useState(false)
-  const [renamingEnv, setRenamingEnv] = useState<Environment | null>(null)
-  const [envRenameVal, setEnvRenameVal] = useState('')
+  const [editingEnv, setEditingEnv] = useState<Environment | null>(null)
 
   useEffect(() => {
     setEditProjName(project.name)
@@ -421,77 +421,76 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
           {isAdmin && (
             <div className="card">
               <div className="card-header">
-                <span className="card-title">Environments</span>
+                <div>
+                  <span className="card-title">Environments</span>
+                  <div className="hint" style={{ marginTop: 2 }}>
+                    Configure environment names and per-environment Coolify Application / Service UUIDs.
+                  </div>
+                </div>
                 <span className="tab-count">{(project.environments || []).length}</span>
               </div>
               <div className="table-scroll">
                 <table>
                   <thead>
-                    <tr><th>Name</th><th>Slug</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
+                    <tr><th>Name</th><th>Slug</th><th>Coolify targets</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
                   </thead>
                   <tbody>
-                    {(project.environments || []).map((env) => (
-                      <tr key={env.id}>
-                        <td>
-                          {renamingEnv?.id === env.id ? (
-                            <form
-                              className="row"
-                              onSubmit={async (e) => {
-                                e.preventDefault()
-                                setError('')
-                                setNotice('')
-                                try {
-                                  await api.updateEnvironment(project.id, env.id, { name: envRenameVal })
-                                  setRenamingEnv(null)
-                                  setNotice(`Environment renamed to "${envRenameVal}".`)
-                                  onRefreshProjects()
-                                } catch (err) {
-                                  setError((err as Error).message)
-                                }
-                              }}
-                            >
-                              <input className="input" style={{ maxWidth: 220, padding: '5px 8px' }} required autoFocus value={envRenameVal} onChange={(e) => setEnvRenameVal(e.target.value)} />
-                              <button type="submit" className="btn btn-sm btn-primary">Save</button>
-                              <button type="button" className="btn btn-sm" onClick={() => setRenamingEnv(null)}>Cancel</button>
-                            </form>
-                          ) : (
-                            <span style={{ fontWeight: 500 }}>{env.name}</span>
-                          )}
-                        </td>
-                        <td className="mono hint">{env.slug}</td>
-                        <td style={{ textAlign: 'right' }}>
-                          <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
-                            <button
-                              className="btn btn-ghost btn-icon-sm"
-                              title="Rename environment"
-                              onClick={() => { setRenamingEnv(env); setEnvRenameVal(env.name) }}
-                            >
-                              <Pencil size={14} />
-                            </button>
-                            {(project.environments || []).length > 1 && (
-                              <button
-                                className="btn btn-ghost btn-icon-sm"
-                                title="Delete environment"
-                                onClick={async () => {
-                                  if (!confirm(`Delete environment "${env.name}" and all secrets inside it?`)) return
-                                  setError('')
-                                  setNotice('')
-                                  try {
-                                    await api.deleteEnvironment(project.id, env.id)
-                                    setNotice(`Environment "${env.name}" deleted.`)
-                                    onRefreshProjects()
-                                  } catch (err) {
-                                    setError((err as Error).message)
-                                  }
-                                }}
-                              >
-                                <Trash2 size={14} />
-                              </button>
+                    {(project.environments || []).map((env) => {
+                      const targets = env.coolify_targets || []
+                      return (
+                        <tr key={env.id}>
+                          <td style={{ fontWeight: 500 }}>{env.name}</td>
+                          <td className="mono hint">{env.slug}</td>
+                          <td>
+                            {targets.length === 0 ? (
+                              <span className="hint">Not configured</span>
+                            ) : (
+                              <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                                {targets.map((t, i) => (
+                                  <span key={i} className="tag mono" title={`${t.resource_type}: ${t.resource_uuid}${t.is_preview ? ' (preview)' : ''}`}>
+                                    {t.label ? `${t.label}: ` : ''}{t.resource_uuid}
+                                    {t.resource_type === 'service' ? ' · svc' : ''}
+                                    {t.is_preview ? ' · preview' : ''}
+                                  </span>
+                                ))}
+                              </div>
                             )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
+                          </td>
+                          <td style={{ textAlign: 'right' }}>
+                            <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
+                              <button
+                                className="btn btn-sm"
+                                data-testid={`env-configure-btn-${env.slug}`}
+                                title="Configure environment & Coolify targets"
+                                onClick={() => setEditingEnv(env)}
+                              >
+                                <Settings size={12} /> Configure
+                              </button>
+                              {(project.environments || []).length > 1 && (
+                                <button
+                                  className="btn btn-ghost btn-icon-sm"
+                                  title="Delete environment"
+                                  onClick={async () => {
+                                    if (!confirm(`Delete environment "${env.name}" and all secrets inside it?`)) return
+                                    setError('')
+                                    setNotice('')
+                                    try {
+                                      await api.deleteEnvironment(project.id, env.id)
+                                      setNotice(`Environment "${env.name}" deleted.`)
+                                      onRefreshProjects()
+                                    } catch (err) {
+                                      setError((err as Error).message)
+                                    }
+                                  }}
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      )
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -535,6 +534,20 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
             </div>
           )}
         </div>
+      )}
+
+      {editingEnv && (
+        <EnvironmentSettingsDrawer
+          projectId={project.id}
+          environment={editingEnv}
+          canEdit={isAdmin}
+          onClose={() => setEditingEnv(null)}
+          onSaved={(updated) => {
+            setEditingEnv(null)
+            setNotice(`Environment "${updated.name}" updated.`)
+            onRefreshProjects()
+          }}
+        />
       )}
 
       {/* Add Project Member Drawer */}

@@ -23,10 +23,10 @@ func (p *CoolifyProvider) Meta() ProviderMeta {
 	return ProviderMeta{
 		ID:          "coolify",
 		Name:        "Coolify",
-		Description: "Sync environment variables to Coolify applications or Docker Compose services with optional auto-restart.",
+		Description: "Sync environment variables to Coolify applications or Docker Compose services using a shared team API token and per-environment resource UUIDs.",
 		ConnectionFields: []FieldSpec{
 			{Name: "base_url", Label: "Coolify Instance URL", Type: "url", Required: true, Placeholder: "https://coolify.example.com"},
-			{Name: "api_token", Label: "API Token", Type: "password", Required: true, Secret: true, Placeholder: "Coolify API Bearer token"},
+			{Name: "api_token", Label: "Team API Token", Type: "password", Required: true, Secret: true, Placeholder: "Coolify API Bearer token"},
 			{
 				Name:     "insecure_skip_verify",
 				Label:    "Skip TLS Verification",
@@ -41,29 +41,6 @@ func (p *CoolifyProvider) Meta() ProviderMeta {
 		},
 		TargetFields: []FieldSpec{
 			{
-				Name:     "resource_type",
-				Label:    "Resource Type",
-				Type:     "select",
-				Required: true,
-				Default:  "application",
-				Options: []SelectOption{
-					{Value: "application", Label: "Application"},
-					{Value: "service", Label: "Service (Docker Compose)"},
-				},
-			},
-			{Name: "resource_uuid", Label: "Resource UUID", Type: "text", Required: true, Placeholder: "e.g. z8k4o0g8k08g..."},
-			{
-				Name:     "is_preview",
-				Label:    "Deployment Scope",
-				Type:     "select",
-				Required: false,
-				Default:  "false",
-				Options: []SelectOption{
-					{Value: "false", Label: "Production / Standard"},
-					{Value: "true", Label: "Preview Deployments"},
-				},
-			},
-			{
 				Name:     "restart_after_sync",
 				Label:    "Restart After Sync",
 				Type:     "select",
@@ -72,6 +49,35 @@ func (p *CoolifyProvider) Meta() ProviderMeta {
 				Options: []SelectOption{
 					{Value: "false", Label: "No (update variables only)"},
 					{Value: "true", Label: "Yes (trigger Coolify restart)"},
+				},
+			},
+			{
+				Name:        "resource_uuid",
+				Label:       "Resource UUID Override",
+				Type:        "text",
+				Required:    false,
+				Placeholder: "Leave blank to use Project Environment targets",
+			},
+			{
+				Name:     "resource_type",
+				Label:    "Override Resource Type",
+				Type:     "select",
+				Required: false,
+				Default:  "application",
+				Options: []SelectOption{
+					{Value: "application", Label: "Application"},
+					{Value: "service", Label: "Service (Docker Compose)"},
+				},
+			},
+			{
+				Name:     "is_preview",
+				Label:    "Override Deployment Scope",
+				Type:     "select",
+				Required: false,
+				Default:  "false",
+				Options: []SelectOption{
+					{Value: "false", Label: "Production / Standard"},
+					{Value: "true", Label: "Preview Deployments"},
 				},
 			},
 		},

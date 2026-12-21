@@ -454,7 +454,7 @@ export default function App() {
           ) : (
             <>
               {section === 'vault' && <VaultView project={activeProject} onRefreshProjects={loadWorkspace} />}
-              {section === 'syncs' && <SyncsView project={activeProject} onRefreshOverview={loadWorkspace} />}
+              {section === 'syncs' && <SyncsView project={activeProject} isOrgAdmin={isOrgAdmin} onRefreshOverview={loadWorkspace} />}
               {section === 'agent' && <AgentVaultView project={activeProject} proxyPort={overview?.agent_proxy_port || '8443'} />}
               {section === 'radar' && <RadarView project={activeProject} onRefreshOverview={loadWorkspace} />}
               {section === 'access' && (

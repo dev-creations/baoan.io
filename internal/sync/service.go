@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"github.com/dev-creations/baoan.io/internal/vault"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // SyncFailedHook is invoked when a secret sync transitions from a non-failed state into failed.
@@ -55,6 +57,21 @@ func (s *Service) ListProviders() []ProviderMeta {
 	return out
 }
 
+func connectionScope(projectID string) string {
+	if strings.TrimSpace(projectID) == "" {
+		return "organization"
+	}
+	return "project"
+}
+
+func nullableID(id string) *string {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
+	return &id
+}
+
 func (s *Service) CreateConnection(ctx context.Context, projectID, name, providerID string, cfg map[string]any) (*store.SyncConnection, error) {
 	prov, ok := s.providers[providerID]
 	if !ok {
@@ -63,6 +80,7 @@ func (s *Service) CreateConnection(ctx context.Context, projectID, name, provide
 	if strings.TrimSpace(name) == "" {
 		return nil, errors.New("connection name is required")
 	}
+	projectID = strings.TrimSpace(projectID)
 	// Strip internal keys from user input before validation & persistence
 	cleanCfg := make(map[string]any, len(cfg))
 	for k, v := range cfg {
@@ -88,6 +106,7 @@ func (s *Service) CreateConnection(ctx context.Context, projectID, name, provide
 	conn := &store.SyncConnection{
 		ID:            connID,
 		ProjectID:     projectID,
+		Scope:         connectionScope(projectID),
 		Name:          strings.TrimSpace(name),
 		Provider:      providerID,
 		ConfigPreview: s.redactConfig(prov.Meta(), cleanCfg),
@@ -96,18 +115,33 @@ func (s *Service) CreateConnection(ctx context.Context, projectID, name, provide
 		INSERT INTO sync_connections(id, project_id, name, provider, encrypted_config, config_nonce)
 		VALUES($1,$2,$3,$4,$5,$6)
 		RETURNING created_at, updated_at
-	`, conn.ID, conn.ProjectID, conn.Name, conn.Provider, encCfg, nonce).Scan(&conn.CreatedAt, &conn.UpdatedAt)
+	`, conn.ID, nullableID(projectID), conn.Name, conn.Provider, encCfg, nonce).Scan(&conn.CreatedAt, &conn.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
 	return conn, nil
 }
 
+// ListConnections returns organization-wide connections when projectID is empty,
+// or both project-scoped and organization-wide connections when projectID is specified.
 func (s *Service) ListConnections(ctx context.Context, projectID string) ([]store.SyncConnection, error) {
-	rows, err := s.store.Pool.Query(ctx, `
-		SELECT id, project_id, name, provider, encrypted_config, config_nonce, created_at, updated_at
-		FROM sync_connections WHERE project_id = $1 ORDER BY created_at DESC
-	`, projectID)
+	projectID = strings.TrimSpace(projectID)
+	var (
+		rows pgx.Rows
+		err  error
+	)
+	if projectID == "" {
+		rows, err = s.store.Pool.Query(ctx, `
+			SELECT id, COALESCE(project_id::text, ''), name, provider, encrypted_config, config_nonce, created_at, updated_at
+			FROM sync_connections WHERE project_id IS NULL ORDER BY created_at DESC
+		`)
+	} else {
+		rows, err = s.store.Pool.Query(ctx, `
+			SELECT id, COALESCE(project_id::text, ''), name, provider, encrypted_config, config_nonce, created_at, updated_at
+			FROM sync_connections WHERE project_id = $1 OR project_id IS NULL
+			ORDER BY (project_id IS NULL) DESC, created_at DESC
+		`, projectID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -119,6 +153,7 @@ func (s *Service) ListConnections(ctx context.Context, projectID string) ([]stor
 		if err := rows.Scan(&c.ID, &c.ProjectID, &c.Name, &c.Provider, &c.EncryptedConfig, &c.ConfigNonce, &c.CreatedAt, &c.UpdatedAt); err != nil {
 			return nil, err
 		}
+		c.Scope = connectionScope(c.ProjectID)
 		if pt, err := s.cipher.DecryptWithMaster(c.EncryptedConfig, c.ConfigNonce, crypto.SyncConfigAAD(c.ProjectID, c.ID)); err == nil {
 			var cfg map[string]any
 			if json.Unmarshal(pt, &cfg) == nil {
@@ -133,17 +168,27 @@ func (s *Service) ListConnections(ctx context.Context, projectID string) ([]stor
 }
 
 func (s *Service) UpdateConnection(ctx context.Context, projectID, connID, name string, cfg map[string]any) (*store.SyncConnection, error) {
+	projectID = strings.TrimSpace(projectID)
 	var cur store.SyncConnection
-	err := s.store.Pool.QueryRow(ctx, `
-		SELECT id, project_id, name, provider, encrypted_config, config_nonce, created_at, updated_at
-		FROM sync_connections WHERE id = $1 AND project_id = $2
-	`, connID, projectID).Scan(&cur.ID, &cur.ProjectID, &cur.Name, &cur.Provider, &cur.EncryptedConfig, &cur.ConfigNonce, &cur.CreatedAt, &cur.UpdatedAt)
+	var err error
+	if projectID == "" {
+		err = s.store.Pool.QueryRow(ctx, `
+			SELECT id, COALESCE(project_id::text, ''), name, provider, encrypted_config, config_nonce, created_at, updated_at
+			FROM sync_connections WHERE id = $1 AND project_id IS NULL
+		`, connID).Scan(&cur.ID, &cur.ProjectID, &cur.Name, &cur.Provider, &cur.EncryptedConfig, &cur.ConfigNonce, &cur.CreatedAt, &cur.UpdatedAt)
+	} else {
+		err = s.store.Pool.QueryRow(ctx, `
+			SELECT id, COALESCE(project_id::text, ''), name, provider, encrypted_config, config_nonce, created_at, updated_at
+			FROM sync_connections WHERE id = $1 AND project_id = $2
+		`, connID, projectID).Scan(&cur.ID, &cur.ProjectID, &cur.Name, &cur.Provider, &cur.EncryptedConfig, &cur.ConfigNonce, &cur.CreatedAt, &cur.UpdatedAt)
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errors.New("sync connection not found")
 	}
 	if err != nil {
 		return nil, err
 	}
+	cur.Scope = connectionScope(cur.ProjectID)
 	prov, ok := s.providers[cur.Provider]
 	if !ok {
 		return nil, fmt.Errorf("unknown sync provider %q", cur.Provider)
@@ -153,7 +198,7 @@ func (s *Service) UpdateConnection(ctx context.Context, projectID, connID, name 
 	}
 
 	merged := map[string]any{}
-	if pt, err := s.cipher.DecryptWithMaster(cur.EncryptedConfig, cur.ConfigNonce, crypto.SyncConfigAAD(projectID, connID)); err == nil {
+	if pt, err := s.cipher.DecryptWithMaster(cur.EncryptedConfig, cur.ConfigNonce, crypto.SyncConfigAAD(cur.ProjectID, connID)); err == nil {
 		_ = json.Unmarshal(pt, &merged)
 	}
 	for k, v := range cfg {
@@ -166,22 +211,30 @@ func (s *Service) UpdateConnection(ctx context.Context, projectID, connID, name 
 		}
 		merged[k] = v
 	}
-	if err := prov.ValidateConnection(ctx, withProjectScope(merged, projectID)); err != nil {
+	if err := prov.ValidateConnection(ctx, withProjectScope(merged, cur.ProjectID)); err != nil {
 		return nil, err
 	}
 	rawCfg, err := json.Marshal(merged)
 	if err != nil {
 		return nil, err
 	}
-	encCfg, nonce, err := s.cipher.EncryptWithMaster(rawCfg, crypto.SyncConfigAAD(projectID, connID))
+	encCfg, nonce, err := s.cipher.EncryptWithMaster(rawCfg, crypto.SyncConfigAAD(cur.ProjectID, connID))
 	if err != nil {
 		return nil, err
 	}
-	err = s.store.Pool.QueryRow(ctx, `
-		UPDATE sync_connections SET name = $3, encrypted_config = $4, config_nonce = $5, updated_at = NOW()
-		WHERE id = $1 AND project_id = $2
-		RETURNING updated_at
-	`, connID, projectID, cur.Name, encCfg, nonce).Scan(&cur.UpdatedAt)
+	if projectID == "" {
+		err = s.store.Pool.QueryRow(ctx, `
+			UPDATE sync_connections SET name = $2, encrypted_config = $3, config_nonce = $4, updated_at = NOW()
+			WHERE id = $1 AND project_id IS NULL
+			RETURNING updated_at
+		`, connID, cur.Name, encCfg, nonce).Scan(&cur.UpdatedAt)
+	} else {
+		err = s.store.Pool.QueryRow(ctx, `
+			UPDATE sync_connections SET name = $3, encrypted_config = $4, config_nonce = $5, updated_at = NOW()
+			WHERE id = $1 AND project_id = $2
+			RETURNING updated_at
+		`, connID, projectID, cur.Name, encCfg, nonce).Scan(&cur.UpdatedAt)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -190,8 +243,23 @@ func (s *Service) UpdateConnection(ctx context.Context, projectID, connID, name 
 }
 
 func (s *Service) DeleteConnection(ctx context.Context, projectID, connID string) error {
-	_, err := s.store.Pool.Exec(ctx, `DELETE FROM sync_connections WHERE id = $1 AND project_id = $2`, connID, projectID)
-	return err
+	projectID = strings.TrimSpace(projectID)
+	var (
+		tag pgconn.CommandTag
+		err error
+	)
+	if projectID == "" {
+		tag, err = s.store.Pool.Exec(ctx, `DELETE FROM sync_connections WHERE id = $1 AND project_id IS NULL`, connID)
+	} else {
+		tag, err = s.store.Pool.Exec(ctx, `DELETE FROM sync_connections WHERE id = $1 AND project_id = $2`, connID, projectID)
+	}
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return errors.New("sync connection not found")
+	}
+	return nil
 }
 
 func (s *Service) redactConfig(meta ProviderMeta, cfg map[string]any) map[string]any {
@@ -214,44 +282,79 @@ func (s *Service) redactConfig(meta ProviderMeta, cfg map[string]any) map[string
 	return out
 }
 
+func (s *Service) lookupAccessibleConnection(ctx context.Context, projectID, connectionID string) (provider, connScope string, err error) {
+	var connProjID string
+	err = s.store.Pool.QueryRow(ctx, `
+		SELECT provider, COALESCE(project_id::text, '')
+		FROM sync_connections
+		WHERE id = $1 AND (project_id = $2 OR project_id IS NULL)
+	`, connectionID, projectID).Scan(&provider, &connProjID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", errors.New("sync connection not found or not accessible to this project")
+	}
+	if err != nil {
+		return "", "", err
+	}
+	return provider, connectionScope(connProjID), nil
+}
+
+func validateSyncScope(provider, envID string, targetCfg map[string]any) error {
+	if strings.TrimSpace(envID) == "" {
+		if provider != "coolify" {
+			return errors.New("all-environments sync (*) is only supported for Coolify syncs using project environment targets")
+		}
+		if strings.TrimSpace(strVal(targetCfg, "resource_uuid")) != "" {
+			return errors.New("cannot combine all-environments sync (*) with a manual resource_uuid override; configure Coolify targets per environment instead")
+		}
+	}
+	return nil
+}
+
 // CreateSync creates an unlimited secret sync configuration (zero paywall caps).
+// Pass an empty envID for an all-environments ("*") Coolify sync using per-environment targets.
 func (s *Service) CreateSync(ctx context.Context, projectID, envID, folderPath, connectionID, name string, targetCfg map[string]any, autoSync, deleteRemoved bool) (*store.SecretSync, error) {
 	if strings.TrimSpace(name) == "" {
 		return nil, errors.New("sync name is required")
 	}
-	var connExists bool
-	if err := s.store.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sync_connections WHERE id = $1 AND project_id = $2)`, connectionID, projectID).Scan(&connExists); err != nil {
+	provider, connScope, err := s.lookupAccessibleConnection(ctx, projectID, connectionID)
+	if err != nil {
 		return nil, err
 	}
-	if !connExists {
-		return nil, errors.New("sync connection not found in project")
+	envID = strings.TrimSpace(envID)
+	if targetCfg == nil {
+		targetCfg = map[string]any{}
+	}
+	if err := validateSyncScope(provider, envID, targetCfg); err != nil {
+		return nil, err
 	}
 	if folderPath != "*" {
 		folderPath = vault.NormalizeFolder(folderPath)
 	}
-	if targetCfg == nil {
-		targetCfg = map[string]any{}
-	}
 	targetJSON, _ := json.Marshal(targetCfg)
 
 	sy := &store.SecretSync{
-		ID:            uuid.NewString(),
-		ProjectID:     projectID,
-		EnvironmentID: envID,
-		FolderPath:    folderPath,
-		ConnectionID:  connectionID,
-		Name:          strings.TrimSpace(name),
-		TargetConfig:  targetCfg,
-		AutoSync:      autoSync,
-		DeleteRemoved: deleteRemoved,
-		Enabled:       true,
-		LastStatus:    "never",
+		ID:              uuid.NewString(),
+		ProjectID:       projectID,
+		EnvironmentID:   envID,
+		FolderPath:      folderPath,
+		ConnectionID:    connectionID,
+		ConnectionScope: connScope,
+		Provider:        provider,
+		Name:            strings.TrimSpace(name),
+		TargetConfig:    targetCfg,
+		AutoSync:        autoSync,
+		DeleteRemoved:   deleteRemoved,
+		Enabled:         true,
+		LastStatus:      "never",
 	}
-	err := s.store.Pool.QueryRow(ctx, `
+	if envID == "" {
+		sy.EnvironmentSlug = "*"
+	}
+	err = s.store.Pool.QueryRow(ctx, `
 		INSERT INTO secret_syncs(id, project_id, environment_id, folder_path, connection_id, name, target_config, auto_sync, delete_removed, enabled)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 		RETURNING created_at, updated_at
-	`, sy.ID, sy.ProjectID, sy.EnvironmentID, sy.FolderPath, sy.ConnectionID, sy.Name, targetJSON, sy.AutoSync, sy.DeleteRemoved, sy.Enabled).Scan(&sy.CreatedAt, &sy.UpdatedAt)
+	`, sy.ID, sy.ProjectID, nullableID(envID), sy.FolderPath, sy.ConnectionID, sy.Name, targetJSON, sy.AutoSync, sy.DeleteRemoved, sy.Enabled).Scan(&sy.CreatedAt, &sy.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -260,13 +363,15 @@ func (s *Service) CreateSync(ctx context.Context, projectID, envID, folderPath, 
 
 func (s *Service) ListSyncs(ctx context.Context, projectID string) ([]store.SecretSync, error) {
 	rows, err := s.store.Pool.Query(ctx, `
-		SELECT sy.id, sy.project_id, sy.environment_id, e.slug, sy.folder_path,
-		       sy.connection_id, sc.name, sc.provider, sy.name, sy.target_config,
+		SELECT sy.id, sy.project_id, COALESCE(sy.environment_id::text, ''), COALESCE(e.slug, '*'), sy.folder_path,
+		       sy.connection_id, sc.name,
+		       CASE WHEN sc.project_id IS NULL THEN 'organization' ELSE 'project' END,
+		       sc.provider, sy.name, sy.target_config,
 		       sy.auto_sync, sy.delete_removed, sy.enabled, sy.last_synced_at, sy.last_status, sy.last_error,
 		       sy.created_at, sy.updated_at
 		FROM secret_syncs sy
-		JOIN environments e ON e.id = sy.environment_id
-		JOIN sync_connections sc ON sc.id = sy.connection_id
+		LEFT JOIN environments e ON e.id = sy.environment_id
+		JOIN sync_connections sc ON sc.id = sy.connection_id AND (sc.project_id = sy.project_id OR sc.project_id IS NULL)
 		WHERE sy.project_id = $1
 		ORDER BY sy.created_at DESC
 	`, projectID)
@@ -281,7 +386,7 @@ func (s *Service) ListSyncs(ctx context.Context, projectID string) ([]store.Secr
 		var targetB []byte
 		if err := rows.Scan(
 			&sy.ID, &sy.ProjectID, &sy.EnvironmentID, &sy.EnvironmentSlug, &sy.FolderPath,
-			&sy.ConnectionID, &sy.ConnectionName, &sy.Provider, &sy.Name, &targetB,
+			&sy.ConnectionID, &sy.ConnectionName, &sy.ConnectionScope, &sy.Provider, &sy.Name, &targetB,
 			&sy.AutoSync, &sy.DeleteRemoved, &sy.Enabled, &sy.LastSyncedAt, &sy.LastStatus, &sy.LastError,
 			&sy.CreatedAt, &sy.UpdatedAt,
 		); err != nil {
@@ -297,30 +402,31 @@ func (s *Service) UpdateSync(ctx context.Context, projectID, syncID, envID, fold
 	if strings.TrimSpace(name) == "" {
 		return nil, errors.New("sync name is required")
 	}
-	var connExists bool
-	if err := s.store.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sync_connections WHERE id = $1 AND project_id = $2)`, connectionID, projectID).Scan(&connExists); err != nil {
+	provider, connScope, err := s.lookupAccessibleConnection(ctx, projectID, connectionID)
+	if err != nil {
 		return nil, err
 	}
-	if !connExists {
-		return nil, errors.New("sync connection not found in project")
+	envID = strings.TrimSpace(envID)
+	if targetCfg == nil {
+		targetCfg = map[string]any{}
+	}
+	if err := validateSyncScope(provider, envID, targetCfg); err != nil {
+		return nil, err
 	}
 	if folderPath != "*" {
 		folderPath = vault.NormalizeFolder(folderPath)
 	}
-	if targetCfg == nil {
-		targetCfg = map[string]any{}
-	}
 	targetJSON, _ := json.Marshal(targetCfg)
 
 	var sy store.SecretSync
-	err := s.store.Pool.QueryRow(ctx, `
+	err = s.store.Pool.QueryRow(ctx, `
 		UPDATE secret_syncs
 		SET environment_id = $3, folder_path = $4, connection_id = $5, name = $6,
 		    target_config = $7, auto_sync = $8, delete_removed = $9, enabled = $10, updated_at = NOW()
 		WHERE id = $1 AND project_id = $2
-		RETURNING id, project_id, environment_id, folder_path, connection_id, name,
+		RETURNING id, project_id, COALESCE(environment_id::text, ''), folder_path, connection_id, name,
 		          auto_sync, delete_removed, enabled, last_synced_at, last_status, last_error, created_at, updated_at
-	`, syncID, projectID, envID, folderPath, connectionID, strings.TrimSpace(name), targetJSON, autoSync, deleteRemoved, enabled).Scan(
+	`, syncID, projectID, nullableID(envID), folderPath, connectionID, strings.TrimSpace(name), targetJSON, autoSync, deleteRemoved, enabled).Scan(
 		&sy.ID, &sy.ProjectID, &sy.EnvironmentID, &sy.FolderPath, &sy.ConnectionID, &sy.Name,
 		&sy.AutoSync, &sy.DeleteRemoved, &sy.Enabled, &sy.LastSyncedAt, &sy.LastStatus, &sy.LastError, &sy.CreatedAt, &sy.UpdatedAt,
 	)
@@ -330,8 +436,28 @@ func (s *Service) UpdateSync(ctx context.Context, projectID, syncID, envID, fold
 	if err != nil {
 		return nil, err
 	}
+	sy.Provider = provider
+	sy.ConnectionScope = connScope
+	if sy.EnvironmentID == "" {
+		sy.EnvironmentSlug = "*"
+	}
 	sy.TargetConfig = targetCfg
 	return &sy, nil
+}
+
+// GetSyncEnvSlug returns the environment slug ("*" for all-environments syncs) for a sync owned by projectID.
+func (s *Service) GetSyncEnvSlug(ctx context.Context, projectID, syncID string) (string, error) {
+	var slug string
+	err := s.store.Pool.QueryRow(ctx, `
+		SELECT COALESCE(e.slug, '*')
+		FROM secret_syncs sy
+		LEFT JOIN environments e ON e.id = sy.environment_id
+		WHERE sy.id = $1 AND sy.project_id = $2
+	`, syncID, projectID).Scan(&slug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", errors.New("sync not found")
+	}
+	return slug, err
 }
 
 func (s *Service) DeleteSync(ctx context.Context, projectID, syncID string) error {
@@ -380,30 +506,30 @@ func withProjectScope(cfg map[string]any, projectID string) map[string]any {
 func (s *Service) loadSyncAndConnection(ctx context.Context, projectID, syncID string) (*store.SecretSync, Provider, map[string]any, error) {
 	var sy store.SecretSync
 	var targetB, encCfg, nonce []byte
-	var providerID string
+	var providerID, connProjectID string
 	var (
 		query string
 		args  []any
 	)
 	if projectID != "" {
 		query = `
-			SELECT sy.id, sy.project_id, sy.environment_id, e.slug, sy.folder_path, sy.connection_id,
+			SELECT sy.id, sy.project_id, COALESCE(sy.environment_id::text, ''), COALESCE(e.slug, '*'), sy.folder_path, sy.connection_id,
 			       sy.name, sy.target_config, sy.auto_sync, sy.delete_removed, sy.enabled, sy.last_status,
-			       sc.provider, sc.encrypted_config, sc.config_nonce
+			       sc.provider, COALESCE(sc.project_id::text, ''), sc.encrypted_config, sc.config_nonce
 			FROM secret_syncs sy
-			JOIN environments e ON e.id = sy.environment_id
-			JOIN sync_connections sc ON sc.id = sy.connection_id AND sc.project_id = sy.project_id
+			LEFT JOIN environments e ON e.id = sy.environment_id
+			JOIN sync_connections sc ON sc.id = sy.connection_id AND (sc.project_id = sy.project_id OR sc.project_id IS NULL)
 			WHERE sy.id = $1 AND sy.project_id = $2
 		`
 		args = []any{syncID, projectID}
 	} else {
 		query = `
-			SELECT sy.id, sy.project_id, sy.environment_id, e.slug, sy.folder_path, sy.connection_id,
+			SELECT sy.id, sy.project_id, COALESCE(sy.environment_id::text, ''), COALESCE(e.slug, '*'), sy.folder_path, sy.connection_id,
 			       sy.name, sy.target_config, sy.auto_sync, sy.delete_removed, sy.enabled, sy.last_status,
-			       sc.provider, sc.encrypted_config, sc.config_nonce
+			       sc.provider, COALESCE(sc.project_id::text, ''), sc.encrypted_config, sc.config_nonce
 			FROM secret_syncs sy
-			JOIN environments e ON e.id = sy.environment_id
-			JOIN sync_connections sc ON sc.id = sy.connection_id AND sc.project_id = sy.project_id
+			LEFT JOIN environments e ON e.id = sy.environment_id
+			JOIN sync_connections sc ON sc.id = sy.connection_id AND (sc.project_id = sy.project_id OR sc.project_id IS NULL)
 			WHERE sy.id = $1
 		`
 		args = []any{syncID}
@@ -411,7 +537,7 @@ func (s *Service) loadSyncAndConnection(ctx context.Context, projectID, syncID s
 	err := s.store.Pool.QueryRow(ctx, query, args...).Scan(
 		&sy.ID, &sy.ProjectID, &sy.EnvironmentID, &sy.EnvironmentSlug, &sy.FolderPath, &sy.ConnectionID,
 		&sy.Name, &targetB, &sy.AutoSync, &sy.DeleteRemoved, &sy.Enabled, &sy.LastStatus,
-		&providerID, &encCfg, &nonce,
+		&providerID, &connProjectID, &encCfg, &nonce,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil, nil, errors.New("sync not found")
@@ -420,13 +546,14 @@ func (s *Service) loadSyncAndConnection(ctx context.Context, projectID, syncID s
 		return nil, nil, nil, err
 	}
 	sy.Provider = providerID
+	sy.ConnectionScope = connectionScope(connProjectID)
 	_ = json.Unmarshal(targetB, &sy.TargetConfig)
 
 	prov, ok := s.providers[providerID]
 	if !ok {
 		return nil, nil, nil, fmt.Errorf("provider %q not registered", providerID)
 	}
-	rawCfg, err := s.cipher.DecryptWithMaster(encCfg, nonce, crypto.SyncConfigAAD(sy.ProjectID, sy.ConnectionID))
+	rawCfg, err := s.cipher.DecryptWithMaster(encCfg, nonce, crypto.SyncConfigAAD(connProjectID, sy.ConnectionID))
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("decrypt sync connection config: %w", err)
 	}
@@ -437,40 +564,191 @@ func (s *Service) loadSyncAndConnection(ctx context.Context, projectID, syncID s
 	return &sy, prov, withProjectScope(connCfg, sy.ProjectID), nil
 }
 
-// DiffSync performs a dry-run comparison between Baoan secrets and the remote target within projectID.
+type syncExecutionStep struct {
+	EnvID        string
+	EnvSlug      string
+	Label        string
+	TargetCfg    map[string]any
+	ResourceType string
+	ResourceUUID string
+	IsPreview    bool
+	EnvResolved  bool
+}
+
+func cloneMap(m map[string]any) map[string]any {
+	out := make(map[string]any, len(m)+4)
+	for k, v := range m {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *Service) buildExecutionSteps(ctx context.Context, sy *store.SecretSync, onlyEnvID string) ([]syncExecutionStep, error) {
+	manualUUID := strings.TrimSpace(strVal(sy.TargetConfig, "resource_uuid"))
+	// Standard single-target execution for non-Coolify providers or Coolify syncs with explicit resource_uuid override
+	if sy.Provider != "coolify" || manualUUID != "" {
+		if sy.EnvironmentID == "" {
+			return nil, errors.New("sync requires a specific environment when using a manual target override")
+		}
+		return []syncExecutionStep{{
+			EnvID:     sy.EnvironmentID,
+			EnvSlug:   sy.EnvironmentSlug,
+			Label:     sy.EnvironmentSlug,
+			TargetCfg: sy.TargetConfig,
+		}}, nil
+	}
+
+	// Coolify sync using per-environment Coolify targets configured on the project
+	var envs []store.Environment
+	if sy.EnvironmentID != "" {
+		env, err := s.vault.ResolveEnvironment(ctx, sy.ProjectID, sy.EnvironmentID)
+		if err != nil {
+			return nil, err
+		}
+		envs = []store.Environment{*env}
+	} else if strings.TrimSpace(onlyEnvID) != "" {
+		env, err := s.vault.ResolveEnvironment(ctx, sy.ProjectID, onlyEnvID)
+		if err != nil {
+			return nil, err
+		}
+		if len(env.CoolifyTargets) == 0 {
+			// Auto-sync for an environment that has no Coolify target configured: clean no-op
+			return nil, nil
+		}
+		envs = []store.Environment{*env}
+	} else {
+		list, err := s.vault.ListEnvironments(ctx, sy.ProjectID)
+		if err != nil {
+			return nil, err
+		}
+		envs = list
+	}
+
+	steps := make([]syncExecutionStep, 0)
+	for _, env := range envs {
+		for _, t := range env.CoolifyTargets {
+			cfg := cloneMap(sy.TargetConfig)
+			cfg["resource_type"] = t.ResourceType
+			cfg["resource_uuid"] = t.ResourceUUID
+			cfg["is_preview"] = strconv.FormatBool(t.IsPreview)
+			label := env.Slug
+			if strings.TrimSpace(t.Label) != "" {
+				label = fmt.Sprintf("%s · %s", env.Slug, strings.TrimSpace(t.Label))
+			} else if len(env.CoolifyTargets) > 1 {
+				label = fmt.Sprintf("%s · %s", env.Slug, t.ResourceUUID)
+			}
+			steps = append(steps, syncExecutionStep{
+				EnvID:        env.ID,
+				EnvSlug:      env.Slug,
+				Label:        label,
+				TargetCfg:    cfg,
+				ResourceType: t.ResourceType,
+				ResourceUUID: t.ResourceUUID,
+				IsPreview:    t.IsPreview,
+				EnvResolved:  true,
+			})
+		}
+	}
+
+	if len(steps) == 0 {
+		if sy.EnvironmentID != "" {
+			return nil, fmt.Errorf("no Coolify targets configured for environment %q — add an Application or Service UUID in Project Environment settings", sy.EnvironmentSlug)
+		}
+		return nil, errors.New("no Coolify targets configured on any environment in this project — add Application or Service UUIDs in Project Environment settings")
+	}
+	return steps, nil
+}
+
+func appendPrefixedKeys(dst []string, prefix string, keys []string) []string {
+	for _, k := range keys {
+		if prefix != "" {
+			dst = append(dst, "["+prefix+"] "+k)
+		} else {
+			dst = append(dst, k)
+		}
+	}
+	return dst
+}
+
+// DiffSync performs a dry-run comparison between Baoan secrets and the remote target(s) within projectID.
 func (s *Service) DiffSync(ctx context.Context, projectID, syncID string) (SecretDiff, bool, error) {
 	sy, prov, connCfg, err := s.loadSyncAndConnection(ctx, projectID, syncID)
 	if err != nil {
 		return SecretDiff{}, false, err
 	}
-	source, err := s.vault.GetSecretsMap(ctx, sy.ProjectID, sy.EnvironmentID, sy.FolderPath)
+	steps, err := s.buildExecutionSteps(ctx, sy, "")
 	if err != nil {
 		return SecretDiff{}, false, err
 	}
-	remote, known, err := prov.FetchRemote(ctx, connCfg, sy.TargetConfig)
-	if err != nil {
-		return SecretDiff{}, false, err
+	secretsCache := make(map[string]map[string]string, len(steps))
+	total := SecretDiff{
+		Added:     []string{},
+		Updated:   []string{},
+		Deleted:   []string{},
+		Unchanged: []string{},
 	}
-	return ComputeDiff(source, remote, sy.DeleteRemoved, known), known, nil
+	allKnown := true
+	multi := len(steps) > 1
+	for _, step := range steps {
+		source, ok := secretsCache[step.EnvID]
+		if !ok {
+			source, err = s.vault.GetSecretsMap(ctx, sy.ProjectID, step.EnvID, sy.FolderPath)
+			if err != nil {
+				return SecretDiff{}, false, err
+			}
+			secretsCache[step.EnvID] = source
+		}
+		remote, known, err := prov.FetchRemote(ctx, connCfg, step.TargetCfg)
+		if err != nil {
+			if multi {
+				return SecretDiff{}, false, fmt.Errorf("[%s] %w", step.Label, err)
+			}
+			return SecretDiff{}, false, err
+		}
+		if !known {
+			allKnown = false
+		}
+		d := ComputeDiff(source, remote, sy.DeleteRemoved, known)
+		prefix := ""
+		if multi {
+			prefix = step.Label
+		}
+		total.Added = appendPrefixedKeys(total.Added, prefix, d.Added)
+		total.Updated = appendPrefixedKeys(total.Updated, prefix, d.Updated)
+		total.Deleted = appendPrefixedKeys(total.Deleted, prefix, d.Deleted)
+		total.Unchanged = appendPrefixedKeys(total.Unchanged, prefix, d.Unchanged)
+	}
+	return total, allKnown, nil
 }
 
 // RunSyncForProject executes a sync strictly owned by projectID.
 func (s *Service) RunSyncForProject(ctx context.Context, projectID, syncID, trigger string) (*store.SyncRun, error) {
-	return s.runSync(ctx, projectID, syncID, trigger)
+	return s.runSync(ctx, projectID, syncID, trigger, "")
 }
 
 // RunSync executes a sync by ID (used by the internal background worker).
 func (s *Service) RunSync(ctx context.Context, syncID, trigger string) (*store.SyncRun, error) {
-	return s.runSync(ctx, "", syncID, trigger)
+	return s.runSync(ctx, "", syncID, trigger, "")
 }
 
-func (s *Service) runSync(ctx context.Context, projectID, syncID, trigger string) (*store.SyncRun, error) {
+// RunSyncForEnv executes a sync by ID, optionally limiting an all-environments ("*") sync to a single changed environment.
+func (s *Service) RunSyncForEnv(ctx context.Context, syncID, trigger, onlyEnvID string) (*store.SyncRun, error) {
+	return s.runSync(ctx, "", syncID, trigger, onlyEnvID)
+}
+
+func (s *Service) runSync(ctx context.Context, projectID, syncID, trigger, onlyEnvID string) (*store.SyncRun, error) {
 	sy, prov, connCfg, err := s.loadSyncAndConnection(ctx, projectID, syncID)
 	if err != nil {
 		return nil, err
 	}
 	if trigger == "" {
 		trigger = "manual"
+	}
+
+	steps, stepErr := s.buildExecutionSteps(ctx, sy, onlyEnvID)
+	if stepErr == nil && len(steps) == 0 && strings.TrimSpace(onlyEnvID) != "" {
+		// Auto-sync triggered for an environment with no Coolify target configured; nothing to push.
+		return nil, nil
 	}
 
 	run := &store.SyncRun{
@@ -484,21 +762,120 @@ func (s *Service) runSync(ctx context.Context, projectID, syncID, trigger string
 	_, _ = s.store.Pool.Exec(ctx, `INSERT INTO sync_runs(id, sync_id, trigger, status) VALUES($1,$2,$3,'running')`, run.ID, run.SyncID, run.Trigger)
 	_, _ = s.store.Pool.Exec(ctx, `UPDATE secret_syncs SET last_status = 'running', updated_at = NOW() WHERE id = $1`, sy.ID)
 
-	source, err := s.vault.GetSecretsMap(ctx, sy.ProjectID, sy.EnvironmentID, sy.FolderPath)
-	if err != nil {
-		return s.finishRun(ctx, sy, prevStatus, run, SecretDiff{}, err)
+	if stepErr != nil {
+		return s.finishRun(ctx, sy, prevStatus, run, SecretDiff{}, nil, stepErr)
 	}
-	remote, known, fetchErr := prov.FetchRemote(ctx, connCfg, sy.TargetConfig)
-	if fetchErr != nil {
-		// If remote fetch isn't possible, fail fast so user sees exact auth/network error
-		return s.finishRun(ctx, sy, prevStatus, run, SecretDiff{}, fetchErr)
+
+	secretsCache := make(map[string]map[string]string, len(steps))
+	total := SecretDiff{
+		Added:     []string{},
+		Updated:   []string{},
+		Deleted:   []string{},
+		Unchanged: []string{},
 	}
-	diff := ComputeDiff(source, remote, sy.DeleteRemoved, known)
-	pushErr := prov.Push(ctx, connCfg, sy.TargetConfig, source, diff, sy.DeleteRemoved)
-	return s.finishRun(ctx, sy, prevStatus, run, diff, pushErr)
+	var (
+		stepErrs        []string
+		targetSummaries []map[string]any
+		multi           = len(steps) > 1
+	)
+
+	for _, step := range steps {
+		source, ok := secretsCache[step.EnvID]
+		if !ok {
+			source, err = s.vault.GetSecretsMap(ctx, sy.ProjectID, step.EnvID, sy.FolderPath)
+			if err != nil {
+				msg := err.Error()
+				if multi {
+					msg = fmt.Sprintf("[%s] %s", step.Label, msg)
+				}
+				stepErrs = append(stepErrs, msg)
+				if step.EnvResolved {
+					targetSummaries = append(targetSummaries, map[string]any{
+						"env":           step.EnvSlug,
+						"label":         step.Label,
+						"resource_type": step.ResourceType,
+						"resource_uuid": step.ResourceUUID,
+						"is_preview":    step.IsPreview,
+						"status":        "failed",
+						"error":         err.Error(),
+					})
+				}
+				continue
+			}
+			secretsCache[step.EnvID] = source
+		}
+		remote, known, fetchErr := prov.FetchRemote(ctx, connCfg, step.TargetCfg)
+		if fetchErr != nil {
+			msg := fetchErr.Error()
+			if multi {
+				msg = fmt.Sprintf("[%s] %s", step.Label, msg)
+			}
+			stepErrs = append(stepErrs, msg)
+			if step.EnvResolved {
+				targetSummaries = append(targetSummaries, map[string]any{
+					"env":           step.EnvSlug,
+					"label":         step.Label,
+					"resource_type": step.ResourceType,
+					"resource_uuid": step.ResourceUUID,
+					"is_preview":    step.IsPreview,
+					"status":        "failed",
+					"error":         fetchErr.Error(),
+				})
+			}
+			continue
+		}
+		diff := ComputeDiff(source, remote, sy.DeleteRemoved, known)
+		pushErr := prov.Push(ctx, connCfg, step.TargetCfg, source, diff, sy.DeleteRemoved)
+		if pushErr != nil {
+			msg := pushErr.Error()
+			if multi {
+				msg = fmt.Sprintf("[%s] %s", step.Label, msg)
+			}
+			stepErrs = append(stepErrs, msg)
+			if step.EnvResolved {
+				targetSummaries = append(targetSummaries, map[string]any{
+					"env":           step.EnvSlug,
+					"label":         step.Label,
+					"resource_type": step.ResourceType,
+					"resource_uuid": step.ResourceUUID,
+					"is_preview":    step.IsPreview,
+					"status":        "failed",
+					"error":         pushErr.Error(),
+				})
+			}
+			continue
+		}
+		prefix := ""
+		if multi {
+			prefix = step.Label
+		}
+		total.Added = appendPrefixedKeys(total.Added, prefix, diff.Added)
+		total.Updated = appendPrefixedKeys(total.Updated, prefix, diff.Updated)
+		total.Deleted = appendPrefixedKeys(total.Deleted, prefix, diff.Deleted)
+		total.Unchanged = appendPrefixedKeys(total.Unchanged, prefix, diff.Unchanged)
+		if step.EnvResolved {
+			targetSummaries = append(targetSummaries, map[string]any{
+				"env":           step.EnvSlug,
+				"label":         step.Label,
+				"resource_type": step.ResourceType,
+				"resource_uuid": step.ResourceUUID,
+				"is_preview":    step.IsPreview,
+				"status":        "success",
+				"added":         len(diff.Added),
+				"updated":       len(diff.Updated),
+				"deleted":       len(diff.Deleted),
+			})
+		}
+	}
+
+	var combinedErr error
+	if len(stepErrs) > 0 {
+		combinedErr = errors.New(strings.Join(stepErrs, "; "))
+	}
+	return s.finishRun(ctx, sy, prevStatus, run, total, targetSummaries, combinedErr)
 }
 
-func (s *Service) finishRun(ctx context.Context, sy *store.SecretSync, prevStatus string, run *store.SyncRun, diff SecretDiff, runErr error) (*store.SyncRun, error) {
+func (s *Service) finishRun(ctx context.Context, sy *store.SecretSync, prevStatus string, run *store.SyncRun, diff SecretDiff, targetSummaries []map[string]any, runErr error) (*store.SyncRun, error) {
 	now := time.Now().UTC()
 	run.FinishedAt = &now
 	run.AddedCount = len(diff.Added)
@@ -509,6 +886,9 @@ func (s *Service) finishRun(ctx context.Context, sy *store.SecretSync, prevStatu
 		"updated":   diff.Updated,
 		"deleted":   diff.Deleted,
 		"unchanged": diff.Unchanged,
+	}
+	if len(targetSummaries) > 0 {
+		run.DiffSummary["targets"] = targetSummaries
 	}
 	if runErr != nil {
 		run.Status = "failed"

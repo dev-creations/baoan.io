@@ -99,3 +99,12 @@ func TestPasswordHashingAndRedactedType(t *testing.T) {
 	}
 	VerifyDummyPassword("non-existent-user-password")
 }
+
+func TestSyncConfigAADScopeBinding(t *testing.T) {
+	if got := string(SyncConfigAAD("proj-1", "conn-9")); got != "baoan:sync-conn:proj-1:conn-9" {
+		t.Fatalf("unexpected project SyncConfigAAD: %q", got)
+	}
+	if got := string(SyncConfigAAD("", "conn-9")); got != "baoan:sync-conn:org:conn-9" {
+		t.Fatalf("unexpected org SyncConfigAAD: %q", got)
+	}
+}

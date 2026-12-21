@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
-import { Check, Copy, Download, Eye, EyeOff, GitCompare, History, KeyRound, Pencil, Plus, RotateCcw, Search, Sparkles, Trash2, Upload, X } from 'lucide-react'
-import { api, Project, SecretItem, SecretVersion } from '../api'
+import { Check, Copy, Download, Eye, EyeOff, GitCompare, History, KeyRound, Pencil, Plus, RotateCcw, Search, Settings, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { api, Environment, Project, SecretItem, SecretVersion } from '../api'
 import { hasProjectRole } from '../utils/format'
+import { EnvironmentSettingsDrawer } from '../components/EnvironmentSettingsDrawer'
 
 interface Props {
   project: Project
@@ -31,6 +32,7 @@ function generateSecretValue(mode: 'hex' | 'base64url' | 'password' | 'token'): 
 
 export function VaultView({ project, onRefreshProjects }: Props) {
   const canEdit = hasProjectRole(project.project_role, 'editor')
+  const canAdmin = hasProjectRole(project.project_role, 'admin')
 
   const [envSlug, setEnvSlug] = useState(project.environments?.[0]?.slug || 'development')
   const [secrets, setSecrets] = useState<SecretItem[]>([])
@@ -69,10 +71,11 @@ export function VaultView({ project, onRefreshProjects }: Props) {
   const [cmpErr, setCmpErr] = useState('')
   const [cmpBusy, setCmpBusy] = useState(false)
 
-  // Add env dialog
+  // Add env dialog & env settings drawer
   const [showAddEnv, setShowAddEnv] = useState(false)
   const [newEnvName, setNewEnvName] = useState('')
   const [envErr, setEnvErr] = useState('')
+  const [settingsEnv, setSettingsEnv] = useState<Environment | null>(null)
 
   // Versions drawer
   const [versionSecret, setVersionSecret] = useState<SecretItem | null>(null)
@@ -304,15 +307,30 @@ export function VaultView({ project, onRefreshProjects }: Props) {
       {notice && <div className="alert ok">{notice}</div>}
 
       <div className="toolbar">
-        <div className="seg-tabs" style={{ marginBottom: 0 }}>
-          {(project.environments || []).map((e) => (
-            <button key={e.id} className={`seg-tab ${envSlug === e.slug ? 'active' : ''}`} onClick={() => setEnvSlug(e.slug)}>
-              {e.name}
-            </button>
-          ))}
-          {canEdit && (
-            <button className="seg-tab" title="Add environment" onClick={() => { setEnvErr(''); setShowAddEnv(true) }}>
-              <Plus size={13} />
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          <div className="seg-tabs" style={{ marginBottom: 0 }}>
+            {(project.environments || []).map((e) => (
+              <button key={e.id} className={`seg-tab ${envSlug === e.slug ? 'active' : ''}`} onClick={() => setEnvSlug(e.slug)}>
+                {e.name}
+              </button>
+            ))}
+            {canEdit && (
+              <button className="seg-tab" title="Add environment" onClick={() => { setEnvErr(''); setShowAddEnv(true) }}>
+                <Plus size={13} />
+              </button>
+            )}
+          </div>
+          {canAdmin && activeEnv && (
+            <button
+              data-testid="vault-env-settings-btn"
+              className="btn btn-sm"
+              title={`Configure ${activeEnv.name} (Coolify targets & name)`}
+              onClick={() => setSettingsEnv(activeEnv)}
+            >
+              <Settings size={13} /> Env settings
+              {(activeEnv.coolify_targets?.length || 0) > 0 && (
+                <span className="tab-count">{activeEnv.coolify_targets!.length}</span>
+              )}
             </button>
           )}
         </div>
@@ -676,6 +694,20 @@ export function VaultView({ project, onRefreshProjects }: Props) {
             </div>
           </div>
         </div>
+      )}
+
+      {settingsEnv && (
+        <EnvironmentSettingsDrawer
+          projectId={project.id}
+          environment={settingsEnv}
+          canEdit={canAdmin}
+          onClose={() => setSettingsEnv(null)}
+          onSaved={(updated) => {
+            setSettingsEnv(null)
+            setNotice(`Environment "${updated.name}" updated.`)
+            onRefreshProjects()
+          }}
+        />
       )}
 
       {/* Add Environment Dialog */}

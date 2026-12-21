@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react'
 import { Check, Copy, Link2, Plus, Trash2, Users, X } from 'lucide-react'
-import { api, SMTPSettings, SSOProviderConfig, UserAccount, UserInvite } from '../api'
+import { api, SMTPSettings, SSOProviderConfig, SyncConnection, SyncProviderMeta, UserAccount, UserInvite } from '../api'
 import { TeamTab } from '../router'
 import { formatRole } from '../utils/format'
 import { SSOProvidersPanel } from './team/SSOProvidersPanel'
 import { SMTPAlertsPanel } from './team/SMTPAlertsPanel'
+import { OrgConnectionsPanel } from './team/OrgConnectionsPanel'
 
 interface Props {
   currentUserId: string
@@ -20,6 +21,8 @@ export function TeamView({ currentUserId, currentUserEmail = '', currentUserRole
   const [tab, setTab] = useState<TeamTab>(canManageOrgSettings ? initialTab : 'users')
   const [users, setUsers] = useState<UserAccount[]>([])
   const [invites, setInvites] = useState<UserInvite[]>([])
+  const [orgConns, setOrgConns] = useState<SyncConnection[]>([])
+  const [syncProviders, setSyncProviders] = useState<SyncProviderMeta[]>([])
   const [ssoProviders, setSsoProviders] = useState<SSOProviderConfig[]>([])
   const [smtpCfg, setSmtpCfg] = useState<SMTPSettings | null>(null)
   const [error, setError] = useState('')
@@ -65,7 +68,14 @@ export function TeamView({ currentUserId, currentUserEmail = '', currentUserRole
       setUsers(u)
       setInvites(inv)
       if (canManageOrgSettings) {
-        const [provs, smtp] = await Promise.all([api.listSSOProviders(), api.getSMTPSettings()])
+        const [conns, syncProvs, provs, smtp] = await Promise.all([
+          api.listOrgSyncConnections(),
+          api.listSyncProviders(),
+          api.listSSOProviders(),
+          api.getSMTPSettings(),
+        ])
+        setOrgConns(conns)
+        setSyncProviders(syncProvs)
         setSsoProviders(provs)
         applySMTPState(smtp)
       }
@@ -194,7 +204,7 @@ export function TeamView({ currentUserId, currentUserEmail = '', currentUserRole
         <div>
           <h1 className="page-title" data-testid="team-heading">Team</h1>
           <p className="page-desc">
-            Manage organization accounts{canManageOrgSettings ? ', Single Sign-On providers, and outbound SMTP email alerts' : ''}. Owners hold full control over all projects and roles; admins access all projects; members access projects they are explicitly assigned to.
+            Manage organization accounts{canManageOrgSettings ? ', shared sync connections, Single Sign-On providers, and outbound SMTP email alerts' : ''}. Owners hold full control over all projects and roles; admins access all projects; members access projects they are explicitly assigned to.
           </p>
         </div>
         {tab === 'users' && (
@@ -229,6 +239,9 @@ export function TeamView({ currentUserId, currentUserEmail = '', currentUserRole
         <div className="seg-tabs">
           <button data-testid="team-tab-users" className={`seg-tab ${tab === 'users' ? 'active' : ''}`} onClick={() => switchTab('users')}>
             Users <span className="tab-count">{users.length}</span>
+          </button>
+          <button data-testid="team-tab-connections" className={`seg-tab ${tab === 'connections' ? 'active' : ''}`} onClick={() => switchTab('connections')}>
+            Connections <span className="tab-count">{orgConns.length}</span>
           </button>
           <button data-testid="team-tab-sso" className={`seg-tab ${tab === 'sso' ? 'active' : ''}`} onClick={() => switchTab('sso')}>
             SSO Providers <span className="tab-count">{enabledCount}</span>
@@ -367,6 +380,10 @@ export function TeamView({ currentUserId, currentUserEmail = '', currentUserRole
             </div>
           )}
         </div>
+      )}
+
+      {tab === 'connections' && canManageOrgSettings && (
+        <OrgConnectionsPanel connections={orgConns} providers={syncProviders} onReload={load} onNotice={setNotice} />
       )}
 
       {tab === 'sso' && canManageOrgSettings && (

@@ -2,6 +2,7 @@ package vault
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -118,11 +119,12 @@ func (s *Service) CreateProject(ctx context.Context, name, slug, description, cr
 	}
 	for i, e := range defaultEnvs {
 		env := store.Environment{
-			ID:        uuid.NewString(),
-			ProjectID: p.ID,
-			Slug:      e.slug,
-			Name:      e.name,
-			Position:  i,
+			ID:             uuid.NewString(),
+			ProjectID:      p.ID,
+			Slug:           e.slug,
+			Name:           e.name,
+			Position:       i,
+			CoolifyTargets: []store.CoolifyEnvTarget{},
 		}
 		err = tx.QueryRow(ctx, `
 			INSERT INTO environments(id, project_id, slug, name, position)
@@ -273,9 +275,56 @@ func (s *Service) DeleteProject(ctx context.Context, projectID string) error {
 	return err
 }
 
+// ValidateCoolifyTargets validates and normalizes per-environment Coolify deployment targets.
+func ValidateCoolifyTargets(targets []store.CoolifyEnvTarget) ([]store.CoolifyEnvTarget, error) {
+	if len(targets) == 0 {
+		return []store.CoolifyEnvTarget{}, nil
+	}
+	seen := make(map[string]bool, len(targets))
+	out := make([]store.CoolifyEnvTarget, 0, len(targets))
+	for _, t := range targets {
+		uid := strings.TrimSpace(t.ResourceUUID)
+		if uid == "" || strings.ContainsAny(uid, `/\?#`) || strings.Contains(uid, "..") {
+			return nil, errors.New("valid Coolify resource_uuid is required for each target")
+		}
+		rt := strings.ToLower(strings.TrimSpace(t.ResourceType))
+		switch rt {
+		case "", "application", "applications":
+			rt = "application"
+		case "service", "services":
+			rt = "service"
+		default:
+			return nil, fmt.Errorf("unsupported Coolify resource_type %q (expected application or service)", t.ResourceType)
+		}
+		dedupKey := fmt.Sprintf("%s|%s|%t", rt, uid, t.IsPreview)
+		if seen[dedupKey] {
+			return nil, fmt.Errorf("duplicate Coolify target %s (%s)", uid, rt)
+		}
+		seen[dedupKey] = true
+		out = append(out, store.CoolifyEnvTarget{
+			Label:        strings.TrimSpace(t.Label),
+			ResourceType: rt,
+			ResourceUUID: uid,
+			IsPreview:    t.IsPreview,
+		})
+	}
+	return out, nil
+}
+
+func unmarshalCoolifyTargets(raw []byte) []store.CoolifyEnvTarget {
+	if len(raw) == 0 {
+		return []store.CoolifyEnvTarget{}
+	}
+	var out []store.CoolifyEnvTarget
+	if err := json.Unmarshal(raw, &out); err != nil || out == nil {
+		return []store.CoolifyEnvTarget{}
+	}
+	return out
+}
+
 func (s *Service) ListEnvironments(ctx context.Context, projectID string) ([]store.Environment, error) {
 	rows, err := s.store.Pool.Query(ctx, `
-		SELECT id, project_id, slug, name, position, created_at
+		SELECT id, project_id, slug, name, position, COALESCE(coolify_targets, '[]'::jsonb), created_at
 		FROM environments WHERE project_id = $1 ORDER BY position ASC, created_at ASC
 	`, projectID)
 	if err != nil {
@@ -285,18 +334,32 @@ func (s *Service) ListEnvironments(ctx context.Context, projectID string) ([]sto
 	envs := []store.Environment{}
 	for rows.Next() {
 		var e store.Environment
-		if err := rows.Scan(&e.ID, &e.ProjectID, &e.Slug, &e.Name, &e.Position, &e.CreatedAt); err != nil {
+		var targetsB []byte
+		if err := rows.Scan(&e.ID, &e.ProjectID, &e.Slug, &e.Name, &e.Position, &targetsB, &e.CreatedAt); err != nil {
 			return nil, err
 		}
+		e.CoolifyTargets = unmarshalCoolifyTargets(targetsB)
 		envs = append(envs, e)
 	}
 	return envs, nil
 }
 
 func (s *Service) CreateEnvironment(ctx context.Context, projectID, name, slug string) (*store.Environment, error) {
+	return s.CreateEnvironmentWithTargets(ctx, projectID, name, slug, nil)
+}
+
+func (s *Service) CreateEnvironmentWithTargets(ctx context.Context, projectID, name, slug string, coolifyTargets []store.CoolifyEnvTarget) (*store.Environment, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, errors.New("environment name is required")
+	}
+	cleanTargets, err := ValidateCoolifyTargets(coolifyTargets)
+	if err != nil {
+		return nil, err
+	}
+	targetsB, err := json.Marshal(cleanTargets)
+	if err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(slug) == "" {
 		slug = Slugify(name)
@@ -306,17 +369,18 @@ func (s *Service) CreateEnvironment(ctx context.Context, projectID, name, slug s
 	var maxPos int
 	_ = s.store.Pool.QueryRow(ctx, `SELECT COALESCE(MAX(position), -1) FROM environments WHERE project_id = $1`, projectID).Scan(&maxPos)
 	e := &store.Environment{
-		ID:        uuid.NewString(),
-		ProjectID: projectID,
-		Slug:      slug,
-		Name:      name,
-		Position:  maxPos + 1,
+		ID:             uuid.NewString(),
+		ProjectID:      projectID,
+		Slug:           slug,
+		Name:           name,
+		Position:       maxPos + 1,
+		CoolifyTargets: cleanTargets,
 	}
-	err := s.store.Pool.QueryRow(ctx, `
-		INSERT INTO environments(id, project_id, slug, name, position)
-		VALUES($1,$2,$3,$4,$5)
+	err = s.store.Pool.QueryRow(ctx, `
+		INSERT INTO environments(id, project_id, slug, name, position, coolify_targets)
+		VALUES($1,$2,$3,$4,$5,$6)
 		RETURNING created_at
-	`, e.ID, e.ProjectID, e.Slug, e.Name, e.Position).Scan(&e.CreatedAt)
+	`, e.ID, e.ProjectID, e.Slug, e.Name, e.Position, targetsB).Scan(&e.CreatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -324,22 +388,51 @@ func (s *Service) CreateEnvironment(ctx context.Context, projectID, name, slug s
 }
 
 func (s *Service) UpdateEnvironment(ctx context.Context, projectID, envID, name string) (*store.Environment, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return nil, errors.New("environment name is required")
+	return s.UpdateEnvironmentSettings(ctx, projectID, envID, &name, nil)
+}
+
+func (s *Service) UpdateEnvironmentSettings(ctx context.Context, projectID, envID string, name *string, coolifyTargets *[]store.CoolifyEnvTarget) (*store.Environment, error) {
+	cur, err := s.ResolveEnvironment(ctx, projectID, envID)
+	if err != nil {
+		return nil, errors.New("environment not found")
+	}
+	nextName := cur.Name
+	if name != nil {
+		trimmed := strings.TrimSpace(*name)
+		if trimmed == "" {
+			return nil, errors.New("environment name is required")
+		}
+		nextName = trimmed
+	}
+	nextTargets := cur.CoolifyTargets
+	if coolifyTargets != nil {
+		validated, err := ValidateCoolifyTargets(*coolifyTargets)
+		if err != nil {
+			return nil, err
+		}
+		nextTargets = validated
+	}
+	if nextTargets == nil {
+		nextTargets = []store.CoolifyEnvTarget{}
+	}
+	targetsB, err := json.Marshal(nextTargets)
+	if err != nil {
+		return nil, err
 	}
 	var env store.Environment
-	err := s.store.Pool.QueryRow(ctx, `
-		UPDATE environments SET name = $3
+	var outTargetsB []byte
+	err = s.store.Pool.QueryRow(ctx, `
+		UPDATE environments SET name = $3, coolify_targets = $4
 		WHERE id = $1 AND project_id = $2
-		RETURNING id, project_id, slug, name, position, created_at
-	`, envID, projectID, name).Scan(&env.ID, &env.ProjectID, &env.Slug, &env.Name, &env.Position, &env.CreatedAt)
+		RETURNING id, project_id, slug, name, position, COALESCE(coolify_targets, '[]'::jsonb), created_at
+	`, cur.ID, projectID, nextName, targetsB).Scan(&env.ID, &env.ProjectID, &env.Slug, &env.Name, &env.Position, &outTargetsB, &env.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errors.New("environment not found")
 	}
 	if err != nil {
 		return nil, err
 	}
+	env.CoolifyTargets = unmarshalCoolifyTargets(outTargetsB)
 	return &env, nil
 }
 
@@ -363,18 +456,20 @@ func (s *Service) DeleteEnvironment(ctx context.Context, projectID, envID string
 
 func (s *Service) ResolveEnvironment(ctx context.Context, projectID, envIDOrSlug string) (*store.Environment, error) {
 	var e store.Environment
+	var targetsB []byte
 	err := s.store.Pool.QueryRow(ctx, `
-		SELECT id, project_id, slug, name, position, created_at
+		SELECT id, project_id, slug, name, position, COALESCE(coolify_targets, '[]'::jsonb), created_at
 		FROM environments
 		WHERE project_id = $1 AND (id::text = $2 OR slug = $2)
 		LIMIT 1
-	`, projectID, envIDOrSlug).Scan(&e.ID, &e.ProjectID, &e.Slug, &e.Name, &e.Position, &e.CreatedAt)
+	`, projectID, envIDOrSlug).Scan(&e.ID, &e.ProjectID, &e.Slug, &e.Name, &e.Position, &targetsB, &e.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, fmt.Errorf("environment %q not found", envIDOrSlug)
 	}
 	if err != nil {
 		return nil, err
 	}
+	e.CoolifyTargets = unmarshalCoolifyTargets(targetsB)
 	return &e, nil
 }
 

@@ -31,7 +31,7 @@ export const SECTION_TITLES: Record<Section, string> = {
   profile: 'Profile',
 }
 
-export type TeamTab = 'users' | 'sso' | 'email'
+export type TeamTab = 'users' | 'connections' | 'sso' | 'email'
 
 export interface ParsedRoute {
   projectSlug: string | null
@@ -46,6 +46,7 @@ export interface ParsedRoute {
  * Parses a Baoan SPA URL pathname into its active section, project slug, or public auth token.
  *
  * @case root_route: ("/") => {"projectSlug":null,"section":"vault"}
+ * @case team_connections_route: ("/team/connections") => {"projectSlug":null,"section":"team","teamTab":"connections"}
  * @case team_email_route: ("/team/email") => {"projectSlug":null,"section":"team","teamTab":"email"}
  * @case team_sso_route: ("/team/sso") => {"projectSlug":null,"section":"team","teamTab":"sso"}
  * @case profile_route: ("/profile") => {"projectSlug":null,"section":"profile"}
@@ -82,7 +83,8 @@ export function parseLocation(pathname: string): ParsedRoute {
   }
   if (parts[0] === 'team') {
     const sub = parts[1]?.toLowerCase()
-    const teamTab: TeamTab = sub === 'sso' ? 'sso' : sub === 'email' ? 'email' : 'users'
+    const teamTab: TeamTab =
+      sub === 'connections' ? 'connections' : sub === 'sso' ? 'sso' : sub === 'email' ? 'email' : 'users'
     return { projectSlug: null, section: 'team', teamTab }
   }
   if (parts[0] === 'profile') {

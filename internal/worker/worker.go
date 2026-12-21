@@ -140,11 +140,12 @@ func (w *Worker) execute(ctx context.Context, j *store.Job) error {
 		var p struct {
 			SyncID  string `json:"sync_id"`
 			Trigger string `json:"trigger"`
+			EnvID   string `json:"env_id,omitempty"`
 		}
 		if err := json.Unmarshal(j.Payload, &p); err != nil {
 			return err
 		}
-		_, err := w.sync.RunSync(ctx, p.SyncID, p.Trigger)
+		_, err := w.sync.RunSyncForEnv(ctx, p.SyncID, p.Trigger, p.EnvID)
 		return err
 
 	case "radar.scan_source":

@@ -310,10 +310,20 @@ func (s *Service) CopySecrets(ctx context.Context, projectID, sourceEnvID, targe
 
 func (s *Service) enqueueAutoSyncs(ctx context.Context, projectID, envID, folderPath string) {
 	rows, err := s.store.Pool.Query(ctx, `
-		SELECT id FROM secret_syncs
-		WHERE project_id = $1 AND environment_id = $2
-		  AND (folder_path = $3 OR folder_path = '*')
-		  AND enabled = TRUE AND auto_sync = TRUE
+		SELECT sy.id FROM secret_syncs sy
+		WHERE sy.project_id = $1
+		  AND (
+			sy.environment_id = $2
+			OR (
+				sy.environment_id IS NULL
+				AND EXISTS (
+					SELECT 1 FROM environments e
+					WHERE e.id = $2 AND jsonb_array_length(COALESCE(e.coolify_targets, '[]'::jsonb)) > 0
+				)
+			)
+		  )
+		  AND (sy.folder_path = $3 OR sy.folder_path = '*')
+		  AND sy.enabled = TRUE AND sy.auto_sync = TRUE
 	`, projectID, envID, folderPath)
 	if err != nil {
 		return
@@ -325,6 +335,7 @@ func (s *Service) enqueueAutoSyncs(ctx context.Context, projectID, envID, folder
 			_ = s.store.EnqueueJob(ctx, "sync.run", map[string]string{
 				"sync_id": syncID,
 				"trigger": "auto",
+				"env_id":  envID,
 			})
 		}
 	}
