@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/dev-creations/baoan.io/compare/v0.8.0...v0.9.0) (2026-12-21)
+
+
+### Features
+
+* **auth:** allow first-owner SSO setup and add BAOAN_DISABLE_LOCAL_REGISTRATION ([716ad96](https://github.com/dev-creations/baoan.io/commit/716ad9619496fe19d1d47232635064ece0db5717))
+
 ## [0.8.0](https://github.com/dev-creations/baoan.io/compare/v0.7.0...v0.8.0) (2026-12-21)
 
 
