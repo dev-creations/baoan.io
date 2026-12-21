@@ -37,6 +37,7 @@ export default function App() {
   const [needsSetup, setNeedsSetup] = useState(false)
   const [authed, setAuthed] = useState(false)
   const [smtpEnabled, setSmtpEnabled] = useState(false)
+  const [localRegistrationDisabled, setLocalRegistrationDisabled] = useState(false)
   const [ssoProviders, setSsoProviders] = useState<PublicSSOProvider[]>([])
   const [authFlashError, setAuthFlashError] = useState('')
   const [userId, setUserId] = useState('')
@@ -87,6 +88,7 @@ export default function App() {
       setNeedsSetup(st.needs_setup)
       setAuthed(st.authenticated)
       setSmtpEnabled(!!st.smtp_enabled)
+      setLocalRegistrationDisabled(!!st.local_registration_disabled)
       const providers =
         st.sso_providers && st.sso_providers.length > 0
           ? st.sso_providers
@@ -210,6 +212,7 @@ export default function App() {
       <AuthScreen
         needsSetup={needsSetup}
         smtpEnabled={smtpEnabled}
+        localRegistrationDisabled={localRegistrationDisabled}
         ssoProviders={ssoProviders}
         initialError={authFlashError}
         onAuthenticated={async () => {

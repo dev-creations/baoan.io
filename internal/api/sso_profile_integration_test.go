@@ -317,3 +317,202 @@ func TestSSOProvidersAndUserProfileLifecycle(t *testing.T) {
 	}
 	var _ store.UserIdentity // ensure models import stays referenced
 }
+
+func TestFirstOwnerBootstrapViaSSOAndDisableLocalRegistration(t *testing.T) {
+	st := openIsolatedAPIStore(t)
+	masterKey, err := crypto.GenerateKey()
+	if err != nil {
+		t.Fatalf("generate master key: %v", err)
+	}
+	cipher, err := crypto.NewCipher(masterKey)
+	if err != nil {
+		t.Fatalf("new cipher: %v", err)
+	}
+
+	// Mock OIDC IdP returning different verified identities based on authorization code
+	var idpURL string
+	idp := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"authorization_endpoint": idpURL + "/auth",
+				"token_endpoint":         idpURL + "/token",
+				"userinfo_endpoint":      idpURL + "/userinfo",
+			})
+		case "/token":
+			_ = r.ParseForm()
+			if r.FormValue("code_verifier") == "" || r.FormValue("client_secret") != "oidc-secret-abc" {
+				http.Error(w, "invalid token request", http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"access_token": "tok_" + r.FormValue("code")})
+		case "/userinfo":
+			authz := r.Header.Get("Authorization")
+			if strings.Contains(authz, "tok_code-owner") {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"sub":            "first-owner-sub",
+					"email":          "founder@example.com",
+					"email_verified": true,
+					"name":           "First Founder",
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"sub":            "invited-admin-sub",
+				"email":          "invited-admin@example.com",
+				"email_verified": true,
+				"name":           "Invited Admin",
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer idp.Close()
+	idpURL = idp.URL
+
+	cfg := &config.Config{
+		MasterKey:                masterKey,
+		AgentProxyPort:           "8443",
+		DisableLocalRegistration: true,
+		GoogleClientID:           "google-client-id-env",
+		GoogleClientSecret:       "google-client-secret-env",
+		OIDCIssuer:               idpURL,
+		OIDCClientID:             "oidc-client-id",
+		OIDCClientSecret:         "oidc-secret-abc",
+		OIDCDisplayName:          "Corp SSO",
+	}
+	authSvc := auth.NewService(st, cfg)
+	vaultSvc := vault.NewService(st, cipher)
+	srv := api.NewServer(cfg, st, authSvc, vaultSvc, nil, nil, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	noRedirect := func(base *http.Client) *http.Client {
+		cp := *base
+		cp.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		return &cp
+	}
+
+	guestClient := newTestHTTPClient(t)
+
+	// 1. On empty DB, /auth/status advertises needs_setup=true, local_registration_disabled=true, and env SSO providers (including Google)
+	code, raw := doJSON(t, guestClient, http.MethodGet, ts.URL+"/api/v1/auth/status", nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /auth/status expected 200, got %d: %s", code, raw)
+	}
+	var status struct {
+		NeedsSetup                bool                     `json:"needs_setup"`
+		Authenticated             bool                     `json:"authenticated"`
+		LocalRegistrationDisabled bool                     `json:"local_registration_disabled"`
+		SSOProviders              []auth.PublicSSOProvider `json:"sso_providers"`
+	}
+	_ = json.Unmarshal(raw, &status)
+	if !status.NeedsSetup || status.Authenticated || !status.LocalRegistrationDisabled {
+		t.Fatalf("unexpected initial auth status: %+v", status)
+	}
+	foundGoogle, foundOIDC := false, false
+	for _, p := range status.SSOProviders {
+		if p.ID == "google" {
+			foundGoogle = true
+		}
+		if p.ID == "oidc" {
+			foundOIDC = true
+		}
+	}
+	if !foundGoogle || !foundOIDC {
+		t.Fatalf("expected google and oidc in initial sso_providers, got %+v", status.SSOProviders)
+	}
+
+	// 2. Local password setup MUST be rejected with 403 when DisableLocalRegistration=true
+	if code, raw = doJSON(t, guestClient, http.MethodPost, ts.URL+"/api/v1/auth/setup", map[string]string{
+		"email": "local@example.com", "name": "Local", "password": "LocalPassword123!",
+	}); code != http.StatusForbidden {
+		t.Fatalf("POST /auth/setup expected 403 when local registration disabled, got %d: %s", code, raw)
+	}
+
+	runOIDCLogin := func(client *http.Client, authCode string) *http.Response {
+		t.Helper()
+		nr := noRedirect(client)
+		resp, err := nr.Get(ts.URL + "/api/v1/auth/sso/oidc/login")
+		if err != nil {
+			t.Fatalf("start SSO login: %v", err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusFound {
+			t.Fatalf("expected 302 from SSO start, got %d", resp.StatusCode)
+		}
+		loc, err := url.Parse(resp.Header.Get("Location"))
+		if err != nil {
+			t.Fatalf("parse auth redirect: %v", err)
+		}
+		cbURL := ts.URL + "/api/v1/auth/sso/oidc/callback?code=" + url.QueryEscape(authCode) + "&state=" + url.QueryEscape(loc.Query().Get("state"))
+		cbResp, err := nr.Get(cbURL)
+		if err != nil {
+			t.Fatalf("SSO callback: %v", err)
+		}
+		_ = cbResp.Body.Close()
+		return cbResp
+	}
+
+	// 3. First-ever login via SSO provisions the initial organization OWNER and completes setup
+	ownerClient := newTestHTTPClient(t)
+	cbResp := runOIDCLogin(ownerClient, "code-owner")
+	if cbResp.StatusCode != http.StatusFound || cbResp.Header.Get("Location") != "/" {
+		t.Fatalf("first SSO login expected redirect to /, got %d -> %q", cbResp.StatusCode, cbResp.Header.Get("Location"))
+	}
+	code, raw = doJSON(t, ownerClient, http.MethodGet, ts.URL+"/api/v1/auth/profile", nil)
+	if code != http.StatusOK {
+		t.Fatalf("owner profile expected 200, got %d: %s", code, raw)
+	}
+	var ownerProf auth.UserProfile
+	_ = json.Unmarshal(raw, &ownerProf)
+	if ownerProf.Email != "founder@example.com" || ownerProf.Role != "owner" || ownerProf.HasPassword {
+		t.Fatalf("expected first SSO user to be owner without password, got %+v", ownerProf)
+	}
+
+	// 4. Owner creates an admin invite -> local password acceptance MUST return 403, while SSO login accepts & grants admin role
+	code, raw = doJSON(t, ownerClient, http.MethodPost, ts.URL+"/api/v1/invites", map[string]any{
+		"email": "invited-admin@example.com", "name": "Invited Admin", "role": "admin", "send_email": false,
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("create invite expected 201, got %d: %s", code, raw)
+	}
+	var invCreated struct {
+		InviteToken string `json:"invite_token"`
+	}
+	_ = json.Unmarshal(raw, &invCreated)
+
+	// Public invite endpoint advertises local_registration_disabled=true
+	code, raw = doJSON(t, guestClient, http.MethodGet, ts.URL+"/api/v1/auth/invite/"+invCreated.InviteToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET public invite expected 200, got %d: %s", code, raw)
+	}
+	var pubInv struct {
+		LocalRegistrationDisabled bool `json:"local_registration_disabled"`
+	}
+	_ = json.Unmarshal(raw, &pubInv)
+	if !pubInv.LocalRegistrationDisabled {
+		t.Fatalf("expected local_registration_disabled=true on public invite endpoint")
+	}
+
+	if code, raw = doJSON(t, guestClient, http.MethodPost, ts.URL+"/api/v1/auth/invite/"+invCreated.InviteToken+"/accept", map[string]string{
+		"name": "Invited Admin", "password": "Password123!",
+	}); code != http.StatusForbidden {
+		t.Fatalf("POST /auth/invite/.../accept expected 403 when local registration disabled, got %d: %s", code, raw)
+	}
+
+	invitedClient := newTestHTTPClient(t)
+	invCbResp := runOIDCLogin(invitedClient, "code-invited-admin")
+	if invCbResp.StatusCode != http.StatusFound || invCbResp.Header.Get("Location") != "/" {
+		t.Fatalf("invited SSO login expected redirect to /, got %d -> %q", invCbResp.StatusCode, invCbResp.Header.Get("Location"))
+	}
+	code, raw = doJSON(t, invitedClient, http.MethodGet, ts.URL+"/api/v1/auth/profile", nil)
+	if code != http.StatusOK {
+		t.Fatalf("invited user profile expected 200, got %d: %s", code, raw)
+	}
+	var invProf auth.UserProfile
+	_ = json.Unmarshal(raw, &invProf)
+	if invProf.Email != "invited-admin@example.com" || invProf.Role != "admin" {
+		t.Fatalf("expected invited SSO user to receive admin role, got %+v", invProf)
+	}
+}

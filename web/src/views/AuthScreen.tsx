@@ -8,12 +8,20 @@ import { formatRole } from '../utils/format'
 interface Props {
   needsSetup: boolean
   smtpEnabled: boolean
+  localRegistrationDisabled?: boolean
   ssoProviders: PublicSSOProvider[]
   initialError?: string
   onAuthenticated: () => Promise<void>
 }
 
-export function AuthScreen({ needsSetup, smtpEnabled, ssoProviders, initialError = '', onAuthenticated }: Props) {
+export function AuthScreen({
+  needsSetup,
+  smtpEnabled,
+  localRegistrationDisabled = false,
+  ssoProviders,
+  initialError = '',
+  onAuthenticated,
+}: Props) {
   const initialRoute = parseLocation(window.location.pathname)
   const [email, setEmail] = useState('')
   const [name, setName] = useState('')
@@ -205,34 +213,69 @@ export function AuthScreen({ needsSetup, smtpEnabled, ssoProviders, initialError
           ) : inviteInfo ? (
             <>
               {authError && <div className="alert err">{authError}</div>}
-              <form className="form-stack" onSubmit={handleAcceptInvite}>
-                <div className="field">
-                  <label className="label">Email</label>
-                  <input className="input mono" value={inviteInfo.email} disabled style={{ opacity: 0.7 }} />
-                </div>
-                <div className="field">
-                  <label className="label">Full name</label>
-                  <input className="input" required autoFocus placeholder="Alex Morgan" value={name} onChange={(e) => setName(e.target.value)} />
-                </div>
-                <div className="field">
-                  <label className="label">Choose a password</label>
-                  <input className="input" type="password" required minLength={8} placeholder="At least 8 characters" value={password} onChange={(e) => setPassword(e.target.value)} />
-                </div>
-                <button type="submit" className="btn btn-primary" disabled={authBusy} style={{ width: '100%', height: 38, marginTop: 4 }}>
-                  <Lock size={14} /> {authBusy ? 'Creating account…' : 'Create account & join'}
-                </button>
-              </form>
-              {inviteProviders.length > 0 && (
-                <>
-                  <div className="auth-divider"><span>or join with SSO</span></div>
-                  <div className="sso-auth-stack">
-                    {inviteProviders.map((prov) => (
-                      <a key={prov.id} className="btn sso-login-btn" href={`/api/v1/auth/sso/${encodeURIComponent(prov.id)}/login`}>
-                        <ProviderIcon provider={prov.id} size={15} />
-                        <span>Continue with {prov.name}</span>
-                      </a>
-                    ))}
+              {localRegistrationDisabled || inviteInfo.local_registration_disabled ? (
+                <div className="form-stack">
+                  <div className="field">
+                    <label className="label">Invited email</label>
+                    <input className="input mono" value={inviteInfo.email} disabled style={{ opacity: 0.7 }} />
                   </div>
+                  {inviteProviders.length > 0 ? (
+                    <div className="sso-auth-stack">
+                      {inviteProviders.map((prov) => (
+                        <a
+                          key={prov.id}
+                          data-testid={`invite-sso-${prov.id}`}
+                          className="btn sso-login-btn"
+                          href={`/api/v1/auth/sso/${encodeURIComponent(prov.id)}/login`}
+                        >
+                          <ProviderIcon provider={prov.id} size={15} />
+                          <span>Accept invitation with {prov.name}</span>
+                        </a>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="alert err" data-testid="local-reg-disabled-alert" style={{ marginBottom: 0 }}>
+                      Local registration without SSO is disabled on this server, and no SSO provider is configured yet.
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <form className="form-stack" onSubmit={handleAcceptInvite}>
+                    <div className="field">
+                      <label className="label">Email</label>
+                      <input className="input mono" value={inviteInfo.email} disabled style={{ opacity: 0.7 }} />
+                    </div>
+                    <div className="field">
+                      <label className="label">Full name</label>
+                      <input className="input" required autoFocus placeholder="Alex Morgan" value={name} onChange={(e) => setName(e.target.value)} />
+                    </div>
+                    <div className="field">
+                      <label className="label">Choose a password</label>
+                      <input className="input" type="password" required minLength={8} placeholder="At least 8 characters" value={password} onChange={(e) => setPassword(e.target.value)} />
+                    </div>
+                    <button type="submit" className="btn btn-primary" disabled={authBusy} style={{ width: '100%', height: 38, marginTop: 4 }}>
+                      <Lock size={14} /> {authBusy ? 'Creating account…' : 'Create account & join'}
+                    </button>
+                  </form>
+                  {inviteProviders.length > 0 && (
+                    <>
+                      <div className="auth-divider"><span>or join with SSO</span></div>
+                      <div className="sso-auth-stack">
+                        {inviteProviders.map((prov) => (
+                          <a
+                            key={prov.id}
+                            data-testid={`invite-sso-${prov.id}`}
+                            className="btn sso-login-btn"
+                            href={`/api/v1/auth/sso/${encodeURIComponent(prov.id)}/login`}
+                          >
+                            <ProviderIcon provider={prov.id} size={15} />
+                            <span>Continue with {prov.name}</span>
+                          </a>
+                        ))}
+                      </div>
+                    </>
+                  )}
                 </>
               )}
             </>
@@ -387,6 +430,8 @@ export function AuthScreen({ needsSetup, smtpEnabled, ssoProviders, initialError
     )
   }
 
+  const hideLocalSetupForm = needsSetup && localRegistrationDisabled && !mfaChallenge
+
   return (
     <div className="auth-page">
       <div className="auth-box">
@@ -399,7 +444,13 @@ export function AuthScreen({ needsSetup, smtpEnabled, ssoProviders, initialError
             {mfaChallenge
               ? 'Enter the 6-digit code from your authenticator app or an 8-character recovery code.'
               : needsSetup
-                ? 'Set up your organization’s first owner account.'
+                ? localRegistrationDisabled
+                  ? ssoProviders.length > 0
+                    ? 'Sign in with an SSO provider to create your organization’s first owner account.'
+                    : 'Local registration without SSO is disabled on this server.'
+                  : ssoProviders.length > 0
+                    ? 'Set up your organization’s first owner account with email & password or via SSO.'
+                    : 'Set up your organization’s first owner account.'
                 : 'Enter your credentials to access your workspace.'}
           </p>
         </div>
@@ -407,86 +458,95 @@ export function AuthScreen({ needsSetup, smtpEnabled, ssoProviders, initialError
         {authNotice && <div className="alert ok">{authNotice}</div>}
         {authError && <div className="alert err">{authError}</div>}
 
-        <form className="form-stack" onSubmit={handleAuthSubmit}>
-          {mfaChallenge ? (
-            <>
-              <div className="field">
-                <label className="label">Authentication code</label>
-                <input
-                  className="input mono"
-                  required
-                  autoFocus
-                  autoComplete="one-time-code"
-                  placeholder="123456 or XXXX-XXXX"
-                  value={mfaCode}
-                  onChange={(e) => setMfaCode(e.target.value)}
-                />
-              </div>
-              <button type="submit" className="btn btn-primary" disabled={authBusy} style={{ width: '100%', height: 38, marginTop: 4 }}>
-                <Lock size={14} /> {authBusy ? 'Verifying…' : 'Verify & sign in'}
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                style={{ width: '100%' }}
-                onClick={() => { setMfaChallenge(''); setMfaCode(''); setAuthError('') }}
-              >
-                Back to sign in
-              </button>
-            </>
-          ) : (
-            <>
-              {needsSetup && (
+        {hideLocalSetupForm ? (
+          ssoProviders.length === 0 && (
+            <div className="alert err" data-testid="local-reg-disabled-alert" style={{ marginBottom: 0 }}>
+              Local registration without SSO is disabled (<code>BAOAN_DISABLE_LOCAL_REGISTRATION=true</code>), and no SSO provider is configured yet. Configure Google, GitHub, GitLab, or OIDC via environment variables to create the initial owner account.
+            </div>
+          )
+        ) : (
+          <form className="form-stack" onSubmit={handleAuthSubmit}>
+            {mfaChallenge ? (
+              <>
                 <div className="field">
-                  <label className="label">Full name</label>
-                  <input className="input" required autoFocus placeholder="Alex Morgan" value={name} onChange={(e) => setName(e.target.value)} />
+                  <label className="label">Authentication code</label>
+                  <input
+                    className="input mono"
+                    required
+                    autoFocus
+                    autoComplete="one-time-code"
+                    placeholder="123456 or XXXX-XXXX"
+                    value={mfaCode}
+                    onChange={(e) => setMfaCode(e.target.value)}
+                  />
                 </div>
-              )}
-              <div className="field">
-                <label className="label">Email</label>
-                <input className="input" type="email" required autoFocus={!needsSetup} placeholder="name@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
-              </div>
-              <div className="field">
-                <div className="row-between">
-                  <label className="label">Password</label>
-                  {!needsSetup && (
-                    <button
-                      type="button"
-                      className="link-btn"
-                      data-testid="forgot-password-btn"
-                      onClick={() => {
-                        setAuthError('')
-                        setAuthNotice('')
-                        setForgotSentMsg('')
-                        setForgotMode(true)
-                        window.history.pushState(null, '', '/forgot-password')
-                      }}
-                    >
-                      Forgot password?
-                    </button>
-                  )}
+                <button type="submit" className="btn btn-primary" disabled={authBusy} style={{ width: '100%', height: 38, marginTop: 4 }}>
+                  <Lock size={14} /> {authBusy ? 'Verifying…' : 'Verify & sign in'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  style={{ width: '100%' }}
+                  onClick={() => { setMfaChallenge(''); setMfaCode(''); setAuthError('') }}
+                >
+                  Back to sign in
+                </button>
+              </>
+            ) : (
+              <>
+                {needsSetup && (
+                  <div className="field">
+                    <label className="label">Full name</label>
+                    <input className="input" required autoFocus placeholder="Alex Morgan" value={name} onChange={(e) => setName(e.target.value)} />
+                  </div>
+                )}
+                <div className="field">
+                  <label className="label">Email</label>
+                  <input className="input" type="email" required autoFocus={!needsSetup} placeholder="name@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
                 </div>
-                <input className="input" type="password" required minLength={8} placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
-              </div>
-              <button type="submit" className="btn btn-primary" disabled={authBusy} style={{ width: '100%', height: 38, marginTop: 4 }}>
-                <Lock size={14} /> {authBusy ? 'Please wait…' : needsSetup ? 'Create account' : 'Sign in'}
-              </button>
-            </>
-          )}
-        </form>
+                <div className="field">
+                  <div className="row-between">
+                    <label className="label">Password</label>
+                    {!needsSetup && (
+                      <button
+                        type="button"
+                        className="link-btn"
+                        data-testid="forgot-password-btn"
+                        onClick={() => {
+                          setAuthError('')
+                          setAuthNotice('')
+                          setForgotSentMsg('')
+                          setForgotMode(true)
+                          window.history.pushState(null, '', '/forgot-password')
+                        }}
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
+                  <input className="input" type="password" required minLength={8} placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
+                </div>
+                <button type="submit" className="btn btn-primary" disabled={authBusy} style={{ width: '100%', height: 38, marginTop: 4 }}>
+                  <Lock size={14} /> {authBusy ? 'Please wait…' : needsSetup ? 'Create account' : 'Sign in'}
+                </button>
+              </>
+            )}
+          </form>
+        )}
 
-        {ssoProviders.length > 0 && !needsSetup && !mfaChallenge && (
+        {ssoProviders.length > 0 && !mfaChallenge && (
           <>
-            <div className="auth-divider"><span>or continue with</span></div>
+            {!hideLocalSetupForm && <div className="auth-divider"><span>or continue with</span></div>}
             <div className="sso-auth-stack">
               {ssoProviders.map((prov) => (
                 <a
                   key={prov.id}
+                  data-testid={`sso-login-${prov.id}`}
                   className="btn sso-login-btn"
                   href={`/api/v1/auth/sso/${encodeURIComponent(prov.id)}/login`}
                 >
                   <ProviderIcon provider={prov.id} size={15} />
-                  <span>Continue with {prov.name}</span>
+                  <span>{needsSetup ? `Set up owner with ${prov.name}` : `Continue with ${prov.name}`}</span>
                 </a>
               ))}
             </div>

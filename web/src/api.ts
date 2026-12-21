@@ -82,6 +82,7 @@ export interface PublicInviteInfo {
   role: string
   expires_at: string
   sso_providers?: PublicSSOProvider[]
+  local_registration_disabled?: boolean
 }
 
 export interface UserSession {
@@ -367,6 +368,7 @@ export const api = {
       oidc_enabled: boolean
       sso_providers?: PublicSSOProvider[]
       smtp_enabled?: boolean
+      local_registration_disabled?: boolean
     }>('/api/v1/auth/status'),
   setup: (body: { email: string; name: string; password: string }) =>
     req<{ user: { email: string; name: string } }>('/api/v1/auth/setup', { method: 'POST', body: JSON.stringify(body) }),

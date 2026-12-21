@@ -252,15 +252,20 @@ func (s *Server) handleGetInvitePublic(w http.ResponseWriter, r *http.Request) {
 	}
 	providers, _ := s.auth.ListEnabledSSOProviders(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
-		"email":         inv.Email,
-		"name":          inv.Name,
-		"role":          inv.Role,
-		"expires_at":    inv.ExpiresAt,
-		"sso_providers": providers,
+		"email":                       inv.Email,
+		"name":                        inv.Name,
+		"role":                        inv.Role,
+		"expires_at":                  inv.ExpiresAt,
+		"sso_providers":               providers,
+		"local_registration_disabled": s.cfg != nil && s.cfg.DisableLocalRegistration,
 	})
 }
 
 func (s *Server) handleAcceptInvite(w http.ResponseWriter, r *http.Request) {
+	if s.cfg != nil && s.cfg.DisableLocalRegistration {
+		writeErr(w, http.StatusForbidden, "local registration without SSO is disabled — accept this invitation with an SSO provider")
+		return
+	}
 	token := strings.TrimSpace(r.PathValue("token"))
 	var req struct {
 		Name     string `json:"name"`
