@@ -14,21 +14,41 @@ func TestRoleSatisfies(t *testing.T) {
 		required string
 		want     bool
 	}{
+		{"owner", "owner", true},
+		{"owner", "admin", true},
+		{"owner", "editor", true},
+		{"owner", "viewer", true},
+		{"admin", "owner", false},
 		{"admin", "admin", true},
 		{"admin", "editor", true},
 		{"admin", "viewer", true},
+		{"editor", "owner", false},
 		{"editor", "admin", false},
 		{"editor", "editor", true},
 		{"editor", "viewer", true},
+		{"viewer", "owner", false},
 		{"viewer", "admin", false},
 		{"viewer", "editor", false},
 		{"viewer", "viewer", true},
 		{"", "viewer", false},
+		{"owner", "", false},
 	}
 	for _, tc := range cases {
 		if got := RoleSatisfies(tc.actual, tc.required); got != tc.want {
 			t.Fatalf("RoleSatisfies(%q, %q) = %v, want %v", tc.actual, tc.required, got, tc.want)
 		}
+	}
+}
+
+func TestOrgRoleHelpers(t *testing.T) {
+	if !IsOrgOwner("owner") || !IsOrgOwner("OWNER") || IsOrgOwner("admin") || IsOrgOwner("member") {
+		t.Fatalf("unexpected IsOrgOwner result")
+	}
+	if !IsOrgAdmin("owner") || !IsOrgAdmin("admin") || IsOrgAdmin("member") || IsOrgAdmin("") {
+		t.Fatalf("unexpected IsOrgAdmin result")
+	}
+	if code := HTTPStatusForError(&StatusError{Code: http.StatusForbidden, Message: "denied"}, http.StatusBadRequest); code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", code)
 	}
 }
 
@@ -65,5 +85,46 @@ func TestPKCEChallengeDeterministic(t *testing.T) {
 	const want = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
 	if c1 != want {
 		t.Fatalf("PKCEChallenge mismatch: got %q want %q", c1, want)
+	}
+}
+
+func TestSSOStateSigningAndTamperDetection(t *testing.T) {
+	svc := NewService(nil, &config.Config{MasterKey: []byte("0123456789abcdef0123456789abcdef")})
+	signed, err := svc.SignSSOState(SSOStatePayload{
+		Provider:    SSOProviderGitHub,
+		State:       "st_abc123",
+		Mode:        "link",
+		LinkUserID:  "user-42",
+		RedirectURI: "https://secrets.example.com/api/v1/auth/sso/github/callback",
+	})
+	if err != nil {
+		t.Fatalf("SignSSOState failed: %v", err)
+	}
+
+	got, err := svc.VerifySSOState(signed, SSOProviderGitHub, "st_abc123")
+	if err != nil {
+		t.Fatalf("VerifySSOState failed: %v", err)
+	}
+	if got.Mode != "link" || got.LinkUserID != "user-42" {
+		t.Fatalf("unexpected payload: %+v", got)
+	}
+
+	if _, err := svc.VerifySSOState(signed, SSOProviderGoogle, "st_abc123"); err == nil {
+		t.Fatalf("expected provider mismatch to fail")
+	}
+	if _, err := svc.VerifySSOState(signed, SSOProviderGitHub, "st_wrong"); err == nil {
+		t.Fatalf("expected state mismatch to fail")
+	}
+	if _, err := svc.VerifySSOState(signed+"x", SSOProviderGitHub, "st_abc123"); err == nil {
+		t.Fatalf("expected tampered signature to fail")
+	}
+	expired, _ := svc.SignSSOState(SSOStatePayload{
+		Provider:  SSOProviderGitHub,
+		State:     "st_old",
+		Mode:      "login",
+		ExpiresAt: 1,
+	})
+	if _, err := svc.VerifySSOState(expired, SSOProviderGitHub, "st_old"); err == nil {
+		t.Fatalf("expected expired SSO state to fail")
 	}
 }

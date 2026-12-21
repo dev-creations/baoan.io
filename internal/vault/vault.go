@@ -105,7 +105,8 @@ func (s *Service) CreateProject(ctx context.Context, name, slug, description, cr
 	}
 
 	if createdBy != "" {
-		_, _ = tx.Exec(ctx, `INSERT INTO project_members(project_id, user_id, role) VALUES($1,$2,'admin') ON CONFLICT DO NOTHING`, p.ID, createdBy)
+		_, _ = tx.Exec(ctx, `INSERT INTO project_members(project_id, user_id, role) VALUES($1,$2,'owner') ON CONFLICT DO NOTHING`, p.ID, createdBy)
+		p.ProjectRole = "owner"
 	}
 
 	defaultEnvs := []struct{ slug, name string }{
@@ -143,16 +144,41 @@ func (s *Service) ListProjects(ctx context.Context, userID, globalRole string) (
 		query string
 		args  []any
 	)
-	if globalRole == "admin" {
+	switch strings.ToLower(strings.TrimSpace(globalRole)) {
+	case "owner":
 		query = `
-			SELECT p.id, p.slug, p.name, p.description, p.key_version, 'admin' AS project_role, p.created_at, p.updated_at,
+			SELECT p.id, p.slug, p.name, p.description, p.key_version, 'owner' AS project_role, p.created_at, p.updated_at,
 			       (SELECT COUNT(*) FROM secrets sec WHERE sec.project_id = p.id) AS secret_count,
 			       (SELECT COUNT(*) FROM secret_syncs sy WHERE sy.project_id = p.id) AS sync_count,
 			       (SELECT COUNT(*) FROM radar_findings rf WHERE rf.project_id = p.id AND rf.status = 'open') AS finding_count
 			FROM projects p
 			ORDER BY p.created_at ASC
 		`
-	} else {
+	case "admin":
+		if strings.TrimSpace(userID) == "" {
+			query = `
+				SELECT p.id, p.slug, p.name, p.description, p.key_version, 'admin' AS project_role, p.created_at, p.updated_at,
+				       (SELECT COUNT(*) FROM secrets sec WHERE sec.project_id = p.id) AS secret_count,
+				       (SELECT COUNT(*) FROM secret_syncs sy WHERE sy.project_id = p.id) AS sync_count,
+				       (SELECT COUNT(*) FROM radar_findings rf WHERE rf.project_id = p.id AND rf.status = 'open') AS finding_count
+				FROM projects p
+				ORDER BY p.created_at ASC
+			`
+		} else {
+			query = `
+				SELECT p.id, p.slug, p.name, p.description, p.key_version,
+				       CASE WHEN pm.role = 'owner' THEN 'owner' ELSE 'admin' END AS project_role,
+				       p.created_at, p.updated_at,
+				       (SELECT COUNT(*) FROM secrets sec WHERE sec.project_id = p.id) AS secret_count,
+				       (SELECT COUNT(*) FROM secret_syncs sy WHERE sy.project_id = p.id) AS sync_count,
+				       (SELECT COUNT(*) FROM radar_findings rf WHERE rf.project_id = p.id AND rf.status = 'open') AS finding_count
+				FROM projects p
+				LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = $1
+				ORDER BY p.created_at ASC
+			`
+			args = []any{userID}
+		}
+	default:
 		if strings.TrimSpace(userID) == "" {
 			return []store.Project{}, nil
 		}

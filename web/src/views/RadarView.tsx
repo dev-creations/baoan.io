@@ -29,6 +29,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
   const [srcProvider, setSrcProvider] = useState('github')
   const [srcRepoURL, setSrcRepoURL] = useState('')
   const [srcBranch, setSrcBranch] = useState('main')
+  const [sourceErr, setSourceErr] = useState('')
   const [createdWebhook, setCreatedWebhook] = useState<{ path: string; secret: string } | null>(null)
 
   // Custom rule drawer
@@ -38,6 +39,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
   const [rulePattern, setRulePattern] = useState('')
   const [ruleSeverity, setRuleSeverity] = useState('high')
   const [ruleEntropy, setRuleEntropy] = useState(0)
+  const [ruleErr, setRuleErr] = useState('')
 
   const loadAll = async () => {
     setError('')
@@ -79,7 +81,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
 
   const handleCreateSource = async (e: React.FormEvent) => {
     e.preventDefault()
-    setError('')
+    setSourceErr('')
     try {
       const res = await api.createRadarSource(project.id, {
         name: srcName,
@@ -94,13 +96,13 @@ export function RadarView({ project, onRefreshOverview }: Props) {
       setTab('sources')
       await loadAll()
     } catch (err) {
-      setError((err as Error).message)
+      setSourceErr((err as Error).message)
     }
   }
 
   const handleCreateRule = async (e: React.FormEvent) => {
     e.preventDefault()
-    setError('')
+    setRuleErr('')
     try {
       await api.createRadarRule(project.id, {
         rule_id: ruleId,
@@ -115,7 +117,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
       setRulePattern('')
       await loadAll()
     } catch (err) {
-      setError((err as Error).message)
+      setRuleErr((err as Error).message)
     }
   }
 
@@ -129,10 +131,10 @@ export function RadarView({ project, onRefreshOverview }: Props) {
           <p className="page-desc">Monitor repositories and code snippets for exposed credentials.</p>
         </div>
         <div className="row">
-          <button className="btn" onClick={() => setShowRule(true)}>
+          <button className="btn" onClick={() => { setRuleErr(''); setShowRule(true) }}>
             <Plus size={14} /> Custom rule
           </button>
-          <button className="btn btn-primary" onClick={() => setShowSource(true)}>
+          <button className="btn btn-primary" onClick={() => { setSourceErr(''); setShowSource(true) }}>
             <Plus size={14} /> Connect repository
           </button>
         </div>
@@ -273,7 +275,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
                 <div className="empty-icon"><Radar size={18} /></div>
                 <div className="empty-title">No repositories connected</div>
                 <p className="empty-desc">Connect a Git repository to scan commits on demand or automatically via webhooks.</p>
-                <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={() => setShowSource(true)}>
+                <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={() => { setSourceErr(''); setShowSource(true) }}>
                   <Plus size={14} /> Connect repository
                 </button>
               </div>
@@ -411,6 +413,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
             </div>
             <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleCreateSource}>
               <div className="drawer-body form-stack">
+                {sourceErr && <div className="alert err" style={{ marginBottom: 0 }}>{sourceErr}</div>}
                 <div className="field">
                   <label className="label">Name</label>
                   <input className="input" required autoFocus placeholder="e.g. backend-api" value={srcName} onChange={(e) => setSrcName(e.target.value)} />
@@ -430,8 +433,9 @@ export function RadarView({ project, onRefreshOverview }: Props) {
                   </div>
                 </div>
                 <div className="field">
-                  <label className="label">Repository URL <span className="hint">(optional for webhook-only)</span></label>
-                  <input className="input mono" placeholder="https://github.com/org/repo.git" value={srcRepoURL} onChange={(e) => setSrcRepoURL(e.target.value)} />
+                  <label className="label">Repository HTTPS URL <span className="hint">(optional for webhook-only)</span></label>
+                  <input className="input mono" placeholder="https://github.com/org/repo.git" value={srcRepoURL} onChange={(e) => { setSrcRepoURL(e.target.value); if (sourceErr) setSourceErr('') }} />
+                  <span className="hint">Use an https:// or http:// clone URL (SSH git@ URLs are not supported).</span>
                 </div>
               </div>
               <div className="drawer-foot">
@@ -453,6 +457,7 @@ export function RadarView({ project, onRefreshOverview }: Props) {
             </div>
             <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleCreateRule}>
               <div className="drawer-body form-stack">
+                {ruleErr && <div className="alert err" style={{ marginBottom: 0 }}>{ruleErr}</div>}
                 <div className="form-grid-2">
                   <div className="field">
                     <label className="label">Rule ID</label>

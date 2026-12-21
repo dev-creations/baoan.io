@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -100,6 +101,9 @@ func TestPostgresMigrationsAuthVaultRBACAndJobQueue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SetupInitialAdmin failed: %v", err)
 	}
+	if adminUser.Role != "owner" {
+		t.Fatalf("expected initial user to receive org role 'owner', got %q", adminUser.Role)
+	}
 	if _, err := authSvc.SetupInitialAdmin(ctx, "attacker@example.com", "Attacker", "AnotherPass123!"); !errors.Is(err, auth.ErrSetupCompleted) {
 		t.Fatalf("expected ErrSetupCompleted on second setup, got %v", err)
 	}
@@ -112,9 +116,24 @@ func TestPostgresMigrationsAuthVaultRBACAndJobQueue(t *testing.T) {
 		t.Fatalf("expected admin login to succeed, got (%v, %v)", authed, err)
 	}
 
+	orgAdminUser, err := authSvc.CreateUser(ctx, "orgadmin@example.com", "Org Admin", "AdminPass123!", "admin", nil)
+	if err != nil {
+		t.Fatalf("CreateUser org admin failed: %v", err)
+	}
 	memberUser, err := authSvc.CreateUser(ctx, "member@example.com", "Member", "MemberPass123!", "member", nil)
 	if err != nil {
 		t.Fatalf("CreateUser member failed: %v", err)
+	}
+
+	// Last org owner cannot be demoted; org admin cannot modify or delete owner/admin accounts
+	if err := authSvc.UpdateUserRole(ctx, adminUser.ID, "admin", "owner"); err == nil {
+		t.Fatalf("expected demoting the last org owner to fail")
+	}
+	if err := authSvc.UpdateUserRole(ctx, memberUser.ID, "owner", "admin"); auth.HTTPStatusForError(err, 0) != http.StatusForbidden {
+		t.Fatalf("expected org admin promoting to owner to return 403, got %v", err)
+	}
+	if err := authSvc.DeleteUser(ctx, adminUser.ID, orgAdminUser.ID, "admin"); auth.HTTPStatusForError(err, 0) != http.StatusForbidden {
+		t.Fatalf("expected org admin deleting org owner to return 403, got %v", err)
 	}
 
 	// 3. Vault AES-256-GCM envelope encryption, versioning, rollback, and project RBAC
@@ -122,10 +141,37 @@ func TestPostgresMigrationsAuthVaultRBACAndJobQueue(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateProject failed: %v", err)
 	}
+	if proj.ProjectRole != "owner" {
+		t.Fatalf("expected project creator role 'owner', got %q", proj.ProjectRole)
+	}
 	if len(proj.Environments) == 0 {
 		t.Fatalf("expected default environments to be created")
 	}
 	prodEnvID := proj.Environments[0].ID
+
+	// Org admin holds effective 'admin' (not 'owner') on projects they do not own
+	orgAdminProjRole, err := authSvc.GetProjectRole(ctx, proj.ID, orgAdminUser.ID, orgAdminUser.Role)
+	if err != nil || orgAdminProjRole != "admin" {
+		t.Fatalf("expected org admin effective project role 'admin', got (%q, %v)", orgAdminProjRole, err)
+	}
+	orgAdminProjects, err := vaultSvc.ListProjects(ctx, orgAdminUser.ID, orgAdminUser.Role)
+	if err != nil || len(orgAdminProjects) != 1 || orgAdminProjects[0].ProjectRole != "admin" {
+		t.Fatalf("expected org admin ListProjects role 'admin', got (%+v, %v)", orgAdminProjects, err)
+	}
+
+	// Project admin cannot assign owner or modify/remove project owner; last project owner is protected
+	if _, err := authSvc.UpsertProjectMember(ctx, proj.ID, memberUser.Email, "owner", "admin"); auth.HTTPStatusForError(err, 0) != http.StatusForbidden {
+		t.Fatalf("expected project admin assigning owner to return 403, got %v", err)
+	}
+	if err := authSvc.RemoveProjectMember(ctx, proj.ID, adminUser.ID, "admin"); auth.HTTPStatusForError(err, 0) != http.StatusForbidden {
+		t.Fatalf("expected project admin removing owner to return 403, got %v", err)
+	}
+	if err := authSvc.RemoveProjectMember(ctx, proj.ID, adminUser.ID, "owner"); err == nil {
+		t.Fatalf("expected removing the last project owner to fail")
+	}
+	if _, err := authSvc.UpsertProjectMember(ctx, proj.ID, adminUser.ID, "admin", "owner"); err == nil {
+		t.Fatalf("expected demoting the last project owner to fail")
+	}
 
 	// Non-member user must NOT see projects they were not granted access to
 	memberProjects, err := vaultSvc.ListProjects(ctx, memberUser.ID, memberUser.Role)
@@ -134,6 +180,18 @@ func TestPostgresMigrationsAuthVaultRBACAndJobQueue(t *testing.T) {
 	}
 	if len(memberProjects) != 0 {
 		t.Fatalf("expected 0 projects for unassigned member, got %d", len(memberProjects))
+	}
+
+	// Owner can add a second owner, then safely demote the first owner
+	if _, err := authSvc.UpsertProjectMember(ctx, proj.ID, orgAdminUser.Email, "owner", "owner"); err != nil {
+		t.Fatalf("expected owner to grant project owner role, got %v", err)
+	}
+	orgAdminProjRole, err = authSvc.GetProjectRole(ctx, proj.ID, orgAdminUser.ID, orgAdminUser.Role)
+	if err != nil || orgAdminProjRole != "owner" {
+		t.Fatalf("expected org admin explicitly assigned as project owner to have role 'owner', got (%q, %v)", orgAdminProjRole, err)
+	}
+	if _, err := authSvc.UpsertProjectMember(ctx, proj.ID, adminUser.ID, "admin", "owner"); err != nil {
+		t.Fatalf("expected demoting owner when another owner exists to succeed, got %v", err)
 	}
 
 	plainV1 := "sk_live_first_version_value_12345"

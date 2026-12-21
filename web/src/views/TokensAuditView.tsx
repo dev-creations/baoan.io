@@ -5,8 +5,11 @@ import { api, AuditLog, Project, ProjectMember, ServiceToken, UserAccount } from
 interface Props {
   project: Project
   isOrgAdmin: boolean
+  isOrgOwner: boolean
   onProjectDeleted: () => void
 }
+
+const formatRole = (role?: string) => (role ? role.charAt(0).toUpperCase() + role.slice(1) : 'Member')
 
 const SCOPE_OPTIONS = [
   { id: 'secrets:read', label: 'Read secrets' },
@@ -17,8 +20,9 @@ const SCOPE_OPTIONS = [
   { id: 'audit:read', label: 'Read project audit logs' },
 ]
 
-export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props) {
-  const isAdmin = isOrgAdmin || project.project_role === 'admin'
+export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onProjectDeleted }: Props) {
+  const isOwner = isOrgOwner || project.project_role === 'owner'
+  const isAdmin = isOwner || isOrgAdmin || project.project_role === 'admin'
   const [tab, setTab] = useState<'members' | 'tokens' | 'audit' | 'settings'>('members')
   const [members, setMembers] = useState<ProjectMember[]>([])
   const [orgUsers, setOrgUsers] = useState<UserAccount[]>([])
@@ -30,12 +34,14 @@ export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props
   const [showAddMember, setShowAddMember] = useState(false)
   const [memberEmail, setMemberEmail] = useState('')
   const [memberRole, setMemberRole] = useState('editor')
+  const [memberErr, setMemberErr] = useState('')
 
   // Create service token drawer
   const [showCreateToken, setShowCreateToken] = useState(false)
   const [name, setName] = useState('')
   const [selectedScopes, setSelectedScopes] = useState<string[]>(['secrets:read'])
   const [ttlDays, setTtlDays] = useState(90)
+  const [tokenErr, setTokenErr] = useState('')
   const [createdToken, setCreatedToken] = useState('')
   const [copied, setCopied] = useState(false)
 
@@ -68,7 +74,7 @@ export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props
 
   const handleCreateToken = async (e: React.FormEvent) => {
     e.preventDefault()
-    setError('')
+    setTokenErr('')
     try {
       const res = await api.createServiceToken(project.id, {
         name,
@@ -82,13 +88,13 @@ export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props
       setSelectedScopes(['secrets:read'])
       await loadAll()
     } catch (err) {
-      setError((err as Error).message)
+      setTokenErr((err as Error).message)
     }
   }
 
   const handleAddMember = async (e: React.FormEvent) => {
     e.preventDefault()
-    setError('')
+    setMemberErr('')
     try {
       await api.upsertProjectMember(project.id, { email: memberEmail, role: memberRole })
       setShowAddMember(false)
@@ -96,7 +102,7 @@ export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props
       setMemberRole('editor')
       await loadAll()
     } catch (err) {
-      setError((err as Error).message)
+      setMemberErr((err as Error).message)
     }
   }
 
@@ -110,12 +116,12 @@ export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props
           <p className="page-desc">Manage project members, service tokens, audit logs, and project settings.</p>
         </div>
         {isAdmin && tab === 'members' && (
-          <button className="btn btn-primary" onClick={() => setShowAddMember(true)}>
+          <button className="btn btn-primary" onClick={() => { setMemberErr(''); setShowAddMember(true) }}>
             <UserPlus size={14} /> Add member
           </button>
         )}
         {isAdmin && tab === 'tokens' && (
-          <button className="btn btn-primary" onClick={() => setShowCreateToken(true)}>
+          <button className="btn btn-primary" onClick={() => { setTokenErr(''); setShowCreateToken(true) }}>
             <Plus size={14} /> New service token
           </button>
         )}
@@ -170,10 +176,10 @@ export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props
                 <div className="empty-icon"><Users size={18} /></div>
                 <div className="empty-title">No explicit project members</div>
                 <p className="empty-desc">
-                  Organization admins always have access. Assign organization members here with Admin, Editor, or Viewer roles.
+                  Organization owners and admins always have access. Assign organization members here with Owner, Admin, Editor, or Viewer roles.
                 </p>
                 {isAdmin && (
-                  <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={() => setShowAddMember(true)}>
+                  <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={() => { setMemberErr(''); setShowAddMember(true) }}>
                     <UserPlus size={14} /> Add member
                   </button>
                 )}
@@ -184,47 +190,63 @@ export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props
                   <tr><th>User</th><th>Project role</th><th>Added</th>{isAdmin && <th style={{ textAlign: 'right' }}>Actions</th>}</tr>
                 </thead>
                 <tbody>
-                  {members.map((m) => (
-                    <tr key={m.user_id}>
-                      <td>
-                        <div style={{ fontWeight: 500 }}>{m.name}</div>
-                        <div className="hint mono">{m.email}</div>
-                      </td>
-                      <td style={{ width: 170 }}>
-                        {isAdmin ? (
-                          <select
-                            className="select-clean"
-                            value={m.role}
-                            onChange={async (e) => {
-                              await api.upsertProjectMember(project.id, { user_id: m.user_id, role: e.target.value })
-                              await loadAll()
-                            }}
-                          >
-                            <option value="admin">Admin</option>
-                            <option value="editor">Editor</option>
-                            <option value="viewer">Viewer</option>
-                          </select>
-                        ) : (
-                          <span className="tag">{m.role}</span>
-                        )}
-                      </td>
-                      <td className="hint">{new Date(m.created_at).toLocaleDateString()}</td>
-                      {isAdmin && (
-                        <td style={{ textAlign: 'right' }}>
-                          <button
-                            className="btn btn-ghost btn-icon-sm"
-                            title="Remove member"
-                            onClick={async () => {
-                              await api.removeProjectMember(project.id, m.user_id)
-                              await loadAll()
-                            }}
-                          >
-                            <Trash2 size={14} />
-                          </button>
+                  {members.map((m) => {
+                    const canManageRow = isOwner || (isAdmin && m.role !== 'owner')
+                    return (
+                      <tr key={m.user_id}>
+                        <td>
+                          <div style={{ fontWeight: 500 }}>{m.name}</div>
+                          <div className="hint mono">{m.email}</div>
                         </td>
-                      )}
-                    </tr>
-                  ))}
+                        <td style={{ width: 170 }}>
+                          {canManageRow ? (
+                            <select
+                              className="select-clean"
+                              value={m.role}
+                              onChange={async (e) => {
+                                setError('')
+                                try {
+                                  await api.upsertProjectMember(project.id, { user_id: m.user_id, role: e.target.value })
+                                  await loadAll()
+                                } catch (err) {
+                                  setError((err as Error).message)
+                                }
+                              }}
+                            >
+                              {isOwner && <option value="owner">Owner</option>}
+                              <option value="admin">Admin</option>
+                              <option value="editor">Editor</option>
+                              <option value="viewer">Viewer</option>
+                            </select>
+                          ) : (
+                            <span className="tag">{formatRole(m.role)}</span>
+                          )}
+                        </td>
+                        <td className="hint">{new Date(m.created_at).toLocaleDateString()}</td>
+                        {isAdmin && (
+                          <td style={{ textAlign: 'right' }}>
+                            {canManageRow && (
+                              <button
+                                className="btn btn-ghost btn-icon-sm"
+                                title="Remove member"
+                                onClick={async () => {
+                                  setError('')
+                                  try {
+                                    await api.removeProjectMember(project.id, m.user_id)
+                                    await loadAll()
+                                  } catch (err) {
+                                    setError((err as Error).message)
+                                  }
+                                }}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    )
+                  })}
                 </tbody>
               </table>
             )}
@@ -240,7 +262,7 @@ export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props
                 <div className="empty-icon"><Key size={18} /></div>
                 <div className="empty-title">No service tokens</div>
                 <p className="empty-desc">Create a scoped token to authenticate the CLI, CI/CD pipelines, or workloads.</p>
-                <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={() => setShowCreateToken(true)}>
+                <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={() => { setTokenErr(''); setShowCreateToken(true) }}>
                   <Plus size={14} /> New service token
                 </button>
               </div>
@@ -325,10 +347,14 @@ export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props
                 <div className="label">Slug</div>
                 <div className="mono" style={{ marginTop: 4 }}>{project.slug}</div>
               </div>
+              <div>
+                <div className="label">Your role</div>
+                <div style={{ marginTop: 6 }}><span className="tag">{formatRole(project.project_role)}</span></div>
+              </div>
             </div>
           </div>
 
-          {isAdmin && (
+          {isOwner ? (
             <div className="card">
               <div className="card-header"><span className="card-title" style={{ color: 'var(--status-err)' }}>Danger zone</span></div>
               <div className="card-body row-between">
@@ -340,12 +366,27 @@ export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props
                   className="btn btn-danger"
                   onClick={async () => {
                     if (!confirm(`Permanently delete project "${project.name}" and all its secrets?`)) return
-                    await api.deleteProject(project.id)
-                    onProjectDeleted()
+                    setError('')
+                    try {
+                      await api.deleteProject(project.id)
+                      onProjectDeleted()
+                    } catch (err) {
+                      setError((err as Error).message)
+                    }
                   }}
                 >
                   <Trash2 size={14} /> Delete project
                 </button>
+              </div>
+            </div>
+          ) : isAdmin && (
+            <div className="card">
+              <div className="card-header"><span className="card-title">Danger zone</span></div>
+              <div className="card-body">
+                <div style={{ fontWeight: 500 }}>Delete project</div>
+                <div className="hint" style={{ marginTop: 2 }}>
+                  Only a project owner can permanently delete this project.
+                </div>
               </div>
             </div>
           )}
@@ -362,6 +403,7 @@ export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props
             </div>
             <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleAddMember}>
               <div className="drawer-body form-stack">
+                {memberErr && <div className="alert err" style={{ marginBottom: 0 }}>{memberErr}</div>}
                 <div className="field">
                   <label className="label">User email</label>
                   <input
@@ -384,6 +426,7 @@ export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props
                     <option value="viewer">Viewer — Read secrets and view activity</option>
                     <option value="editor">Editor — Manage secrets, run syncs, triage findings</option>
                     <option value="admin">Admin — Manage syncs, policies, tokens, and members</option>
+                    {isOwner && <option value="owner">Owner — Full control, ownership management, and project deletion</option>}
                   </select>
                 </div>
               </div>
@@ -406,6 +449,7 @@ export function TokensAuditView({ project, isOrgAdmin, onProjectDeleted }: Props
             </div>
             <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleCreateToken}>
               <div className="drawer-body form-stack">
+                {tokenErr && <div className="alert err" style={{ marginBottom: 0 }}>{tokenErr}</div>}
                 <div className="field">
                   <label className="label">Token name</label>
                   <input className="input" required autoFocus placeholder="e.g. GitHub Actions CI" value={name} onChange={(e) => setName(e.target.value)} />

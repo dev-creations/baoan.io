@@ -26,6 +26,7 @@ type Config struct {
 	SyncAllowPrivateUpstream  bool
 	AllowedOrigins            []string
 	TrustedProxies            []*net.IPNet
+	PublicURL                 string
 
 	// Switchable Sandbox Execution ("subprocess" | "sidecar" | "kubernetes")
 	SandboxDriver          string
@@ -38,11 +39,26 @@ type Config struct {
 	SandboxK8sTokenFile    string
 	SandboxK8sCAFile       string
 
-	// Optional OIDC SSO (always free, zero paywall)
+	// Optional SSO Providers (always free, zero paywall)
+	GoogleClientID     string
+	GoogleClientSecret string
+	GoogleRedirectURL  string
+
+	GitHubClientID     string
+	GitHubClientSecret string
+	GitHubBaseURL      string
+	GitHubRedirectURL  string
+
+	GitLabClientID     string
+	GitLabClientSecret string
+	GitLabBaseURL      string
+	GitLabRedirectURL  string
+
 	OIDCIssuer       string
 	OIDCClientID     string
 	OIDCClientSecret string
 	OIDCRedirectURL  string
+	OIDCDisplayName  string
 }
 
 func Load() (*Config, error) {
@@ -58,6 +74,7 @@ func Load() (*Config, error) {
 		SyncAllowPrivateUpstream:  getEnvBool("BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM", false),
 		AllowedOrigins:            parseCSV(os.Getenv("BAOAN_ALLOWED_ORIGINS")),
 		TrustedProxies:            parseTrustedProxies(os.Getenv("BAOAN_TRUSTED_PROXIES")),
+		PublicURL:                 strings.TrimRight(strings.TrimSpace(os.Getenv("BAOAN_PUBLIC_URL")), "/"),
 		SandboxDriver:             strings.ToLower(getEnv("BAOAN_SANDBOX_DRIVER", "subprocess")),
 		SandboxSidecarURL:         strings.TrimRight(strings.TrimSpace(os.Getenv("BAOAN_SANDBOX_SIDECAR_URL")), "/"),
 		SandboxSidecarToken:       strings.TrimSpace(os.Getenv("BAOAN_SANDBOX_SIDECAR_TOKEN")),
@@ -67,10 +84,22 @@ func Load() (*Config, error) {
 		SandboxK8sAPIServer:       strings.TrimRight(strings.TrimSpace(os.Getenv("BAOAN_SANDBOX_K8S_API_SERVER")), "/"),
 		SandboxK8sTokenFile:       getEnv("BAOAN_SANDBOX_K8S_TOKEN_FILE", "/var/run/secrets/kubernetes.io/serviceaccount/token"),
 		SandboxK8sCAFile:          getEnv("BAOAN_SANDBOX_K8S_CA_FILE", "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"),
+		GoogleClientID:            strings.TrimSpace(os.Getenv("BAOAN_GOOGLE_CLIENT_ID")),
+		GoogleClientSecret:        strings.TrimSpace(os.Getenv("BAOAN_GOOGLE_CLIENT_SECRET")),
+		GoogleRedirectURL:         strings.TrimSpace(os.Getenv("BAOAN_GOOGLE_REDIRECT_URL")),
+		GitHubClientID:            strings.TrimSpace(os.Getenv("BAOAN_GITHUB_CLIENT_ID")),
+		GitHubClientSecret:        strings.TrimSpace(os.Getenv("BAOAN_GITHUB_CLIENT_SECRET")),
+		GitHubBaseURL:             strings.TrimRight(strings.TrimSpace(os.Getenv("BAOAN_GITHUB_BASE_URL")), "/"),
+		GitHubRedirectURL:         strings.TrimSpace(os.Getenv("BAOAN_GITHUB_REDIRECT_URL")),
+		GitLabClientID:            strings.TrimSpace(os.Getenv("BAOAN_GITLAB_CLIENT_ID")),
+		GitLabClientSecret:        strings.TrimSpace(os.Getenv("BAOAN_GITLAB_CLIENT_SECRET")),
+		GitLabBaseURL:             strings.TrimRight(strings.TrimSpace(os.Getenv("BAOAN_GITLAB_BASE_URL")), "/"),
+		GitLabRedirectURL:         strings.TrimSpace(os.Getenv("BAOAN_GITLAB_REDIRECT_URL")),
 		OIDCIssuer:                strings.TrimSpace(os.Getenv("BAOAN_OIDC_ISSUER")),
 		OIDCClientID:              strings.TrimSpace(os.Getenv("BAOAN_OIDC_CLIENT_ID")),
 		OIDCClientSecret:          strings.TrimSpace(os.Getenv("BAOAN_OIDC_CLIENT_SECRET")),
 		OIDCRedirectURL:           strings.TrimSpace(os.Getenv("BAOAN_OIDC_REDIRECT_URL")),
+		OIDCDisplayName:           strings.TrimSpace(os.Getenv("BAOAN_OIDC_DISPLAY_NAME")),
 	}
 
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
@@ -146,6 +175,18 @@ func decodeKey(raw string) ([]byte, error) {
 
 func (c *Config) OIDCEnabled() bool {
 	return c.OIDCIssuer != "" && c.OIDCClientID != "" && c.OIDCClientSecret != ""
+}
+
+func (c *Config) GoogleEnvEnabled() bool {
+	return c.GoogleClientID != "" && c.GoogleClientSecret != ""
+}
+
+func (c *Config) GitHubEnvEnabled() bool {
+	return c.GitHubClientID != "" && c.GitHubClientSecret != ""
+}
+
+func (c *Config) GitLabEnvEnabled() bool {
+	return c.GitLabClientID != "" && c.GitLabClientSecret != ""
 }
 
 func getEnv(key, fallback string) string {

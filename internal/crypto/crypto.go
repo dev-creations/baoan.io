@@ -131,6 +131,11 @@ func RadarWebhookAAD(projectID, sourceID string) []byte {
 	return []byte(fmt.Sprintf("baoan:radar-webhook:%s:%s", projectID, sourceID))
 }
 
+// SSOProviderAAD binds an encrypted SSO OAuth/OIDC client secret to its provider identifier.
+func SSOProviderAAD(provider string) []byte {
+	return []byte(fmt.Sprintf("baoan:sso-provider:%s", provider))
+}
+
 // HashPassword hashes a user password with Argon2id (64 MiB, 3 iterations, 1 thread).
 func HashPassword(password string) (string, error) {
 	if len(password) < 8 {

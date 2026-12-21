@@ -2,7 +2,6 @@ package api
 
 import (
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,7 +13,6 @@ import (
 	"github.com/dev-creations/baoan.io/internal/agentvault"
 	"github.com/dev-creations/baoan.io/internal/auth"
 	"github.com/dev-creations/baoan.io/internal/config"
-	"github.com/dev-creations/baoan.io/internal/crypto"
 	"github.com/dev-creations/baoan.io/internal/radar"
 	"github.com/dev-creations/baoan.io/internal/store"
 	bsync "github.com/dev-creations/baoan.io/internal/sync"
@@ -71,6 +69,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
 	s.mux.HandleFunc("GET /api/v1/auth/oidc/login", s.handleOIDCLogin)
 	s.mux.HandleFunc("GET /api/v1/auth/oidc/callback", s.handleOIDCCallback)
+	s.mux.HandleFunc("GET /api/v1/auth/sso/{provider}/login", s.handleSSOLogin)
+	s.mux.HandleFunc("GET /api/v1/auth/sso/{provider}/callback", s.handleSSOCallback)
 
 	// Public Agent Vault Root CA download (needed by agent sandboxes to trust MITM proxy)
 	s.mux.HandleFunc("GET /api/v1/agent/ca.crt", s.handleAgentCACert)
@@ -82,7 +82,14 @@ func (s *Server) routes() {
 	// Authenticated API
 	authed := http.NewServeMux()
 	authed.HandleFunc("GET /api/v1/auth/me", s.handleMe)
+	authed.HandleFunc("GET /api/v1/auth/profile", s.handleGetProfile)
+	authed.HandleFunc("PATCH /api/v1/auth/profile", s.handleUpdateProfile)
 	authed.HandleFunc("POST /api/v1/auth/change-password", s.handleChangePassword)
+	authed.HandleFunc("GET /api/v1/auth/sso/{provider}/link", s.handleSSOLink)
+	authed.HandleFunc("DELETE /api/v1/auth/identities/{provider}", s.handleUnlinkSSOIdentity)
+	authed.HandleFunc("GET /api/v1/sso/providers", s.handleListSSOProviders)
+	authed.HandleFunc("PUT /api/v1/sso/providers/{provider}", s.handleUpsertSSOProvider)
+	authed.HandleFunc("DELETE /api/v1/sso/providers/{provider}", s.handleDeleteSSOProvider)
 	authed.HandleFunc("GET /api/v1/overview", s.handleOverview)
 	authed.HandleFunc("GET /api/v1/audit", s.handleListAuditLogs)
 
@@ -259,10 +266,16 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, authErr := s.auth.ResolvePrincipal(r)
+	providers, err := s.auth.ListEnabledSSOProviders(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"needs_setup":   needsSetup,
 		"authenticated": authErr == nil,
-		"oidc_enabled":  s.cfg.OIDCEnabled(),
+		"oidc_enabled":  len(providers) > 0,
+		"sso_providers": providers,
 	})
 }
 
@@ -327,95 +340,6 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
-const (
-	oidcStateCookieName    = "baoan_oidc_state"
-	oidcVerifierCookieName = "baoan_oidc_verifier"
-)
-
-func (s *Server) handleOIDCLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.cfg.OIDCEnabled() {
-		writeErr(w, http.StatusNotFound, "OIDC is not configured")
-		return
-	}
-	state, _, _, err := crypto.GeneratePrefixedToken("st_")
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "failed to generate OIDC state")
-		return
-	}
-	verifier, _, _, err := crypto.GeneratePrefixedToken("pkce_")
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, "failed to generate PKCE verifier")
-		return
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     oidcStateCookieName,
-		Value:    state,
-		Path:     "/api/v1/auth/oidc",
-		MaxAge:   300,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   s.cfg.CookieSecure,
-	})
-	http.SetCookie(w, &http.Cookie{
-		Name:     oidcVerifierCookieName,
-		Value:    verifier,
-		Path:     "/api/v1/auth/oidc",
-		MaxAge:   300,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-		Secure:   s.cfg.CookieSecure,
-	})
-	authURL, err := s.auth.OIDCAuthURL(r.Context(), state, auth.PKCEChallenge(verifier))
-	if err != nil {
-		writeErr(w, http.StatusBadGateway, err.Error())
-		return
-	}
-	http.Redirect(w, r, authURL, http.StatusFound)
-}
-
-func (s *Server) clearOIDCCookies(w http.ResponseWriter) {
-	for _, name := range []string{oidcStateCookieName, oidcVerifierCookieName} {
-		http.SetCookie(w, &http.Cookie{
-			Name:     name,
-			Value:    "",
-			Path:     "/api/v1/auth/oidc",
-			MaxAge:   -1,
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			Secure:   s.cfg.CookieSecure,
-		})
-	}
-}
-
-func (s *Server) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
-	// Always clear one-time OIDC state/PKCE cookies before writing any response headers
-	s.clearOIDCCookies(w)
-	c, err := r.Cookie(oidcStateCookieName)
-	qState := r.URL.Query().Get("state")
-	if err != nil || c.Value == "" || qState == "" || subtle.ConstantTimeCompare([]byte(c.Value), []byte(qState)) != 1 {
-		writeErr(w, http.StatusBadRequest, "invalid OIDC state")
-		return
-	}
-	vc, err := r.Cookie(oidcVerifierCookieName)
-	if err != nil || vc.Value == "" {
-		writeErr(w, http.StatusBadRequest, "missing OIDC PKCE verifier")
-		return
-	}
-	u, err := s.auth.HandleOIDCCallback(r.Context(), r.URL.Query().Get("code"), vc.Value)
-	if err != nil {
-		writeErr(w, http.StatusUnauthorized, err.Error())
-		return
-	}
-	tok, exp, err := s.auth.CreateSession(r.Context(), u.ID)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.auth.SetSessionCookie(w, tok, exp)
-	s.store.WriteAudit(r.Context(), "user", u.ID, u.Email, "auth.oidc.login", "user", u.ID, nil, nil, s.auth.ClientIP(r))
-	http.Redirect(w, r, "/", http.StatusFound)
-}
-
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
 	writeJSON(w, http.StatusOK, p)
@@ -440,7 +364,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	stats.SyncLimit = "unlimited"
 
 	switch {
-	case p.Type == "user" && p.Role == "admin":
+	case p.Type == "user" && auth.IsOrgAdmin(p.Role):
 		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM projects`).Scan(&stats.Projects)
 		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secrets`).Scan(&stats.Secrets)
 		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secret_syncs`).Scan(&stats.Syncs)
@@ -501,8 +425,8 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		resolvedProjectID = proj.ID
-	} else if p.Type != "user" || p.Role != "admin" {
-		writeErr(w, http.StatusForbidden, "organization admin role required for global audit logs")
+	} else if p.Type != "user" || !auth.IsOrgAdmin(p.Role) {
+		writeErr(w, http.StatusForbidden, "organization owner or admin role required for global audit logs")
 		return
 	}
 

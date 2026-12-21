@@ -38,11 +38,13 @@ export function AgentVaultView({ project, proxyPort }: Props) {
   const [mcpEnabled, setMcpEnabled] = useState(false)
   const [mcpAllow, setMcpAllow] = useState('')
   const [mcpDeny, setMcpDeny] = useState('')
+  const [policyErr, setPolicyErr] = useState('')
 
   // Create Session Dialog
   const [sessionForBundle, setSessionForBundle] = useState<AgentBundle | null>(null)
   const [sessLabel, setSessLabel] = useState('')
   const [sessTTL, setSessTTL] = useState(60)
+  const [sessErr, setSessErr] = useState('')
 
   // Optional Proxy Test Drawer
   const [showTest, setShowTest] = useState(false)
@@ -86,6 +88,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
     setMcpEnabled(false)
     setMcpAllow('')
     setMcpDeny('')
+    setPolicyErr('')
     setShowPolicy(true)
   }
 
@@ -95,7 +98,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
 
   const handleCreatePolicy = async (e: React.FormEvent) => {
     e.preventDefault()
-    setError('')
+    setPolicyErr('')
     const split = (s: string) => s.split(',').map((x) => x.trim()).filter(Boolean)
     try {
       await api.createAgentBundle(project.id, {
@@ -121,14 +124,14 @@ export function AgentVaultView({ project, proxyPort }: Props) {
       setShowPolicy(false)
       await loadAll()
     } catch (err) {
-      setError((err as Error).message)
+      setPolicyErr((err as Error).message)
     }
   }
 
   const handleCreateSession = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!sessionForBundle) return
-    setError('')
+    setSessErr('')
     try {
       const res = await api.createAgentSession(project.id, {
         bundle_id: sessionForBundle.id,
@@ -141,7 +144,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
       setSessLabel('')
       await loadAll()
     } catch (err) {
-      setError((err as Error).message)
+      setSessErr((err as Error).message)
     }
   }
 
@@ -278,6 +281,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
                           <button
                             className="btn btn-sm"
                             onClick={() => {
+                              setSessErr('')
                               setSessionForBundle(b)
                               setSessLabel('')
                               setSessTTL(60)
@@ -327,7 +331,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
                   <button
                     className="btn btn-primary"
                     style={{ marginTop: 6 }}
-                    onClick={() => { setSessionForBundle(bundles[0]); setSessLabel(''); setSessTTL(60) }}
+                    onClick={() => { setSessErr(''); setSessionForBundle(bundles[0]); setSessLabel(''); setSessTTL(60) }}
                   >
                     <KeyRound size={14} /> Create session
                   </button>
@@ -428,6 +432,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
             </div>
             <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleCreatePolicy}>
               <div className="drawer-body form-stack">
+                {policyErr && <div className="alert err" style={{ marginBottom: 0 }}>{policyErr}</div>}
                 <div className="form-grid-2">
                   <div className="field">
                     <label className="label">Policy name</label>
@@ -564,6 +569,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
             </div>
             <form onSubmit={handleCreateSession}>
               <div className="card-body form-stack">
+                {sessErr && <div className="alert err" style={{ marginBottom: 0 }}>{sessErr}</div>}
                 <div className="field">
                   <label className="label">Policy</label>
                   <select

@@ -8,7 +8,7 @@ Self-hosted open-source secret management, secret syncing, AI agent credential p
 - **Secret Syncs:** Automatic and on-demand delivery with diff previews and run history to **Coolify**, GitHub Actions, Cloudflare Workers, Vercel, Kubernetes, HTTP webhooks (HMAC-SHA256), and local/volume files.
 - **Agent Vault:** HTTP/HTTPS and MCP credential proxy (`:8443`) that injects secrets onto pinned hosts and paths on the wire, filters MCP `tools/call` invocations, blocks SSRF targets, and redacts reflected secrets from responses.
 - **Secret Scanning:** Built-in and custom regex/entropy rules across signed GitHub/GitLab webhooks, repository clones, inline snippets, and CI/local CLI scans.
-- **Access Control & Audit:** Local accounts, organization team management, project-level RBAC (`admin`, `editor`, `viewer`), optional OIDC SSO, scoped service tokens, and append-only audit logs.
+- **Access Control & Audit:** Local accounts, user profiles, organization team management (`owner`, `admin`, `member`), project-level RBAC (`owner`, `admin`, `editor`, `viewer`), built-in Google / GitHub / GitLab / Custom OIDC SSO with account linking, scoped service tokens, and append-only audit logs.
 
 ## Quick Start
 
@@ -16,7 +16,7 @@ Self-hosted open-source secret management, secret syncing, AI agent credential p
 docker compose up -d
 ```
 
-Open `http://localhost:8080` to create the initial administrator account.
+Open `http://localhost:8080` to create the initial owner account.
 
 ## Documentation
 

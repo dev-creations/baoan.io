@@ -28,7 +28,7 @@ type Principal struct {
 	UserID           string
 	Email            string
 	Name             string
-	Role             string // "admin" | "member"
+	Role             string // "owner" | "admin" | "member"
 	TokenID          string
 	TokenProjectID   string
 	TokenScopes      []string
@@ -93,12 +93,30 @@ func FromContext(ctx context.Context) *Principal {
 }
 
 type Service struct {
-	store *store.Store
-	cfg   *config.Config
+	store      *store.Store
+	cfg        *config.Config
+	cipher     *crypto.Cipher
+	httpClient *http.Client
 }
 
 func NewService(st *store.Store, cfg *config.Config) *Service {
-	return &Service{store: st, cfg: cfg}
+	var c *crypto.Cipher
+	if cfg != nil && len(cfg.MasterKey) == crypto.KeySize {
+		c, _ = crypto.NewCipher(cfg.MasterKey)
+	}
+	return &Service{
+		store:      st,
+		cfg:        cfg,
+		cipher:     c,
+		httpClient: &http.Client{Timeout: 10 * time.Second},
+	}
+}
+
+// SetHTTPClient overrides the outbound HTTP client used for SSO token/userinfo requests (for testing).
+func (s *Service) SetHTTPClient(client *http.Client) {
+	if client != nil {
+		s.httpClient = client
+	}
 }
 
 func (s *Service) NeedsSetup(ctx context.Context) (bool, error) {
@@ -109,7 +127,7 @@ func (s *Service) NeedsSetup(ctx context.Context) (bool, error) {
 	return count == 0, nil
 }
 
-// SetupInitialAdmin atomically creates the first organization admin if no users exist yet.
+// SetupInitialAdmin atomically creates the first organization owner if no users exist yet.
 // Uses a PostgreSQL transaction advisory lock to prevent TOCTOU races during initial setup.
 func (s *Service) SetupInitialAdmin(ctx context.Context, email, name, password string) (*store.User, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
@@ -146,7 +164,7 @@ func (s *Service) SetupInitialAdmin(ctx context.Context, email, name, password s
 		Email:        email,
 		Name:         strings.TrimSpace(name),
 		PasswordHash: pwHash,
-		Role:         "admin",
+		Role:         "owner",
 	}
 	err = tx.QueryRow(ctx, `
 		INSERT INTO users(id, email, name, password_hash, role, oidc_sub)
@@ -185,7 +203,8 @@ func (s *Service) CreateUser(ctx context.Context, email, name, password, role st
 	if strings.TrimSpace(name) == "" {
 		name = strings.Split(email, "@")[0]
 	}
-	if role != "admin" && role != "member" {
+	role = strings.ToLower(strings.TrimSpace(role))
+	if role != "owner" && role != "admin" && role != "member" {
 		role = "member"
 	}
 

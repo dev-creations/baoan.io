@@ -83,14 +83,15 @@ Use our copy-paste deployment recipes to get running in minutes:
 | `BAOAN_COOKIE_SECURE` | `false` | Set `true` when served over HTTPS (strongly recommended in production) |
 | `BAOAN_ALLOWED_ORIGINS` | *(empty)* | Optional comma-separated list of allowed CORS origins (default: same-origin only) |
 | `BAOAN_TRUSTED_PROXIES` | *(empty)* | Optional comma-separated reverse proxy IPs/CIDRs trusted to supply `X-Forwarded-For` |
+| `BAOAN_PUBLIC_URL` | *(inferred)* | Optional external base URL (e.g. `https://secrets.example.com`) used to build SSO callback URLs |
 | `BAOAN_AGENT_ALLOW_PRIVATE_UPSTREAM` | `false` | Keep `false` in production to enforce SSRF protection against private/metadata IPs |
 | `BAOAN_SYNC_ALLOW_PRIVATE_UPSTREAM` | `false` | Set `true` only if Sync targets (e.g. Coolify/K8s) or Radar repos live on a private LAN/Docker network (cloud metadata IPs remain blocked) |
-| `BAOAN_ADMIN_EMAIL` | — | Optional: auto-creates the initial admin account on an empty database |
+| `BAOAN_ADMIN_EMAIL` | — | Optional: auto-creates the initial owner account on an empty database |
 | `BAOAN_ADMIN_PASSWORD` | — | Optional: password for `BAOAN_ADMIN_EMAIL` (min. 8 chars) |
-| `BAOAN_OIDC_ISSUER` | — | Optional OIDC issuer URL (e.g. Authentik, Keycloak, Google, Okta) |
-| `BAOAN_OIDC_CLIENT_ID` | — | OIDC client ID |
-| `BAOAN_OIDC_CLIENT_SECRET` | — | OIDC client secret |
-| `BAOAN_OIDC_REDIRECT_URL` | — | OIDC callback URL (`https://secrets.example.com/api/v1/auth/oidc/callback`) |
+| `BAOAN_GOOGLE_CLIENT_ID` / `BAOAN_GOOGLE_CLIENT_SECRET` | — | Optional Google SSO credentials (alternative to UI configuration) |
+| `BAOAN_GITHUB_CLIENT_ID` / `BAOAN_GITHUB_CLIENT_SECRET` | — | Optional GitHub SSO credentials (`BAOAN_GITHUB_BASE_URL` for GitHub Enterprise) |
+| `BAOAN_GITLAB_CLIENT_ID` / `BAOAN_GITLAB_CLIENT_SECRET` | — | Optional GitLab SSO credentials (`BAOAN_GITLAB_BASE_URL` for self-hosted GitLab) |
+| `BAOAN_OIDC_ISSUER` / `BAOAN_OIDC_CLIENT_ID` / `BAOAN_OIDC_CLIENT_SECRET` | — | Optional custom OpenID Connect provider (`BAOAN_OIDC_REDIRECT_URL`, `BAOAN_OIDC_DISPLAY_NAME`) |
 
 ---
 
@@ -149,14 +150,24 @@ Database schema migrations run automatically on startup when upgrading Baoan to 
 
 ---
 
-## 8. Configuring OIDC Single Sign-On
+## 8. Configuring Single Sign-On (Google, GitHub, GitLab & Custom OIDC)
 
-Baoan supports standard OpenID Connect discovery (`/.well-known/openid-configuration`) with providers such as Authentik, Keycloak, Okta, Google Workspace, and Azure AD / Entra ID.
+Baoan includes built-in Single Sign-On for **Google**, **GitHub** (including GitHub Enterprise Server), **GitLab** (including self-hosted GitLab), and **Custom OIDC** (Authentik, Keycloak, Okta, Entra ID).
 
-1. Register an OIDC application in your identity provider with redirect URI:
-   ```text
-   https://secrets.example.com/api/v1/auth/oidc/callback
-   ```
-2. Grant the `openid`, `email`, and `profile` scopes.
-3. Set `BAOAN_OIDC_ISSUER`, `BAOAN_OIDC_CLIENT_ID`, `BAOAN_OIDC_CLIENT_SECRET`, and `BAOAN_OIDC_REDIRECT_URL`, then restart Baoan.
-4. A **Continue with SSO** button appears automatically on the sign-in screen. The first account created receives the organization `admin` role; subsequent users are provisioned as `member` and can be assigned to projects under **Access & Audit → Members**.
+SSO providers can be configured in two ways:
+- **Web UI (no restart required):** Sign in as an organization **Owner** or **Admin**, open **Team → SSO Providers**, copy the displayed callback URL, and save the provider's Client ID and Client Secret (stored encrypted at rest with AES-256-GCM using `BAOAN_MASTER_KEY`).
+- **Environment variables:** Set the provider's `BAOAN_*_CLIENT_ID` and `BAOAN_*_CLIENT_SECRET` variables (and optionally `BAOAN_PUBLIC_URL=https://secrets.example.com`) and restart Baoan. Environment variables take precedence over database settings.
+
+### Callback URLs
+
+| Provider | Callback URL | Required Scopes |
+| :--- | :--- | :--- |
+| Google | `https://secrets.example.com/api/v1/auth/sso/google/callback` | `openid`, `email`, `profile` |
+| GitHub | `https://secrets.example.com/api/v1/auth/sso/github/callback` | `read:user`, `user:email` |
+| GitLab | `https://secrets.example.com/api/v1/auth/sso/gitlab/callback` | `openid`, `profile`, `email` |
+| Custom OIDC | `https://secrets.example.com/api/v1/auth/sso/oidc/callback` | `openid`, `email`, `profile` |
+
+### Account Linking & Provisioning
+- Enabled providers automatically appear on the sign-in screen and under every user's **Profile** (`/profile`), where users can connect or disconnect SSO providers and manage their local password.
+- The first account created on an empty database receives the organization **Owner** role; subsequent SSO logins are provisioned as **Member** (requiring a verified email from the identity provider) and can be assigned to projects under **Access & Audit → Members**.
+- Users cannot disconnect their last remaining sign-in method without first setting a local password or connecting another SSO provider.

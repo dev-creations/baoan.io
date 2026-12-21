@@ -40,6 +40,43 @@ export interface UserAccount {
   created_at: string
 }
 
+export interface PublicSSOProvider {
+  id: string
+  name: string
+}
+
+export interface UserIdentity {
+  id: string
+  user_id: string
+  provider: string
+  provider_email: string
+  provider_username: string
+  created_at: string
+}
+
+export interface UserProfile {
+  id: string
+  email: string
+  name: string
+  role: string
+  has_password: boolean
+  created_at: string
+  identities: UserIdentity[]
+  available_providers: PublicSSOProvider[]
+}
+
+export interface SSOProviderConfig {
+  provider: string
+  display_name: string
+  enabled: boolean
+  issuer_url: string
+  client_id: string
+  has_client_secret: boolean
+  source: 'env' | 'database' | 'unconfigured'
+  callback_url: string
+  updated_at?: string
+}
+
 export interface ProjectMember {
   project_id: string
   user_id: string
@@ -270,15 +307,28 @@ async function req<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  authStatus: () => req<{ needs_setup: boolean; authenticated: boolean; oidc_enabled: boolean }>('/api/v1/auth/status'),
+  authStatus: () =>
+    req<{ needs_setup: boolean; authenticated: boolean; oidc_enabled: boolean; sso_providers?: PublicSSOProvider[] }>('/api/v1/auth/status'),
   setup: (body: { email: string; name: string; password: string }) =>
     req<{ user: { email: string; name: string } }>('/api/v1/auth/setup', { method: 'POST', body: JSON.stringify(body) }),
   login: (body: { email: string; password: string }) =>
     req<{ user: { email: string; name: string } }>('/api/v1/auth/login', { method: 'POST', body: JSON.stringify(body) }),
   logout: () => req('/api/v1/auth/logout', { method: 'POST' }),
   me: () => req<{ UserID: string; Email: string; Name: string; Role: string }>('/api/v1/auth/me'),
+  getProfile: () => req<UserProfile>('/api/v1/auth/profile'),
+  updateProfile: (body: { name: string }) =>
+    req<UserAccount>('/api/v1/auth/profile', { method: 'PATCH', body: JSON.stringify(body) }),
+  unlinkSSOIdentity: (provider: string) =>
+    req<{ unlinked: boolean }>(`/api/v1/auth/identities/${encodeURIComponent(provider)}`, { method: 'DELETE' }),
   changePassword: (body: { current_password: string; new_password: string }) =>
     req<{ ok: boolean }>('/api/v1/auth/change-password', { method: 'POST', body: JSON.stringify(body) }),
+  listSSOProviders: () => req<SSOProviderConfig[]>('/api/v1/sso/providers'),
+  upsertSSOProvider: (
+    provider: string,
+    body: { enabled: boolean; display_name?: string; issuer_url?: string; client_id: string; client_secret?: string },
+  ) => req<SSOProviderConfig>(`/api/v1/sso/providers/${encodeURIComponent(provider)}`, { method: 'PUT', body: JSON.stringify(body) }),
+  deleteSSOProvider: (provider: string) =>
+    req<{ deleted: boolean }>(`/api/v1/sso/providers/${encodeURIComponent(provider)}`, { method: 'DELETE' }),
   overview: () => req<OverviewStats>('/api/v1/overview'),
 
   listUsers: () => req<UserAccount[]>('/api/v1/users'),
