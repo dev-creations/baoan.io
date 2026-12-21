@@ -334,7 +334,7 @@ export default function App() {
             >
               <span className="nav-btn-left"><Radar size={15} /> Secret Scanning</span>
               {activeProject.open_finding_count > 0 && (
-                <span className="nav-meta alert">{activeProject.open_finding_count}</span>
+                <span className="nav-meta nav-meta-alert">{activeProject.open_finding_count}</span>
               )}
             </a>
 
