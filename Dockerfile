@@ -70,8 +70,10 @@ LABEL org.opencontainers.image.title="Baoan Radar Scanner" \
       org.opencontainers.image.description="Isolated, zero-secret Radar Git repository scanner sidecar and Kubernetes Job image" \
       org.opencontainers.image.licenses="MIT"
 
+# Use -H so BusyBox adduser does not chmod /tmp to 2755 (which Docker/runc tmpfs mounts inherit as root:root 2755).
 RUN apk add --no-cache ca-certificates git && \
-    addgroup -S -g 65532 baoan && adduser -S -u 65532 -G baoan -h /tmp baoan
+    addgroup -S -g 65532 baoan && adduser -S -H -u 65532 -G baoan -h /tmp baoan && \
+    chmod 1777 /tmp
 
 COPY --from=scanner-builder /out/baoan-scanner /usr/local/bin/baoan-scanner
 
