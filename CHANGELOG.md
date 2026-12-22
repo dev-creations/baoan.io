@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.13.0](https://github.com/dev-creations/baoan.io/compare/v0.12.0...v0.13.0) (2026-12-22)
+
+
+### Features
+
+* **sso:** add enterprise SSO policies, env-lock UI, and claim role mapping ([0384d03](https://github.com/dev-creations/baoan.io/commit/0384d03cd1474f3331b41fb63845de688afd4664))
+* **sso:** add native Microsoft Entra ID (Azure AD) OIDC v2.0 provider ([b571d6a](https://github.com/dev-creations/baoan.io/commit/b571d6a486f82e933ac352867bdde77e4c4caf18))
+* **ui:** improve mobile navigation, action grouping, and responsive spacing ([43f3ecd](https://github.com/dev-creations/baoan.io/commit/43f3ecdc558df23a17cbd11b5b4625cf0991945a))
+
 ## [0.12.0](https://github.com/dev-creations/baoan.io/compare/v0.11.0...v0.12.0) (2026-12-22)
 
 
