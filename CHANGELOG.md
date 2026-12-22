@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/dev-creations/baoan.io/compare/v0.10.0...v0.11.0) (2026-12-22)
+
+
+### Features
+
+* **vault,sync,ui:** add build/runtime secret scopes and unsaved drawer guard ([c654a84](https://github.com/dev-creations/baoan.io/commit/c654a849b3d7d1af6cd3191eb43e6225d172fc35))
+
 ## [0.10.0](https://github.com/dev-creations/baoan.io/compare/v0.9.1...v0.10.0) (2026-12-22)
 
 
