@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.15.0](https://github.com/dev-creations/baoan.io/compare/v0.14.0...v0.15.0) (2026-12-22)
+
+
+### Features
+
+* **security:** enforce RBAC and MCP zero-secret-read via PostgreSQL RLS ([6f7a6d2](https://github.com/dev-creations/baoan.io/commit/6f7a6d2dbe08f7f5928e740f3ddc9fcc754fc999))
+
+
+### Bug Fixes
+
+* **security:** harden RLS role escalation checks and managed Postgres compatibility ([b5131b5](https://github.com/dev-creations/baoan.io/commit/b5131b5ced34b87180a92da4e356e75cbb124ad7))
+
 ## [0.14.0](https://github.com/dev-creations/baoan.io/compare/v0.13.0...v0.14.0) (2026-12-22)
 
 
