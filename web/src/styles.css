@@ -515,8 +515,9 @@ button {
   width: 26px;
   height: 26px;
   border-radius: 7px;
-  background: var(--text-primary);
-  color: var(--bg-app);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-default);
+  color: var(--text-primary);
   display: grid;
   place-items: center;
   flex-shrink: 0;

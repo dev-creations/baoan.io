@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
-import { Lock, Shield } from 'lucide-react'
+import { Lock } from 'lucide-react'
 import { api, PublicInviteInfo, PublicSSOProvider } from '../api'
+import { BaoanLogo } from '../components/BaoanLogo'
 import { ProviderIcon } from '../components/ProviderIcon'
 import { parseLocation } from '../router'
 import { formatRole } from '../utils/format'
@@ -180,7 +181,7 @@ export function AuthScreen({
 
   const brandHeader = (
     <div className="brand" style={{ padding: 0, marginBottom: 8 }}>
-      <div className="brand-icon"><Shield size={15} /></div>
+      <div className="brand-icon"><BaoanLogo size={18} /></div>
       <span>Baoan</span>
     </div>
   )
