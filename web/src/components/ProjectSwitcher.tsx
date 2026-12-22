@@ -63,7 +63,7 @@ export function ProjectSwitcher({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
-  // Focus search input when opening & close on outside click
+  // Focus search input when opening & close on outside click or Escape
   useEffect(() => {
     if (!open) return
     const timer = window.setTimeout(() => inputRef.current?.focus(), 0)
@@ -72,10 +72,18 @@ export function ProjectSwitcher({
         setOpen(false)
       }
     }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        setOpen(false)
+      }
+    }
     document.addEventListener('mousedown', onMouseDown)
+    window.addEventListener('keydown', onKeyDown)
     return () => {
       window.clearTimeout(timer)
       document.removeEventListener('mousedown', onMouseDown)
+      window.removeEventListener('keydown', onKeyDown)
     }
   }, [open])
 
@@ -215,7 +223,9 @@ export function ProjectSwitcher({
       </button>
 
       {open && (
-        <div className="switcher-popover" data-testid="project-switcher-panel" role="listbox" aria-label="Switch project">
+        <>
+          <div className="switcher-backdrop" aria-hidden="true" onClick={() => setOpen(false)} />
+          <div className="switcher-popover" data-testid="project-switcher-panel" role="listbox" aria-label="Switch project">
           <div className="switcher-search-bar">
             <Search size={14} className="switcher-search-icon" />
             <input
@@ -295,6 +305,7 @@ export function ProjectSwitcher({
             </button>
           </div>
         </div>
+        </>
       )}
     </div>
   )

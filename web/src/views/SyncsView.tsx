@@ -556,9 +556,11 @@ export function SyncsView({ project, isOrgAdmin = false, onRefreshOverview }: Pr
           <p className="page-desc">Automatically deliver environment secrets to external platforms and files.</p>
         </div>
         {canAdmin && (
-          <button data-testid="syncs-add-btn" className="btn btn-primary" onClick={openWizard}>
-            <Plus size={14} /> Add sync
-          </button>
+          <div className="page-actions">
+            <button data-testid="syncs-add-btn" className="btn btn-primary page-action-primary" onClick={openWizard}>
+              <Plus size={14} /> Add sync
+            </button>
+          </div>
         )}
       </div>
 

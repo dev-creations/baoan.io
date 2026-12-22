@@ -98,7 +98,7 @@ export function ProjectAuditView({ project }: Props) {
 
   return (
     <div>
-      <div className="page-head">
+      <div className="page-head page-head-inline-mobile">
         <div>
           <h1 className="page-title" data-testid="audit-heading">Audit</h1>
           <p className="page-desc">Inspect secret access and configuration events recorded for {project.name}.</p>
@@ -111,13 +111,12 @@ export function ProjectAuditView({ project }: Props) {
       {error && <div className="alert err">{error}</div>}
 
       <div className="toolbar">
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap', flex: 1 }}>
-          <div className="search-wrap" style={{ width: 260 }}>
+        <div className="audit-filters">
+          <div className="search-wrap audit-search">
             <Search size={14} className="search-icon" />
             <input
               data-testid="audit-search-input"
-              className="input"
-              style={{ paddingLeft: 32, height: 34 }}
+              className="input search-input"
               placeholder="Search actor, secret, or event…"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
@@ -126,9 +125,8 @@ export function ProjectAuditView({ project }: Props) {
 
           <select
             data-testid="audit-action-filter"
-            className="select-clean"
+            className="select-clean audit-select audit-select-wide"
             aria-label="Filter by action"
-            style={{ width: 'auto', minWidth: 175, height: 34 }}
             value={actionFilter}
             onChange={(e) => {
               setActionFilter(e.target.value)
@@ -142,9 +140,8 @@ export function ProjectAuditView({ project }: Props) {
 
           <select
             data-testid="audit-env-filter"
-            className="select-clean"
+            className="select-clean audit-select"
             aria-label="Filter by environment"
-            style={{ width: 'auto', minWidth: 155, height: 34 }}
             value={envFilter}
             onChange={(e) => {
               setEnvFilter(e.target.value)
@@ -159,9 +156,8 @@ export function ProjectAuditView({ project }: Props) {
 
           <select
             data-testid="audit-actor-filter"
-            className="select-clean"
+            className="select-clean audit-select"
             aria-label="Filter by actor type"
-            style={{ width: 'auto', minWidth: 140, height: 34 }}
             value={actorFilter}
             onChange={(e) => {
               setActorFilter(e.target.value)
@@ -175,7 +171,7 @@ export function ProjectAuditView({ project }: Props) {
           </select>
 
           {hasFilters && (
-            <button data-testid="audit-clear-filters-btn" className="btn btn-ghost btn-sm" onClick={clearFilters}>
+            <button data-testid="audit-clear-filters-btn" className="btn btn-ghost btn-sm audit-clear-btn" onClick={clearFilters}>
               <X size={13} /> Clear
             </button>
           )}
@@ -245,7 +241,7 @@ export function ProjectAuditView({ project }: Props) {
           <span className="hint" style={{ fontSize: 12.5 }}>
             {total === 0 ? '0 events' : `Showing ${startItem}–${endItem} of ${total}`}
           </span>
-          <div className="row" style={{ gap: 8 }}>
+          <div className="audit-pagination">
             <select
               data-testid="audit-page-size"
               className="select-clean"
@@ -261,25 +257,27 @@ export function ProjectAuditView({ project }: Props) {
               <option value={50}>50 / page</option>
               <option value={100}>100 / page</option>
             </select>
-            <button
-              data-testid="audit-prev-page"
-              className="btn btn-sm"
-              disabled={page <= 1 || loading}
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-            >
-              <ChevronLeft size={13} /> Prev
-            </button>
-            <span className="hint mono" style={{ fontSize: 12, minWidth: 64, textAlign: 'center' }}>
-              {page} / {totalPages}
-            </span>
-            <button
-              data-testid="audit-next-page"
-              className="btn btn-sm"
-              disabled={page >= totalPages || loading}
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-            >
-              Next <ChevronRight size={13} />
-            </button>
+            <div className="audit-page-nav">
+              <button
+                data-testid="audit-prev-page"
+                className="btn btn-sm"
+                disabled={page <= 1 || loading}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                <ChevronLeft size={13} /> Prev
+              </button>
+              <span className="hint mono" style={{ fontSize: 12, minWidth: 48, textAlign: 'center' }}>
+                {page} / {totalPages}
+              </span>
+              <button
+                data-testid="audit-next-page"
+                className="btn btn-sm"
+                disabled={page >= totalPages || loading}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                Next <ChevronRight size={13} />
+              </button>
+            </div>
           </div>
         </div>
       </div>

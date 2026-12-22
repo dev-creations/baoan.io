@@ -114,14 +114,18 @@ export function ProjectAccessView({ project, isOrgAdmin, isOrgOwner }: Props) {
           <p className="page-desc">Manage project members, roles, and scoped service tokens for {project.name}.</p>
         </div>
         {isAdmin && tab === 'members' && (
-          <button data-testid="access-add-member-btn" className="btn btn-primary" onClick={() => { setMemberErr(''); setShowAddMember(true) }}>
-            <UserPlus size={14} /> Add member
-          </button>
+          <div className="page-actions">
+            <button data-testid="access-add-member-btn" className="btn btn-primary page-action-primary" onClick={() => { setMemberErr(''); setShowAddMember(true) }}>
+              <UserPlus size={14} /> Add member
+            </button>
+          </div>
         )}
         {isAdmin && tab === 'tokens' && (
-          <button data-testid="access-new-token-btn" className="btn btn-primary" onClick={() => { setTokenErr(''); setShowCreateToken(true) }}>
-            <Plus size={14} /> New service token
-          </button>
+          <div className="page-actions">
+            <button data-testid="access-new-token-btn" className="btn btn-primary page-action-primary" onClick={() => { setTokenErr(''); setShowCreateToken(true) }}>
+              <Plus size={14} /> New service token
+            </button>
+          </div>
         )}
       </div>
 

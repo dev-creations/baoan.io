@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Check, CheckCircle2, Copy, EyeOff, Lock, Pencil, Plus, Radar, RefreshCw, SearchCode, Trash2, X } from 'lucide-react'
 import { api, Project, RadarFinding, RadarRule, RadarSource } from '../api'
 import { hasProjectRole } from '../utils/format'
+import { ActionMenu } from '../components/ActionMenu'
 
 interface Props {
   project: Project
@@ -221,13 +222,33 @@ export function RadarView({ project, onRefreshOverview }: Props) {
           <p className="page-desc">Monitor public or private repositories and code snippets for exposed credentials.</p>
         </div>
         {canAdmin && (
-          <div className="row">
-            <button className="btn" onClick={() => { setRuleErr(''); setShowRule(true) }}>
+          <div className="page-actions">
+            <button className="btn desktop-only-action" onClick={() => { setRuleErr(''); setShowRule(true) }}>
               <Plus size={14} /> Custom rule
             </button>
-            <button className="btn btn-primary" onClick={openConnectSource}>
+            <button className="btn btn-primary page-action-primary" onClick={openConnectSource}>
               <Plus size={14} /> Connect repository
             </button>
+            <ActionMenu
+              className="mobile-only-action"
+              ariaLabel="More secret scanning actions"
+              groups={[
+                {
+                  label: 'Detection',
+                  items: [
+                    {
+                      id: 'custom-rule',
+                      label: 'New custom rule',
+                      icon: <Plus size={14} />,
+                      onClick: () => {
+                        setRuleErr('')
+                        setShowRule(true)
+                      },
+                    },
+                  ],
+                },
+              ]}
+            />
           </div>
         )}
       </div>
