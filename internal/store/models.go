@@ -52,6 +52,7 @@ type Project struct {
 	SecretCount  int           `json:"secret_count,omitempty"`
 	SyncCount    int           `json:"sync_count,omitempty"`
 	FindingCount int           `json:"open_finding_count,omitempty"`
+	IsFavorite   bool          `json:"is_favorite"`
 }
 
 type UserIdentity struct {
@@ -171,6 +172,23 @@ type ServiceToken struct {
 	CreatedAt        time.Time  `json:"created_at"`
 }
 
+type MCPToken struct {
+	ID            string     `json:"id"`
+	UserID        string     `json:"user_id"`
+	Name          string     `json:"name"`
+	TokenPrefix   string     `json:"token_prefix"`
+	Scopes        []string   `json:"scopes"`
+	ProjectIDs    []string   `json:"project_ids"`
+	AllowedHosts  []string   `json:"allowed_hosts"`
+	TTLDays       int        `json:"ttl_days"`
+	SlidingWindow bool       `json:"sliding_window"`
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
+	MaxExpiresAt  *time.Time `json:"max_expires_at,omitempty"`
+	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
+	LastUsedAt    *time.Time `json:"last_used_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+}
+
 type AuditLog struct {
 	ID           string         `json:"id"`
 	ActorType    string         `json:"actor_type"`
@@ -270,14 +288,18 @@ type AgentBundle struct {
 }
 
 type AgentSession struct {
-	ID          string     `json:"id"`
-	BundleID    string     `json:"bundle_id"`
-	BundleName  string     `json:"bundle_name,omitempty"`
-	Label       string     `json:"label"`
-	TokenPrefix string     `json:"token_prefix"`
-	ExpiresAt   time.Time  `json:"expires_at"`
-	RevokedAt   *time.Time `json:"revoked_at,omitempty"`
-	CreatedAt   time.Time  `json:"created_at"`
+	ID            string     `json:"id"`
+	BundleID      string     `json:"bundle_id"`
+	BundleName    string     `json:"bundle_name,omitempty"`
+	Label         string     `json:"label"`
+	TokenPrefix   string     `json:"token_prefix"`
+	TTLMinutes    int        `json:"ttl_minutes"`
+	SlidingWindow bool       `json:"sliding_window"`
+	ExpiresAt     time.Time  `json:"expires_at"`
+	MaxExpiresAt  *time.Time `json:"max_expires_at,omitempty"`
+	LastUsedAt    *time.Time `json:"last_used_at,omitempty"`
+	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
 }
 
 type AgentAuditEvent struct {

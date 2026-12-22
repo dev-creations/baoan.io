@@ -134,20 +134,30 @@ func (s *Server) handleCreateAgentSession(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var req struct {
-		BundleID   string `json:"bundle_id"`
-		Label      string `json:"label"`
-		TTLMinutes int    `json:"ttl_minutes"`
+		BundleID      string `json:"bundle_id"`
+		Label         string `json:"label"`
+		TTLMinutes    int    `json:"ttl_minutes"`
+		MaxTTLMinutes int    `json:"max_ttl_minutes"`
+		SlidingWindow *bool  `json:"sliding_window"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
-	sess, plain, err := s.agentVault.CreateSession(r.Context(), proj.ID, req.BundleID, req.Label, req.TTLMinutes, p.UserID)
+	sliding := true
+	if req.SlidingWindow != nil {
+		sliding = *req.SlidingWindow
+	}
+	sess, plain, err := s.agentVault.CreateSessionWithOptions(r.Context(), proj.ID, req.BundleID, req.Label, req.TTLMinutes, req.MaxTTLMinutes, sliding, p.UserID)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "agent.session.create", "agent_session", sess.ID, &proj.ID, map[string]any{"label": sess.Label, "bundle_id": sess.BundleID}, p.IPAddress)
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "agent.session.create", "agent_session", sess.ID, &proj.ID, map[string]any{
+		"label":          sess.Label,
+		"bundle_id":      sess.BundleID,
+		"sliding_window": sess.SlidingWindow,
+	}, p.IPAddress)
 	writeJSON(w, http.StatusCreated, map[string]any{
 		"session":       sess,
 		"session_token": plain,

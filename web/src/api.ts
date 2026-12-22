@@ -37,6 +37,7 @@ export interface Project {
   secret_count: number
   sync_count: number
   open_finding_count: number
+  is_favorite?: boolean
   created_at: string
 }
 
@@ -281,7 +282,11 @@ export interface AgentSession {
   bundle_name: string
   label: string
   token_prefix: string
+  ttl_minutes?: number
+  sliding_window?: boolean
   expires_at: string
+  max_expires_at?: string
+  last_used_at?: string
   revoked_at?: string
   created_at: string
 }
@@ -345,6 +350,23 @@ export interface ServiceToken {
   scopes: string[]
   environment_slugs: string[]
   expires_at?: string
+  revoked_at?: string
+  last_used_at?: string
+  created_at: string
+}
+
+export interface MCPToken {
+  id: string
+  user_id: string
+  name: string
+  token_prefix: string
+  scopes: string[]
+  project_ids: string[]
+  allowed_hosts: string[]
+  ttl_days?: number
+  sliding_window?: boolean
+  expires_at?: string
+  max_expires_at?: string
   revoked_at?: string
   last_used_at?: string
   created_at: string
@@ -462,6 +484,22 @@ export const api = {
       method: 'DELETE',
     }),
   revokeOtherSessions: () => req<{ revoked_count: number }>('/api/v1/auth/sessions', { method: 'DELETE' }),
+  listMCPTokens: () => req<MCPToken[]>('/api/v1/auth/mcp-tokens'),
+  createMCPToken: (body: {
+    name: string
+    scopes: string[]
+    project_ids?: string[]
+    allowed_hosts?: string[]
+    ttl_days: number
+    sliding_window?: boolean
+    max_ttl_days?: number
+  }) =>
+    req<{ token_meta: MCPToken; plaintext_token: string }>('/api/v1/auth/mcp-tokens', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  revokeMCPToken: (tokenId: string) =>
+    req<{ revoked: boolean }>(`/api/v1/auth/mcp-tokens/${encodeURIComponent(tokenId)}`, { method: 'DELETE' }),
   listSSOProviders: () => req<SSOProviderConfig[]>('/api/v1/sso/providers'),
   upsertSSOProvider: (
     provider: string,
@@ -528,6 +566,10 @@ export const api = {
   updateProject: (id: string, body: { name: string; description?: string }) =>
     req<Project>(`/api/v1/projects/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
   deleteProject: (id: string) => req(`/api/v1/projects/${id}`, { method: 'DELETE' }),
+  setProjectFavorite: (id: string, favorite: boolean) =>
+    req<{ project_id: string; is_favorite: boolean }>(`/api/v1/projects/${id}/favorite`, {
+      method: favorite ? 'PUT' : 'DELETE',
+    }),
   createEnvironment: (projectId: string, body: { name: string; slug?: string; coolify_targets?: CoolifyEnvTarget[] }) =>
     req<Environment>(`/api/v1/projects/${projectId}/environments`, { method: 'POST', body: JSON.stringify(body) }),
   updateEnvironment: (projectId: string, envId: string, body: { name?: string; coolify_targets?: CoolifyEnvTarget[] }) =>
@@ -597,7 +639,10 @@ export const api = {
   deleteAgentBundle: (projectId: string, bundleId: string) =>
     req(`/api/v1/projects/${projectId}/agent/bundles/${bundleId}`, { method: 'DELETE' }),
   listAgentSessions: (projectId: string) => req<AgentSession[]>(`/api/v1/projects/${projectId}/agent/sessions`),
-  createAgentSession: (projectId: string, body: { bundle_id: string; label: string; ttl_minutes: number }) =>
+  createAgentSession: (
+    projectId: string,
+    body: { bundle_id: string; label: string; ttl_minutes: number; sliding_window?: boolean; max_ttl_minutes?: number },
+  ) =>
     req<{ session: AgentSession; session_token: string; proxy_url: string }>(`/api/v1/projects/${projectId}/agent/sessions`, { method: 'POST', body: JSON.stringify(body) }),
   revokeAgentSession: (projectId: string, sessionId: string) =>
     req(`/api/v1/projects/${projectId}/agent/sessions/${sessionId}`, { method: 'DELETE' }),

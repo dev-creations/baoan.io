@@ -229,38 +229,54 @@ func (s *Service) CreateProject(ctx context.Context, name, slug, description, cr
 }
 
 func (s *Service) ListProjects(ctx context.Context, userID, globalRole string) ([]store.Project, error) {
+	cleanUserID := strings.TrimSpace(userID)
 	var (
 		roleExpr string
+		favExpr  string
 		joinSQL  string
 		args     []any
 	)
+	if cleanUserID != "" {
+		favExpr = "(upf.project_id IS NOT NULL)"
+		args = []any{cleanUserID}
+	} else {
+		favExpr = "FALSE"
+	}
+
 	switch strings.ToLower(strings.TrimSpace(globalRole)) {
 	case "owner":
 		roleExpr = "'owner'"
+		if cleanUserID != "" {
+			joinSQL = "LEFT JOIN user_project_favorites upf ON upf.project_id = p.id AND upf.user_id = $1"
+		}
 	case "admin":
-		if strings.TrimSpace(userID) == "" {
+		if cleanUserID == "" {
 			roleExpr = "'admin'"
 		} else {
 			roleExpr = "CASE WHEN pm.role = 'owner' THEN 'owner' ELSE 'admin' END"
-			joinSQL = "LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = $1"
-			args = []any{userID}
+			joinSQL = `
+				LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = $1
+				LEFT JOIN user_project_favorites upf ON upf.project_id = p.id AND upf.user_id = $1
+			`
 		}
 	default:
-		if strings.TrimSpace(userID) == "" {
+		if cleanUserID == "" {
 			return []store.Project{}, nil
 		}
 		roleExpr = "pm.role"
-		joinSQL = "JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = $1"
-		args = []any{userID}
+		joinSQL = `
+			JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = $1
+			LEFT JOIN user_project_favorites upf ON upf.project_id = p.id AND upf.user_id = $1
+		`
 	}
 
 	query := fmt.Sprintf(`
 		SELECT p.id, p.slug, p.name, p.description, p.key_version, %s AS project_role, p.created_at, p.updated_at,
-		       %s
+		       %s, %s AS is_favorite
 		FROM projects p
 		%s
 		ORDER BY p.created_at ASC
-	`, roleExpr, projectStatsColumns, joinSQL)
+	`, roleExpr, projectStatsColumns, favExpr, joinSQL)
 
 	rows, err := s.store.Pool.Query(ctx, query, args...)
 	if err != nil {
@@ -269,19 +285,78 @@ func (s *Service) ListProjects(ctx context.Context, userID, globalRole string) (
 	defer rows.Close()
 
 	projects := []store.Project{}
+	projectIDs := []string{}
 	for rows.Next() {
 		var p store.Project
-		if err := rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Description, &p.KeyVersion, &p.ProjectRole, &p.CreatedAt, &p.UpdatedAt, &p.SecretCount, &p.SyncCount, &p.FindingCount); err != nil {
+		if err := rows.Scan(&p.ID, &p.Slug, &p.Name, &p.Description, &p.KeyVersion, &p.ProjectRole, &p.CreatedAt, &p.UpdatedAt, &p.SecretCount, &p.SyncCount, &p.FindingCount, &p.IsFavorite); err != nil {
 			return nil, err
 		}
-		envs, err := s.ListEnvironments(ctx, p.ID)
+		p.Environments = []store.Environment{}
+		projects = append(projects, p)
+		projectIDs = append(projectIDs, p.ID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+
+	if len(projectIDs) > 0 {
+		envsByProj, err := s.listEnvironmentsByProjects(ctx, projectIDs)
 		if err != nil {
 			return nil, err
 		}
-		p.Environments = envs
-		projects = append(projects, p)
+		for i := range projects {
+			if envs, ok := envsByProj[projects[i].ID]; ok {
+				projects[i].Environments = envs
+			}
+		}
 	}
 	return projects, nil
+}
+
+func (s *Service) listEnvironmentsByProjects(ctx context.Context, projectIDs []string) (map[string][]store.Environment, error) {
+	rows, err := s.store.Pool.Query(ctx, `
+		SELECT id, project_id, slug, name, position, COALESCE(coolify_targets, '[]'::jsonb), created_at
+		FROM environments
+		WHERE project_id = ANY($1::uuid[])
+		ORDER BY project_id ASC, position ASC, created_at ASC
+	`, projectIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string][]store.Environment, len(projectIDs))
+	for rows.Next() {
+		var e store.Environment
+		var rawTargets []byte
+		if err := rows.Scan(&e.ID, &e.ProjectID, &e.Slug, &e.Name, &e.Position, &rawTargets, &e.CreatedAt); err != nil {
+			return nil, err
+		}
+		e.CoolifyTargets = unmarshalCoolifyTargets(rawTargets)
+		out[e.ProjectID] = append(out[e.ProjectID], e)
+	}
+	return out, rows.Err()
+}
+
+// SetProjectFavorite pins or unpins a project for a specific user.
+func (s *Service) SetProjectFavorite(ctx context.Context, userID, projectID string, favorite bool) error {
+	if strings.TrimSpace(userID) == "" || strings.TrimSpace(projectID) == "" {
+		return errors.New("user_id and project_id are required")
+	}
+	if favorite {
+		_, err := s.store.Pool.Exec(ctx, `
+			INSERT INTO user_project_favorites(user_id, project_id)
+			VALUES($1, $2)
+			ON CONFLICT (user_id, project_id) DO NOTHING
+		`, userID, projectID)
+		return err
+	}
+	_, err := s.store.Pool.Exec(ctx, `
+		DELETE FROM user_project_favorites
+		WHERE user_id = $1 AND project_id = $2
+	`, userID, projectID)
+	return err
 }
 
 // ListProjectsForToken returns strictly the single project bound to a service token.

@@ -14,6 +14,7 @@ import (
 	"github.com/dev-creations/baoan.io/internal/auth"
 	"github.com/dev-creations/baoan.io/internal/config"
 	"github.com/dev-creations/baoan.io/internal/mailer"
+	"github.com/dev-creations/baoan.io/internal/mcp"
 	"github.com/dev-creations/baoan.io/internal/radar"
 	"github.com/dev-creations/baoan.io/internal/store"
 	bsync "github.com/dev-creations/baoan.io/internal/sync"
@@ -30,6 +31,7 @@ type Server struct {
 	agentVault      *agentvault.Service
 	radar           *radar.Service
 	mailer          *mailer.Service
+	mcpServer       *mcp.Server
 	authRateLimiter *ipRateLimiter
 	mux             *http.ServeMux
 }
@@ -37,6 +39,9 @@ type Server struct {
 // SetMailer attaches the optional outbound SMTP & email alerting service.
 func (s *Server) SetMailer(m *mailer.Service) {
 	s.mailer = m
+	if s.mcpServer != nil {
+		s.mcpServer.SetMailer(m)
+	}
 }
 
 func NewServer(
@@ -56,6 +61,7 @@ func NewServer(
 		sync:            sy,
 		agentVault:      av,
 		radar:           rd,
+		mcpServer:       mcp.NewServer(cfg, st, au, va, sy, av, rd),
 		authRateLimiter: newIPRateLimiter(25, 5*time.Minute, cfg.TrustedProxies...),
 		mux:             http.NewServeMux(),
 	}
@@ -105,6 +111,9 @@ func (s *Server) routes() {
 	authed.HandleFunc("GET /api/v1/auth/sessions", s.handleListSessions)
 	authed.HandleFunc("DELETE /api/v1/auth/sessions", s.handleRevokeOtherSessions)
 	authed.HandleFunc("DELETE /api/v1/auth/sessions/{sessionId}", s.handleRevokeSession)
+	authed.HandleFunc("GET /api/v1/auth/mcp-tokens", s.handleListMCPTokens)
+	authed.HandleFunc("POST /api/v1/auth/mcp-tokens", s.handleCreateMCPToken)
+	authed.HandleFunc("DELETE /api/v1/auth/mcp-tokens/{tokenId}", s.handleRevokeMCPToken)
 	authed.HandleFunc("GET /api/v1/auth/sso/{provider}/link", s.handleSSOLink)
 	authed.HandleFunc("DELETE /api/v1/auth/identities/{provider}", s.handleUnlinkSSOIdentity)
 	authed.HandleFunc("GET /api/v1/sso/providers", s.handleListSSOProviders)
@@ -134,6 +143,8 @@ func (s *Server) routes() {
 	authed.HandleFunc("GET /api/v1/projects/{projectId}", s.handleGetProject)
 	authed.HandleFunc("PATCH /api/v1/projects/{projectId}", s.handleUpdateProject)
 	authed.HandleFunc("DELETE /api/v1/projects/{projectId}", s.handleDeleteProject)
+	authed.HandleFunc("PUT /api/v1/projects/{projectId}/favorite", s.handleFavoriteProject)
+	authed.HandleFunc("DELETE /api/v1/projects/{projectId}/favorite", s.handleUnfavoriteProject)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/environments", s.handleCreateEnvironment)
 	authed.HandleFunc("PATCH /api/v1/projects/{projectId}/environments/{envId}", s.handleUpdateEnvironment)
 	authed.HandleFunc("DELETE /api/v1/projects/{projectId}/environments/{envId}", s.handleDeleteEnvironment)
@@ -202,6 +213,10 @@ func (s *Server) routes() {
 
 	s.mux.Handle("/api/v1/", s.auth.Middleware(authed))
 
+	// Zero-Secret-Read Streamable HTTP MCP Endpoint (authenticates via Bearer bn_mcp_...)
+	s.mux.HandleFunc("POST /mcp", s.mcpServer.ServeHTTP)
+	s.mux.HandleFunc("OPTIONS /mcp", s.mcpServer.ServeHTTP)
+
 	// Embedded Web UI
 	s.mux.Handle("/", webui.Handler())
 }
@@ -216,7 +231,7 @@ func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
 		if s.cfg != nil && s.cfg.CookieSecure {
 			w.Header().Set("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") || r.URL.Path == "/mcp" {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("Pragma", "no-cache")
 		}
@@ -535,7 +550,7 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 			conds = append(conds, "action = "+addArg(action))
 		}
 	}
-	if actorType := strings.TrimSpace(qParams.Get("actor_type")); actorType == "user" || actorType == "service_token" {
+	if actorType := strings.TrimSpace(qParams.Get("actor_type")); actorType == "user" || actorType == "service_token" || actorType == "mcp_token" {
 		conds = append(conds, "actor_type = "+addArg(actorType))
 	}
 	if envSlug := strings.TrimSpace(qParams.Get("env")); envSlug != "" {

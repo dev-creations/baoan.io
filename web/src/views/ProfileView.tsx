@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react'
 import { Check, Copy, Key, Link2, LogOut, Monitor, RefreshCw, Settings, ShieldCheck, ShieldOff, Unlink } from 'lucide-react'
-import { api, TOTPSetupResponse, UserProfile, UserSession } from '../api'
+import { api, Project, TOTPSetupResponse, UserProfile, UserSession } from '../api'
 import { ProviderIcon } from '../components/ProviderIcon'
+import { MCPTokensSection } from '../components/MCPTokensSection'
 import { formatRole, summarizeUserAgent } from '../utils/format'
 
 interface Props {
   canManageSSO: boolean
+  projects: Project[]
   initialNotice?: string
   initialError?: string
   onProfileUpdated: (name: string) => void
@@ -22,6 +24,7 @@ const PROVIDER_LABELS: Record<string, string> = {
 
 export function ProfileView({
   canManageSSO,
+  projects,
   initialNotice,
   initialError,
   onProfileUpdated,
@@ -660,6 +663,9 @@ export function ProfileView({
             </div>
           </div>
         </div>
+
+        {/* MCP Access (Zero-Secret-Read) */}
+        <MCPTokensSection projects={projects} />
 
         {/* Password management */}
         <div className="card">

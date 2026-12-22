@@ -1,6 +1,17 @@
-export type Section = 'vault' | 'syncs' | 'agent' | 'radar' | 'access' | 'audit' | 'settings' | 'team' | 'global-settings' | 'profile'
+export type Section =
+  | 'projects'
+  | 'vault'
+  | 'syncs'
+  | 'agent'
+  | 'radar'
+  | 'access'
+  | 'audit'
+  | 'settings'
+  | 'team'
+  | 'global-settings'
+  | 'profile'
 
-const SECTION_TO_SEGMENT: Record<Exclude<Section, 'team' | 'global-settings' | 'profile'>, string> = {
+const SECTION_TO_SEGMENT: Record<Exclude<Section, 'projects' | 'team' | 'global-settings' | 'profile'>, string> = {
   vault: 'secrets',
   syncs: 'syncs',
   agent: 'agent-vault',
@@ -25,6 +36,7 @@ const SEGMENT_TO_SECTION: Record<string, Section> = {
 }
 
 export const SECTION_TITLES: Record<Section, string> = {
+  projects: 'Projects',
   vault: 'Secrets',
   syncs: 'Syncs',
   agent: 'Agent Vault',
@@ -52,6 +64,7 @@ export interface ParsedRoute {
  * Parses a Baoan SPA URL pathname into its active section, project slug, or public auth token.
  *
  * @case root_route: ("/") => {"projectSlug":null,"section":"vault"}
+ * @case projects_index_route: ("/projects") => {"projectSlug":null,"section":"projects"}
  * @case team_connections_route: ("/team/connections") => {"projectSlug":null,"section":"team","teamTab":"connections"}
  * @case team_email_route: ("/team/email") => {"projectSlug":null,"section":"team","teamTab":"email"}
  * @case team_sso_route: ("/team/sso") => {"projectSlug":null,"section":"team","teamTab":"sso"}
@@ -103,7 +116,10 @@ export function parseLocation(pathname: string): ParsedRoute {
   if (parts[0] === 'profile') {
     return { projectSlug: null, section: 'profile' }
   }
-  if (parts[0] === 'projects' && parts[1]) {
+  if (parts[0] === 'projects') {
+    if (!parts[1]) {
+      return { projectSlug: null, section: 'projects' }
+    }
     let slug = parts[1]
     try {
       slug = decodeURIComponent(parts[1])
@@ -119,6 +135,7 @@ export function parseLocation(pathname: string): ParsedRoute {
 /**
  * Builds the canonical permalink path for a Baoan workspace section and optional project slug.
  *
+ * @case build_projects_index: ("projects") => "/projects"
  * @case build_team: ("team") => "/team"
  * @case build_global_settings: ("global-settings") => "/settings"
  * @case build_profile: ("profile") => "/profile"
@@ -129,6 +146,9 @@ export function parseLocation(pathname: string): ParsedRoute {
  * @case build_no_project: ("vault", null) => "/"
  */
 export function buildPath(section: Section, projectSlug?: string | null): string {
+  if (section === 'projects') {
+    return '/projects'
+  }
   if (section === 'team') {
     return '/team'
   }
