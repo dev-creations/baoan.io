@@ -9,6 +9,8 @@ interface Props {
   needsSetup: boolean
   smtpEnabled: boolean
   localRegistrationDisabled?: boolean
+  ssoEnforced?: boolean
+  ssoEnforcedAllowOwner?: boolean
   ssoProviders: PublicSSOProvider[]
   initialError?: string
   onAuthenticated: () => Promise<void>
@@ -18,6 +20,8 @@ export function AuthScreen({
   needsSetup,
   smtpEnabled,
   localRegistrationDisabled = false,
+  ssoEnforced = false,
+  ssoEnforcedAllowOwner = true,
   ssoProviders,
   initialError = '',
   onAuthenticated,
@@ -29,6 +33,7 @@ export function AuthScreen({
   const [authError, setAuthError] = useState(initialError)
   const [authNotice, setAuthNotice] = useState('')
   const [authBusy, setAuthBusy] = useState(false)
+  const [showOwnerBreakGlass, setShowOwnerBreakGlass] = useState(false)
 
   // 2FA login step
   const [mfaChallenge, setMfaChallenge] = useState('')
@@ -431,6 +436,8 @@ export function AuthScreen({
   }
 
   const hideLocalSetupForm = needsSetup && localRegistrationDisabled && !mfaChallenge
+  const hidePasswordLoginForSSO = !needsSetup && !mfaChallenge && ssoEnforced && (!ssoEnforcedAllowOwner || !showOwnerBreakGlass)
+  const showPasswordForm = !hideLocalSetupForm && !hidePasswordLoginForSSO
 
   return (
     <div className="auth-page">
@@ -451,20 +458,60 @@ export function AuthScreen({
                   : ssoProviders.length > 0
                     ? 'Set up your organization’s first owner account with email & password or via SSO.'
                     : 'Set up your organization’s first owner account.'
-                : 'Enter your credentials to access your workspace.'}
+                : ssoEnforced
+                  ? 'Single sign-on is required by your organization.'
+                  : 'Enter your credentials to access your workspace.'}
           </p>
         </div>
 
         {authNotice && <div className="alert ok">{authNotice}</div>}
         {authError && <div className="alert err">{authError}</div>}
 
-        {hideLocalSetupForm ? (
-          ssoProviders.length === 0 && (
-            <div className="alert err" data-testid="local-reg-disabled-alert" style={{ marginBottom: 0 }}>
-              Local registration without SSO is disabled (<code>BAOAN_DISABLE_LOCAL_REGISTRATION=true</code>), and no SSO provider is configured yet. Configure Google, Microsoft Entra ID, GitHub, GitLab, or OIDC via environment variables to create the initial owner account.
-            </div>
-          )
-        ) : (
+        {hideLocalSetupForm && ssoProviders.length === 0 && (
+          <div className="alert err" data-testid="local-reg-disabled-alert" style={{ marginBottom: 0 }}>
+            Local registration without SSO is disabled, and no SSO provider is configured yet. Configure Google, Microsoft Entra ID, GitHub, GitLab, or OIDC via environment variables to create the initial owner account.
+          </div>
+        )}
+
+        {!needsSetup && !mfaChallenge && ssoEnforced && ssoProviders.length === 0 && !showOwnerBreakGlass && (
+          <div className="alert err" data-testid="sso-enforced-no-providers-alert" style={{ marginBottom: 12 }}>
+            SSO sign-in is enforced on this workspace, but no SSO provider is currently enabled.
+          </div>
+        )}
+
+        {!needsSetup && !mfaChallenge && ssoEnforced && ssoProviders.length > 0 && (
+          <div className="sso-auth-stack" style={{ marginBottom: ssoEnforcedAllowOwner ? 14 : 0 }}>
+            {ssoProviders.map((prov) => (
+              <a
+                key={prov.id}
+                data-testid={`sso-login-${prov.id}`}
+                className="btn btn-primary sso-login-btn"
+                href={`/api/v1/auth/sso/${encodeURIComponent(prov.id)}/login`}
+              >
+                <ProviderIcon provider={prov.id} size={15} />
+                <span>Continue with {prov.name}</span>
+              </a>
+            ))}
+          </div>
+        )}
+
+        {!needsSetup && !mfaChallenge && ssoEnforced && ssoEnforcedAllowOwner && !showOwnerBreakGlass && (
+          <div style={{ textAlign: 'center', marginTop: 4 }}>
+            <button
+              type="button"
+              className="link-btn"
+              data-testid="owner-breakglass-toggle"
+              onClick={() => {
+                setAuthError('')
+                setShowOwnerBreakGlass(true)
+              }}
+            >
+              Organization owner emergency password sign-in
+            </button>
+          </div>
+        )}
+
+        {showPasswordForm && (
           <form className="form-stack" onSubmit={handleAuthSubmit}>
             {mfaChallenge ? (
               <>
@@ -494,6 +541,9 @@ export function AuthScreen({
               </>
             ) : (
               <>
+                {!needsSetup && ssoEnforced && (
+                  <div className="auth-divider"><span>owner break-glass sign-in</span></div>
+                )}
                 {needsSetup && (
                   <div className="field">
                     <label className="label">Full name</label>
@@ -507,7 +557,7 @@ export function AuthScreen({
                 <div className="field">
                   <div className="row-between">
                     <label className="label">Password</label>
-                    {!needsSetup && (
+                    {!needsSetup && (!ssoEnforced || ssoEnforcedAllowOwner) && (
                       <button
                         type="button"
                         className="link-btn"
@@ -534,7 +584,7 @@ export function AuthScreen({
           </form>
         )}
 
-        {ssoProviders.length > 0 && !mfaChallenge && (
+        {ssoProviders.length > 0 && !mfaChallenge && (needsSetup || !ssoEnforced) && (
           <>
             {!hideLocalSetupForm && <div className="auth-divider"><span>or continue with</span></div>}
             <div className="sso-auth-stack">

@@ -58,6 +58,7 @@ function saveRecentIds(uid: string, ids: string[]) {
 
 const PROVIDER_NAMES: Record<string, string> = {
   google: 'Google',
+  entra: 'Microsoft Entra ID',
   github: 'GitHub',
   gitlab: 'GitLab',
   oidc: 'SSO',
@@ -69,6 +70,8 @@ export default function App() {
   const [authed, setAuthed] = useState(false)
   const [smtpEnabled, setSmtpEnabled] = useState(false)
   const [localRegistrationDisabled, setLocalRegistrationDisabled] = useState(false)
+  const [ssoEnforced, setSsoEnforced] = useState(false)
+  const [ssoEnforcedAllowOwner, setSsoEnforcedAllowOwner] = useState(true)
   const [ssoProviders, setSsoProviders] = useState<PublicSSOProvider[]>([])
   const [authFlashError, setAuthFlashError] = useState('')
   const [userId, setUserId] = useState('')
@@ -126,6 +129,8 @@ export default function App() {
       setAuthed(st.authenticated)
       setSmtpEnabled(!!st.smtp_enabled)
       setLocalRegistrationDisabled(!!st.local_registration_disabled)
+      setSsoEnforced(!!st.sso_enforced)
+      setSsoEnforcedAllowOwner(st.sso_enforced_allow_owner !== false)
       const providers =
         st.sso_providers && st.sso_providers.length > 0
           ? st.sso_providers
@@ -308,6 +313,8 @@ export default function App() {
         needsSetup={needsSetup}
         smtpEnabled={smtpEnabled}
         localRegistrationDisabled={localRegistrationDisabled}
+        ssoEnforced={ssoEnforced}
+        ssoEnforcedAllowOwner={ssoEnforcedAllowOwner}
         ssoProviders={ssoProviders}
         initialError={authFlashError}
         onAuthenticated={async () => {
@@ -587,6 +594,7 @@ export default function App() {
               setProfileNotice('')
               setProfileError('')
               setAuthed(false)
+              await bootstrap()
             }}
           >
             <LogOut size={14} />
@@ -631,10 +639,20 @@ export default function App() {
             />
           ) : section === 'global-settings' && isOrgAdmin ? (
             <GlobalSettingsView
+              isOrgOwner={isOrgOwner}
               onSettingsUpdated={(cfg) => {
                 if (cfg.default_environments?.length) {
                   setDefaultEnvs(cfg.default_environments)
                 }
+              }}
+              onSSOPolicyUpdated={(pol) => {
+                setLocalRegistrationDisabled(pol.disable_local_registration || pol.enforce_sso)
+                setSsoEnforced(pol.enforce_sso)
+                setSsoEnforcedAllowOwner(pol.enforce_sso_allow_owner)
+              }}
+              onOpenSSOProviders={() => {
+                setTeamTab('sso')
+                navigate('team')
               }}
             />
           ) : !activeProject ? (

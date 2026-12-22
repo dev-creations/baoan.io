@@ -33,6 +33,11 @@ func (s *Server) handleLoginTOTP(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, auth.HTTPStatusForError(err, http.StatusUnauthorized), err.Error())
 		return
 	}
+	policy := s.effectiveSSOPolicy(r.Context())
+	if policy.EnforceSSO && (!policy.EnforceSSOAllowOwner || !auth.IsOrgOwner(u.Role)) {
+		writeErr(w, http.StatusForbidden, "password sign-in is disabled by organization SSO policy — sign in with SSO")
+		return
+	}
 	tok, exp, err := s.auth.CreateSessionWithMeta(r.Context(), u.ID, s.auth.ClientIP(r), r.UserAgent())
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
@@ -251,18 +256,20 @@ func (s *Server) handleGetInvitePublic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	providers, _ := s.auth.ListEnabledSSOProviders(r.Context())
+	policy := s.effectiveSSOPolicy(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"email":                       inv.Email,
 		"name":                        inv.Name,
 		"role":                        inv.Role,
 		"expires_at":                  inv.ExpiresAt,
 		"sso_providers":               providers,
-		"local_registration_disabled": s.cfg != nil && s.cfg.DisableLocalRegistration,
+		"local_registration_disabled": policy.DisableLocalRegistration || policy.EnforceSSO,
 	})
 }
 
 func (s *Server) handleAcceptInvite(w http.ResponseWriter, r *http.Request) {
-	if s.cfg != nil && s.cfg.DisableLocalRegistration {
+	policy := s.effectiveSSOPolicy(r.Context())
+	if policy.DisableLocalRegistration || policy.EnforceSSO {
 		writeErr(w, http.StatusForbidden, "local registration without SSO is disabled — accept this invitation with an SSO provider")
 		return
 	}

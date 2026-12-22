@@ -225,6 +225,18 @@ export const baoanSmtpTestGuardContract = "/api/v1/settings/smtp/test";
 export const baoanGlobalSettingsGuardContract = "/api/v1/settings/global";
 
 /**
+ * @http GET /api/v1/settings/sso-policy within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanSSOPolicyGuardContract = "/api/v1/settings/sso-policy";
+
+/**
+ * @http PUT /api/v1/settings/sso-policy within 2s
+ *   unauthenticated_blocked: status 401, body { "enforce_sso": false }, fields { error }
+ */
+export const baoanSSOPolicyUpdateGuardContract = "/api/v1/settings/sso-policy";
+
+/**
  * @http GET /api/v1/overview within 2s
  *   unauthenticated_blocked: status 401, fields { error }
  */
@@ -780,6 +792,7 @@ export const baoanProjectSwitcherAndFavoritesStory = "baoan-project-switcher-fav
  * @step click "nav-global-settings"
  * @step expect visible "global-settings-heading"
  * @step expect text "Default project environments"
+ * @step expect visible "sso-policy-card"
  * @step click "nav-profile"
  * @step expect visible "profile-heading"
  * @step expect text "Two-factor authentication"

@@ -101,6 +101,27 @@ type DefaultEnvironmentSpec struct {
 	Name string `json:"name"`
 }
 
+type SSORoleMapping struct {
+	ClaimValue string `json:"claim_value"`
+	Role       string `json:"role"` // owner | admin | member
+}
+
+type SSOPolicyLocks struct {
+	DisableLocalRegistrationEnv bool `json:"disable_local_registration_env"`
+	EnforceSSOEnv               bool `json:"enforce_sso_env"`
+}
+
+type SSOPolicy struct {
+	DisableLocalRegistration bool             `json:"disable_local_registration"`
+	EnforceSSO               bool             `json:"enforce_sso"`
+	EnforceSSOAllowOwner     bool             `json:"enforce_sso_allow_owner"`
+	AutoProvision            bool             `json:"sso_auto_provision"`
+	AllowedDomains           []string         `json:"sso_allowed_domains"`
+	RoleMappings             []SSORoleMapping `json:"sso_role_mappings"`
+	Locks                    SSOPolicyLocks   `json:"locks"`
+	UpdatedAt                time.Time        `json:"updated_at,omitempty"`
+}
+
 type GlobalSettings struct {
 	DefaultEnvironments []DefaultEnvironmentSpec `json:"default_environments"`
 	UpdatedAt           time.Time                `json:"updated_at,omitempty"`
