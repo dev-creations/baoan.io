@@ -27,6 +27,7 @@ export function ProviderIcon({ provider, size = 16 }: Props) {
         </svg>
       )
     case 'gitlab':
+    case 'gitlab_ci':
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
           <path

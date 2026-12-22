@@ -87,3 +87,158 @@ export function summarizeUserAgent(ua: string): string {
 
   return os ? `${browser} · ${os}` : browser
 }
+
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  'secret.read': 'Secret read',
+  'secret.read.bulk': 'Secrets read (bulk)',
+  'secret.upsert': 'Secret saved',
+  'secret.delete': 'Secret deleted',
+  'secret.rollback': 'Secret rolled back',
+  'secret.versions.read': 'Version history viewed',
+  'secret.import': 'Secrets imported',
+  'secret.export': 'Secrets exported',
+  'secret.copy': 'Secrets copied',
+  'token.create': 'Service token created',
+  'token.revoke': 'Service token revoked',
+  'project.create': 'Project created',
+  'project.update': 'Project updated',
+  'project.delete': 'Project deleted',
+  'project.member.upsert': 'Member updated',
+  'project.member.remove': 'Member removed',
+  'environment.create': 'Environment created',
+  'environment.update': 'Environment renamed',
+  'environment.delete': 'Environment deleted',
+  'sync.connection.create': 'Sync connection created',
+  'sync.connection.update': 'Sync connection updated',
+  'sync.connection.delete': 'Sync connection deleted',
+  'sync.create': 'Sync created',
+  'sync.update': 'Sync updated',
+  'sync.delete': 'Sync deleted',
+  'sync.run': 'Sync ran',
+  'agent.bundle.create': 'Agent policy created',
+  'agent.bundle.update': 'Agent policy updated',
+  'agent.bundle.delete': 'Agent policy deleted',
+  'agent.session.create': 'Agent session created',
+  'agent.session.revoke': 'Agent session revoked',
+  'radar.source.create': 'Repository connected',
+  'radar.source.update': 'Repository updated',
+  'radar.source.delete': 'Repository removed',
+  'radar.source.scan': 'Repository scanned',
+  'radar.rule.create': 'Scan rule created',
+  'radar.rule.delete': 'Scan rule deleted',
+  'radar.finding.update': 'Finding updated',
+  'radar.cli.report': 'CLI scan reported',
+}
+
+/**
+ * Returns a concise human-readable action label for an audit event.
+ *
+ * @case secret_revealed: ("secret.read", {"reason":"reveal"}) => "Secret revealed"
+ * @case secret_copied: ("secret.read", {"reason":"copy"}) => "Secret copied"
+ * @case secret_edit_opened: ("secret.read", {"reason":"edit"}) => "Secret opened to edit"
+ * @case secret_api_read: ("secret.read", {"reason":"api"}) => "Secret read"
+ * @case token_created: ("token.create", {}) => "Service token created"
+ * @case unknown_action_fallback: ("custom.event_fired", {}) => "Custom event fired"
+ */
+export function formatAuditAction(action: string, metadata?: Record<string, unknown> | null): string {
+  if (action === 'secret.read') {
+    const reason = typeof metadata?.reason === 'string' ? metadata.reason.trim().toLowerCase() : ''
+    if (reason === 'reveal') return 'Secret revealed'
+    if (reason === 'copy') return 'Secret copied'
+    if (reason === 'edit') return 'Secret opened to edit'
+    return 'Secret read'
+  }
+  if (AUDIT_ACTION_LABELS[action]) {
+    return AUDIT_ACTION_LABELS[action]
+  }
+  const clean = action.replace(/[._]+/g, ' ').trim()
+  if (!clean) return 'Event'
+  return clean.charAt(0).toUpperCase() + clean.slice(1)
+}
+
+/**
+ * Extracts the environment label for the dedicated Environment column in the Audit table.
+ *
+ * @case direct_env: ({"env":"production"}) => "production"
+ * @case copy_envs: ({"source_env":"development","target_env":"staging"}) => "development → staging"
+ * @case no_env: ({"name":"CI Token"}) => ""
+ */
+export function extractAuditEnv(metadata?: Record<string, unknown> | null): string {
+  const m = metadata || {}
+  const str = (k: string) => (typeof m[k] === 'string' ? (m[k] as string).trim() : '')
+  const env = str('env')
+  if (env) return env
+  const src = str('source_env')
+  const dst = str('target_env')
+  if (src && dst) return `${src} → ${dst}`
+  return ''
+}
+
+/**
+ * Formats an audit log entry's metadata into a concise detail summary.
+ * Environment and read reason are excluded because they have dedicated columns.
+ *
+ * @case secret_read_key_only: ("secret.read", "secret", {"key":"DATABASE_URL","env":"production","reason":"reveal"}) => "DATABASE_URL"
+ * @case secret_read_bulk: ("secret.read.bulk", "environment", {"env":"production","count":12}) => "12 secrets"
+ * @case secret_upsert_v2: ("secret.upsert", "secret", {"key":"API_KEY","env":"staging","version":2}) => "API_KEY · v2"
+ * @case secret_versions_read: ("secret.versions.read", "secret", {"key":"API_KEY","env":"staging","count":3}) => "API_KEY · 3 versions"
+ * @case secret_copy_count: ("secret.copy", "environment", {"source_env":"development","target_env":"staging","copied":4}) => "4 copied"
+ * @case fallback_resource: ("agent.session.revoke", "agent_session", {}) => "agent_session"
+ */
+export function formatAuditDetails(
+  action: string,
+  resourceType: string,
+  metadata?: Record<string, unknown> | null,
+): string {
+  const m = metadata || {}
+  const str = (k: string) => (typeof m[k] === 'string' ? (m[k] as string).trim() : '')
+  const num = (k: string) => (typeof m[k] === 'number' ? (m[k] as number) : null)
+
+  const key = str('key')
+  const count = num('count')
+
+  if (action === 'secret.read' && key) {
+    return key
+  }
+  if (action === 'secret.read.bulk') {
+    return count !== null ? `${count} secret${count === 1 ? '' : 's'}` : 'secrets'
+  }
+  if (action === 'secret.versions.read' && key) {
+    return count !== null ? `${key} · ${count} version${count === 1 ? '' : 's'}` : key
+  }
+  if (action === 'secret.upsert' && key) {
+    const ver = num('version')
+    return ver !== null ? `${key} · v${ver}` : key
+  }
+  if (action === 'secret.delete' && key) {
+    return key
+  }
+  if (action === 'secret.rollback' && key) {
+    const tv = num('target_version')
+    return tv !== null ? `${key} · to v${tv}` : key
+  }
+  if (action === 'secret.export' || action === 'secret.import') {
+    const fmt = str('format')
+    const parts: string[] = []
+    if (count !== null) parts.push(`${count} secret${count === 1 ? '' : 's'}`)
+    if (fmt) parts.push(fmt)
+    if (parts.length > 0) return parts.join(' · ')
+  }
+  if (action === 'secret.copy') {
+    const copied = num('copied')
+    if (copied !== null) return `${copied} copied`
+  }
+  if (str('email') && str('role')) {
+    return `${str('email')} · ${str('role')}`
+  }
+  if (str('name')) {
+    return str('name')
+  }
+  if (str('slug')) {
+    return str('slug')
+  }
+  if (key) {
+    return key
+  }
+  return resourceType
+}

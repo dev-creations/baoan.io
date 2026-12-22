@@ -196,7 +196,7 @@ SSO providers can be configured in two ways:
 
 ### Account Linking & Provisioning
 - Enabled providers automatically appear on the **initial owner setup screen**, the sign-in screen, invite links, and under every user's **Profile** (`/profile`), where users can connect or disconnect SSO providers and manage their local password.
-- The first account created on an empty database (including via Google, GitHub, GitLab, or Custom OIDC SSO) receives the organization **Owner** role; subsequent SSO logins are provisioned as **Member** (requiring a verified email from the identity provider) and can be assigned to projects under **Access & Audit → Members**.
+- The first account created on an empty database (including via Google, GitHub, GitLab, or Custom OIDC SSO) receives the organization **Owner** role; subsequent SSO logins are provisioned as **Member** (requiring a verified email from the identity provider) and can be assigned to projects under **Project → Access**.
 - Set `BAOAN_DISABLE_LOCAL_REGISTRATION=true` to require SSO for initial owner setup and invitation acceptance (blocking `POST /api/v1/auth/setup` and password-based `POST /api/v1/auth/invite/{token}/accept` with HTTP `403`).
 - Users cannot disconnect their last remaining sign-in method without first setting a local password or connecting another SSO provider.
 

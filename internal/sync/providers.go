@@ -15,6 +15,7 @@ func DefaultRegistry(allowedSyncDir string, allowPrivate bool) map[string]Provid
 	providers := []Provider{
 		&CoolifyProvider{AllowPrivate: allowPrivate},
 		&GitHubActionsProvider{AllowPrivate: allowPrivate},
+		&GitLabCIProvider{AllowPrivate: allowPrivate},
 		&CloudflareWorkersProvider{AllowPrivate: allowPrivate},
 		&VercelProvider{AllowPrivate: allowPrivate},
 		&KubernetesProvider{AllowPrivate: allowPrivate},

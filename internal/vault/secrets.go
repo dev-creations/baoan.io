@@ -2,6 +2,9 @@ package vault
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,6 +14,17 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 )
+
+// secretValueFingerprint produces a per-project-DEK keyed fingerprint so
+// environments can be compared for drift without transmitting plaintext values
+// and without enabling offline dictionary/rainbow-table attacks.
+func secretValueFingerprint(dek []byte, key string, plaintext []byte) string {
+	mac := hmac.New(sha256.New, dek)
+	_, _ = mac.Write([]byte(key))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write(plaintext)
+	return hex.EncodeToString(mac.Sum(nil)[:8])
+}
 
 // UpsertSecret creates a secret or appends a new encrypted version, and triggers auto-sync jobs.
 func (s *Service) UpsertSecret(ctx context.Context, projectID, envID, folderPath, key, value, description, comment, actorLabel string) (*store.Secret, error) {
@@ -107,6 +121,12 @@ func (s *Service) UpsertSecret(ctx context.Context, projectID, envID, folderPath
 
 // ListSecrets returns all decrypted secrets for a project/environment (and optional folder filter).
 func (s *Service) ListSecrets(ctx context.Context, projectID, envID, folderPath string) ([]store.Secret, error) {
+	return s.ListSecretsWithValues(ctx, projectID, envID, folderPath, true)
+}
+
+// ListSecretsWithValues lists secrets for a project/environment. When includeValues is false,
+// plaintext values are omitted while a keyed value_hash fingerprint is still populated for comparison.
+func (s *Service) ListSecretsWithValues(ctx context.Context, projectID, envID, folderPath string, includeValues bool) ([]store.Secret, error) {
 	proj, err := s.GetProject(ctx, projectID)
 	if err != nil {
 		return nil, err
@@ -150,10 +170,67 @@ func (s *Service) ListSecrets(ctx context.Context, projectID, envID, folderPath 
 		if err != nil {
 			return nil, fmt.Errorf("decrypt secret %s: %w", sec.Key, err)
 		}
-		sec.Value = string(pt)
+		sec.ValueHash = secretValueFingerprint(dek, sec.Key, pt)
+		if includeValues {
+			sec.Value = string(pt)
+		}
 		out = append(out, sec)
 	}
 	return out, nil
+}
+
+// GetSecret fetches and decrypts a single secret by ID along with its owning environment slug.
+func (s *Service) GetSecret(ctx context.Context, projectID, secretID string) (*store.Secret, string, error) {
+	proj, err := s.GetProject(ctx, projectID)
+	if err != nil {
+		return nil, "", err
+	}
+	dek, err := s.decryptProjectDEK(proj)
+	if err != nil {
+		return nil, "", err
+	}
+
+	var sec store.Secret
+	var envSlug string
+	var ct, nonce []byte
+	err = s.store.Pool.QueryRow(ctx, `
+		SELECT s.id, s.project_id, s.environment_id, e.slug, s.folder_path, s.key, s.description,
+		       s.current_version, s.created_at, s.updated_at, sv.ciphertext, sv.nonce
+		FROM secrets s
+		JOIN environments e ON e.id = s.environment_id
+		JOIN secret_versions sv ON sv.secret_id = s.id AND sv.version = s.current_version
+		WHERE s.id = $1 AND s.project_id = $2
+	`, secretID, proj.ID).Scan(
+		&sec.ID, &sec.ProjectID, &sec.EnvironmentID, &envSlug, &sec.FolderPath, &sec.Key,
+		&sec.Description, &sec.CurrentVersion, &sec.CreatedAt, &sec.UpdatedAt, &ct, &nonce,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, "", errors.New("secret not found")
+	}
+	if err != nil {
+		return nil, "", err
+	}
+	pt, err := crypto.DecryptAESGCM(dek, ct, nonce, crypto.SecretAAD(proj.ID, sec.EnvironmentID, sec.Key, sec.CurrentVersion))
+	if err != nil {
+		return nil, "", fmt.Errorf("decrypt secret %s: %w", sec.Key, err)
+	}
+	sec.Value = string(pt)
+	sec.ValueHash = secretValueFingerprint(dek, sec.Key, pt)
+	return &sec, envSlug, nil
+}
+
+// GetSecretMeta returns the key and owning environment slug for secretID without decrypting.
+func (s *Service) GetSecretMeta(ctx context.Context, projectID, secretID string) (key, envSlug string, err error) {
+	err = s.store.Pool.QueryRow(ctx, `
+		SELECT s.key, e.slug
+		FROM secrets s
+		JOIN environments e ON e.id = s.environment_id
+		WHERE s.id = $1 AND s.project_id = $2
+	`, secretID, projectID).Scan(&key, &envSlug)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", errors.New("secret not found")
+	}
+	return key, envSlug, err
 }
 
 // GetSecretsMap returns key->value for a given project, environment, and folder (used by Sync Engine & Agent Vault).

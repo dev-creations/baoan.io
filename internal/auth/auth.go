@@ -31,14 +31,32 @@ type Principal struct {
 	Name           string
 	Role           string // "owner" | "admin" | "member"
 	TokenID        string
+	TokenPrefix    string
 	TokenProjectID string
 	TokenScopes    []string
 	TokenEnvSlugs  []string
 	IPAddress      string
 }
 
+// ObfuscateTokenPrefix truncates a stored display prefix so audit logs identify
+// which service token acted without ever storing raw token material.
+func ObfuscateTokenPrefix(prefix string) string {
+	prefix = strings.TrimSpace(prefix)
+	if prefix == "" {
+		return ""
+	}
+	const maxKeep = 12 // e.g. "bn_live_" (8) + 4 chars
+	if len(prefix) > maxKeep {
+		return prefix[:maxKeep] + "…"
+	}
+	return prefix + "…"
+}
+
 func (p *Principal) ActorLabel() string {
 	if p.Type == "service_token" {
+		if obf := ObfuscateTokenPrefix(p.TokenPrefix); obf != "" {
+			return fmt.Sprintf("token:%s (%s)", p.Name, obf)
+		}
 		return "token:" + p.Name
 	}
 	return p.Email
@@ -457,12 +475,12 @@ func (s *Service) lookupServiceToken(ctx context.Context, rawToken, ip string) (
 	var p Principal
 	var scopesB, envsB []byte
 	err := s.store.Pool.QueryRow(ctx, `
-		SELECT id, project_id, name, scopes, environment_slugs
+		SELECT id, project_id, name, token_prefix, scopes, environment_slugs
 		FROM service_tokens
 		WHERE token_hash = $1
 		  AND revoked_at IS NULL
 		  AND (expires_at IS NULL OR expires_at > NOW())
-	`, hash).Scan(&p.TokenID, &p.TokenProjectID, &p.Name, &scopesB, &envsB)
+	`, hash).Scan(&p.TokenID, &p.TokenProjectID, &p.Name, &p.TokenPrefix, &scopesB, &envsB)
 	if err != nil {
 		return nil, errors.New("invalid or expired service token")
 	}

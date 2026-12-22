@@ -37,7 +37,8 @@ export function VaultView({ project, onRefreshProjects }: Props) {
   const [envSlug, setEnvSlug] = useState(project.environments?.[0]?.slug || 'development')
   const [secrets, setSecrets] = useState<SecretItem[]>([])
   const [search, setSearch] = useState('')
-  const [revealed, setRevealed] = useState<Record<string, boolean>>({})
+  const [revealedValues, setRevealedValues] = useState<Record<string, string>>({})
+  const [busySecretId, setBusySecretId] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -90,6 +91,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
   const loadSecrets = async () => {
     setLoading(true)
     setError('')
+    setRevealedValues({})
     try {
       const data = await api.listSecrets(project.id, envSlug)
       setSecrets(data)
@@ -164,15 +166,60 @@ export function VaultView({ project, onRefreshProjects }: Props) {
     setShowEditor(true)
   }
 
-  const openEdit = (s: SecretItem) => {
-    setEditingKey(true)
-    setKeyName(s.key)
-    setVal(s.value)
-    setFolder(s.folder_path)
-    setDesc(s.description)
-    setComment('')
-    setEditorErr('')
-    setShowEditor(true)
+  const toggleReveal = async (s: SecretItem) => {
+    if (Object.prototype.hasOwnProperty.call(revealedValues, s.id)) {
+      setRevealedValues((prev) => {
+        const next = { ...prev }
+        delete next[s.id]
+        return next
+      })
+      return
+    }
+    setError('')
+    setBusySecretId(s.id)
+    try {
+      const full = await api.getSecret(project.id, s.id, 'reveal')
+      setRevealedValues((prev) => ({ ...prev, [s.id]: full.value ?? '' }))
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusySecretId('')
+    }
+  }
+
+  const handleCopySecret = async (s: SecretItem) => {
+    setError('')
+    setBusySecretId(s.id)
+    try {
+      const full = await api.getSecret(project.id, s.id, 'copy')
+      await navigator.clipboard.writeText(full.value ?? '')
+      setCopiedId(s.id)
+      setTimeout(() => setCopiedId(''), 1400)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusySecretId('')
+    }
+  }
+
+  const openEdit = async (s: SecretItem) => {
+    setError('')
+    setBusySecretId(s.id)
+    try {
+      const full = await api.getSecret(project.id, s.id, 'edit')
+      setEditingKey(true)
+      setKeyName(s.key)
+      setVal(full.value ?? '')
+      setFolder(s.folder_path)
+      setDesc(s.description)
+      setComment('')
+      setEditorErr('')
+      setShowEditor(true)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusySecretId('')
+    }
   }
 
   const handleSave = async (e: React.FormEvent) => {
@@ -265,7 +312,12 @@ export function VaultView({ project, onRefreshProjects }: Props) {
     const dstByKey = new Map(cmpDstSecrets.map((d) => [d.key, d]))
     return cmpSrcSecrets.map((s) => {
       const match = dstByKey.get(s.key)
-      const status: 'missing' | 'different' | 'same' = !match ? 'missing' : match.value !== s.value ? 'different' : 'same'
+      const isDiff = match
+        ? s.value_hash && match.value_hash
+          ? match.value_hash !== s.value_hash
+          : match.value !== s.value
+        : false
+      const status: 'missing' | 'different' | 'same' = !match ? 'missing' : isDiff ? 'different' : 'same'
       return { key: s.key, status }
     })
   })()
@@ -383,8 +435,9 @@ export function VaultView({ project, onRefreshProjects }: Props) {
               </thead>
               <tbody>
                 {filtered.map((s) => {
-                  const isShown = !!revealed[s.id]
+                  const isShown = Object.prototype.hasOwnProperty.call(revealedValues, s.id)
                   const isCopied = copiedId === s.id
+                  const isBusy = busySecretId === s.id
                   return (
                     <tr key={s.id}>
                       <td>
@@ -399,7 +452,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                       <td>
                         <div className="secret-cell">
                           <span className={`secret-value ${isShown ? 'revealed' : ''}`}>
-                            {isShown ? s.value : '••••••••••••••••'}
+                            {isShown ? revealedValues[s.id] : '••••••••••••••••'}
                           </span>
                         </div>
                       </td>
@@ -409,20 +462,20 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                       <td>
                         <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
                           <button
+                            data-testid="secret-reveal-btn"
                             className="btn btn-ghost btn-icon-sm"
                             title={isShown ? 'Hide value' : 'Reveal value'}
-                            onClick={() => setRevealed((r) => ({ ...r, [s.id]: !r[s.id] }))}
+                            disabled={isBusy}
+                            onClick={() => toggleReveal(s)}
                           >
                             {isShown ? <EyeOff size={14} /> : <Eye size={14} />}
                           </button>
                           <button
+                            data-testid="secret-copy-btn"
                             className="btn btn-ghost btn-icon-sm"
                             title="Copy value"
-                            onClick={() => {
-                              navigator.clipboard.writeText(s.value)
-                              setCopiedId(s.id)
-                              setTimeout(() => setCopiedId(''), 1400)
-                            }}
+                            disabled={isBusy}
+                            onClick={() => handleCopySecret(s)}
                           >
                             {isCopied ? <Check size={14} style={{ color: 'var(--status-ok)' }} /> : <Copy size={14} />}
                           </button>
@@ -431,7 +484,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                           </button>
                           {canEdit && (
                             <>
-                              <button className="btn btn-ghost btn-icon-sm" title="Edit" onClick={() => openEdit(s)}>
+                              <button className="btn btn-ghost btn-icon-sm" title="Edit" disabled={isBusy} onClick={() => openEdit(s)}>
                                 <Pencil size={14} />
                               </button>
                               <button className="btn btn-ghost btn-icon-sm" title="Delete" onClick={() => handleDelete(s)}>
@@ -604,7 +657,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
               )}
             </div>
             <div className="drawer-foot">
-              <button type="button" className="btn" onClick={() => setShowCompare(false)}>Close</button>
+              <button type="button" data-testid="vault-compare-close-btn" className="btn" onClick={() => setShowCompare(false)}>Close</button>
               {canEdit && cmpSource !== cmpTarget && (
                 <button
                   type="button"

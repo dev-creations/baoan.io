@@ -58,7 +58,90 @@ func NormalizeFolder(p string) string {
 	return p
 }
 
-// CreateProject creates a new project with a freshly generated AES-256 DEK and default environments.
+// FallbackDefaultEnvironments returns the built-in default environments used
+// before an admin customizes Global Settings.
+func FallbackDefaultEnvironments() []store.DefaultEnvironmentSpec {
+	return []store.DefaultEnvironmentSpec{
+		{Slug: "development", Name: "Development"},
+		{Slug: "staging", Name: "Staging"},
+		{Slug: "production", Name: "Production"},
+	}
+}
+
+// GetGlobalSettings loads the workspace-wide global settings row (falling back to built-in defaults).
+func (s *Service) GetGlobalSettings(ctx context.Context) (*store.GlobalSettings, error) {
+	var raw []byte
+	var cfg store.GlobalSettings
+	err := s.store.Pool.QueryRow(ctx, `
+		SELECT default_environments, updated_at
+		FROM global_settings
+		WHERE id = 'default'
+	`).Scan(&raw, &cfg.UpdatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return &store.GlobalSettings{DefaultEnvironments: FallbackDefaultEnvironments()}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var envs []store.DefaultEnvironmentSpec
+	if err := json.Unmarshal(raw, &envs); err != nil || len(envs) == 0 {
+		envs = FallbackDefaultEnvironments()
+	}
+	cfg.DefaultEnvironments = envs
+	return &cfg, nil
+}
+
+// UpdateGlobalSettings validates and persists default environments applied to newly created projects.
+func (s *Service) UpdateGlobalSettings(ctx context.Context, envs []store.DefaultEnvironmentSpec) (*store.GlobalSettings, error) {
+	if len(envs) == 0 {
+		return nil, errors.New("at least one default environment is required")
+	}
+	if len(envs) > 20 {
+		return nil, errors.New("at most 20 default environments are allowed")
+	}
+	cleaned := make([]store.DefaultEnvironmentSpec, 0, len(envs))
+	seen := make(map[string]bool, len(envs))
+	for _, e := range envs {
+		name := strings.TrimSpace(e.Name)
+		if name == "" {
+			return nil, errors.New("environment name is required")
+		}
+		if len(name) > 64 {
+			return nil, fmt.Errorf("environment name %q exceeds 64 characters", name)
+		}
+		slugInput := strings.TrimSpace(e.Slug)
+		if slugInput == "" {
+			slugInput = name
+		}
+		slug := Slugify(slugInput)
+		if seen[slug] {
+			return nil, fmt.Errorf("duplicate default environment slug %q", slug)
+		}
+		seen[slug] = true
+		cleaned = append(cleaned, store.DefaultEnvironmentSpec{Slug: slug, Name: name})
+	}
+
+	raw, err := json.Marshal(cleaned)
+	if err != nil {
+		return nil, err
+	}
+	var cfg store.GlobalSettings
+	err = s.store.Pool.QueryRow(ctx, `
+		INSERT INTO global_settings(id, default_environments, updated_at)
+		VALUES('default', $1, NOW())
+		ON CONFLICT (id) DO UPDATE
+		SET default_environments = EXCLUDED.default_environments,
+		    updated_at = NOW()
+		RETURNING updated_at
+	`, raw).Scan(&cfg.UpdatedAt)
+	if err != nil {
+		return nil, err
+	}
+	cfg.DefaultEnvironments = cleaned
+	return &cfg, nil
+}
+
+// CreateProject creates a new project with a freshly generated AES-256 DEK and configured default environments.
 func (s *Service) CreateProject(ctx context.Context, name, slug, description, createdBy string) (*store.Project, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -112,17 +195,19 @@ func (s *Service) CreateProject(ctx context.Context, name, slug, description, cr
 		p.ProjectRole = "owner"
 	}
 
-	defaultEnvs := []struct{ slug, name string }{
-		{"development", "Development"},
-		{"staging", "Staging"},
-		{"production", "Production"},
+	globalCfg, err := s.GetGlobalSettings(ctx)
+	var defaultEnvs []store.DefaultEnvironmentSpec
+	if err == nil && globalCfg != nil && len(globalCfg.DefaultEnvironments) > 0 {
+		defaultEnvs = globalCfg.DefaultEnvironments
+	} else {
+		defaultEnvs = FallbackDefaultEnvironments()
 	}
 	for i, e := range defaultEnvs {
 		env := store.Environment{
 			ID:             uuid.NewString(),
 			ProjectID:      p.ID,
-			Slug:           e.slug,
-			Name:           e.name,
+			Slug:           e.Slug,
+			Name:           e.Name,
 			Position:       i,
 			CoolifyTargets: []store.CoolifyEnvTarget{},
 		}

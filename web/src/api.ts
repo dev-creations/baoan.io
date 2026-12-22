@@ -138,6 +138,16 @@ export interface SMTPSettings {
   updated_at?: string
 }
 
+export interface DefaultEnvironmentSpec {
+  slug: string
+  name: string
+}
+
+export interface GlobalSettings {
+  default_environments: DefaultEnvironmentSpec[]
+  updated_at?: string
+}
+
 export interface ProjectMember {
   project_id: string
   user_id: string
@@ -154,7 +164,8 @@ export interface SecretItem {
   environment_id: string
   folder_path: string
   key: string
-  value: string
+  value?: string
+  value_hash?: string
   description: string
   current_version: number
   updated_at: string
@@ -342,8 +353,15 @@ export interface AuditLog {
   resource_type: string
   resource_id: string
   metadata: Record<string, unknown>
-  ip_address: string
   created_at: string
+}
+
+export interface AuditLogPage {
+  items: AuditLog[]
+  total: number
+  page: number
+  limit: number
+  total_pages: number
 }
 
 async function req<T>(path: string, init?: RequestInit): Promise<T> {
@@ -468,6 +486,9 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ to }),
     }),
+  getGlobalSettings: () => req<GlobalSettings>('/api/v1/settings/global'),
+  updateGlobalSettings: (body: { default_environments: DefaultEnvironmentSpec[] }) =>
+    req<GlobalSettings>('/api/v1/settings/global', { method: 'PUT', body: JSON.stringify(body) }),
   overview: () => req<OverviewStats>('/api/v1/overview'),
 
   listUsers: () => req<UserAccount[]>('/api/v1/users'),
@@ -510,7 +531,11 @@ export const api = {
     req(`/api/v1/projects/${projectId}/environments/${envId}`, { method: 'DELETE' }),
 
   listSecrets: (projectId: string, env: string, folder = '*') =>
-    req<SecretItem[]>(`/api/v1/projects/${projectId}/secrets?env=${encodeURIComponent(env)}&folder=${encodeURIComponent(folder)}`),
+    req<SecretItem[]>(
+      `/api/v1/projects/${projectId}/secrets?env=${encodeURIComponent(env)}&folder=${encodeURIComponent(folder)}&include_values=false`,
+    ),
+  getSecret: (projectId: string, secretId: string, reason: 'reveal' | 'copy' | 'edit' = 'reveal') =>
+    req<SecretItem>(`/api/v1/projects/${projectId}/secrets/${secretId}?reason=${encodeURIComponent(reason)}`),
   upsertSecret: (projectId: string, body: { env: string; folder_path: string; key: string; value: string; description?: string; comment?: string }) =>
     req<SecretItem>(`/api/v1/projects/${projectId}/secrets`, { method: 'POST', body: JSON.stringify(body) }),
   deleteSecret: (projectId: string, secretId: string) =>
@@ -599,6 +624,24 @@ export const api = {
   revokeServiceToken: (projectId: string, tokenId: string) =>
     req(`/api/v1/projects/${projectId}/tokens/${tokenId}`, { method: 'DELETE' }),
 
-  listAuditLogs: (projectId?: string) =>
-    req<AuditLog[]>(`/api/v1/audit${projectId ? `?project_id=${encodeURIComponent(projectId)}` : ''}`),
+  listAuditLogs: (opts?: {
+    projectId?: string
+    q?: string
+    action?: string
+    actorType?: string
+    env?: string
+    page?: number
+    limit?: number
+  }) => {
+    const params = new URLSearchParams()
+    params.set('paginated', 'true')
+    if (opts?.projectId) params.set('project_id', opts.projectId)
+    if (opts?.q) params.set('q', opts.q)
+    if (opts?.action) params.set('action', opts.action)
+    if (opts?.actorType) params.set('actor_type', opts.actorType)
+    if (opts?.env) params.set('env', opts.env)
+    if (opts?.page) params.set('page', String(opts.page))
+    if (opts?.limit) params.set('limit', String(opts.limit))
+    return req<AuditLogPage>(`/api/v1/audit?${params.toString()}`)
+  },
 }
