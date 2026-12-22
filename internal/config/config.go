@@ -45,6 +45,12 @@ type Config struct {
 	GoogleClientSecret string
 	GoogleRedirectURL  string
 
+	EntraTenantID     string
+	EntraClientID     string
+	EntraClientSecret string
+	EntraRedirectURL  string
+	EntraDisplayName  string
+
 	GitHubClientID     string
 	GitHubClientSecret string
 	GitHubBaseURL      string
@@ -102,6 +108,11 @@ func Load() (*Config, error) {
 		GoogleClientID:            strings.TrimSpace(os.Getenv("BAOAN_GOOGLE_CLIENT_ID")),
 		GoogleClientSecret:        strings.TrimSpace(os.Getenv("BAOAN_GOOGLE_CLIENT_SECRET")),
 		GoogleRedirectURL:         strings.TrimSpace(os.Getenv("BAOAN_GOOGLE_REDIRECT_URL")),
+		EntraTenantID:             firstEnv("BAOAN_ENTRA_TENANT_ID", "BAOAN_AZURE_TENANT_ID"),
+		EntraClientID:             firstEnv("BAOAN_ENTRA_CLIENT_ID", "BAOAN_AZURE_CLIENT_ID"),
+		EntraClientSecret:         firstEnv("BAOAN_ENTRA_CLIENT_SECRET", "BAOAN_AZURE_CLIENT_SECRET"),
+		EntraRedirectURL:          firstEnv("BAOAN_ENTRA_REDIRECT_URL", "BAOAN_AZURE_REDIRECT_URL"),
+		EntraDisplayName:          firstEnv("BAOAN_ENTRA_DISPLAY_NAME", "BAOAN_AZURE_DISPLAY_NAME"),
 		GitHubClientID:            strings.TrimSpace(os.Getenv("BAOAN_GITHUB_CLIENT_ID")),
 		GitHubClientSecret:        strings.TrimSpace(os.Getenv("BAOAN_GITHUB_CLIENT_SECRET")),
 		GitHubBaseURL:             strings.TrimRight(strings.TrimSpace(os.Getenv("BAOAN_GITHUB_BASE_URL")), "/"),
@@ -212,6 +223,10 @@ func (c *Config) GoogleEnvEnabled() bool {
 	return c.GoogleClientID != "" && c.GoogleClientSecret != ""
 }
 
+func (c *Config) EntraEnvEnabled() bool {
+	return c.EntraTenantID != "" && c.EntraClientID != "" && c.EntraClientSecret != ""
+}
+
 func (c *Config) GitHubEnvEnabled() bool {
 	return c.GitHubClientID != "" && c.GitHubClientSecret != ""
 }
@@ -229,6 +244,15 @@ func getEnv(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func firstEnv(keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func getEnvInt(key string, fallback int) int {

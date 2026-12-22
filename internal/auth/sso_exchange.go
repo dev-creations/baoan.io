@@ -9,10 +9,16 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
-// BuildSSOAuthURL builds the authorization redirect URL for Google, GitHub, GitLab, or Custom OIDC.
+// BuildSSOAuthURL builds the authorization redirect URL for Google, Entra ID, GitHub, GitLab, or Custom OIDC.
 func (s *Service) BuildSSOAuthURL(ctx context.Context, provider, state, codeChallenge, redirectURI string) (string, error) {
+	return s.BuildSSOAuthURLWithNonce(ctx, provider, state, codeChallenge, "", redirectURI)
+}
+
+// BuildSSOAuthURLWithNonce builds the authorization redirect URL with optional OIDC nonce replay protection.
+func (s *Service) BuildSSOAuthURLWithNonce(ctx context.Context, provider, state, codeChallenge, nonce, redirectURI string) (string, error) {
 	cfg, err := s.resolveSSOProvider(ctx, provider, false)
 	if err != nil {
 		return "", err
@@ -45,6 +51,18 @@ func (s *Service) BuildSSOAuthURL(ctx context.Context, provider, state, codeChal
 		q.Set("scope", "openid email profile")
 		q.Set("prompt", "select_account")
 		applyPKCEParams(q, codeChallenge)
+		applyNonceParam(q, nonce)
+	case SSOProviderEntra:
+		doc, err := s.discoverOIDCIssuer(ctx, cfg.IssuerURL)
+		if err != nil {
+			return "", err
+		}
+		authEndpoint = doc.AuthorizationEndpoint
+		q.Set("response_type", "code")
+		q.Set("scope", "openid email profile")
+		q.Set("prompt", "select_account")
+		applyPKCEParams(q, codeChallenge)
+		applyNonceParam(q, nonce)
 	case SSOProviderGitHub:
 		base := nonEmptyOr(cfg.IssuerURL, DefaultSSOIssuerURL(SSOProviderGitHub))
 		authEndpoint = strings.TrimRight(base, "/") + "/login/oauth/authorize"
@@ -55,6 +73,7 @@ func (s *Service) BuildSSOAuthURL(ctx context.Context, provider, state, codeChal
 		q.Set("response_type", "code")
 		q.Set("scope", "openid profile email")
 		applyPKCEParams(q, codeChallenge)
+		applyNonceParam(q, nonce)
 	case SSOProviderOIDC:
 		doc, err := s.discoverOIDCIssuer(ctx, cfg.IssuerURL)
 		if err != nil {
@@ -64,6 +83,7 @@ func (s *Service) BuildSSOAuthURL(ctx context.Context, provider, state, codeChal
 		q.Set("response_type", "code")
 		q.Set("scope", "openid email profile")
 		applyPKCEParams(q, codeChallenge)
+		applyNonceParam(q, nonce)
 	default:
 		return "", &StatusError{Code: http.StatusNotFound, Message: "unsupported SSO provider"}
 	}
@@ -85,6 +105,12 @@ func applyPKCEParams(q url.Values, codeChallenge string) {
 	}
 }
 
+func applyNonceParam(q url.Values, nonce string) {
+	if nonce != "" {
+		q.Set("nonce", nonce)
+	}
+}
+
 func nonEmptyOr(val, fallback string) string {
 	if strings.TrimSpace(val) != "" {
 		return val
@@ -94,6 +120,11 @@ func nonEmptyOr(val, fallback string) string {
 
 // ExchangeSSOCode exchanges the OAuth2/OIDC authorization code for a verified external user identity.
 func (s *Service) ExchangeSSOCode(ctx context.Context, provider, code, codeVerifier, redirectURI string) (*ExternalIdentity, error) {
+	return s.ExchangeSSOCodeWithNonce(ctx, provider, code, codeVerifier, "", redirectURI)
+}
+
+// ExchangeSSOCodeWithNonce exchanges the authorization code and verifies the OIDC id_token nonce when applicable.
+func (s *Service) ExchangeSSOCodeWithNonce(ctx context.Context, provider, code, codeVerifier, expectedNonce, redirectURI string) (*ExternalIdentity, error) {
 	code = strings.TrimSpace(code)
 	if code == "" {
 		return nil, errors.New("missing authorization code")
@@ -112,12 +143,14 @@ func (s *Service) ExchangeSSOCode(ctx context.Context, provider, code, codeVerif
 	switch cfg.Provider {
 	case SSOProviderGoogle:
 		return s.exchangeGoogle(ctx, cfg, code, codeVerifier, redirectURI)
+	case SSOProviderEntra:
+		return s.exchangeEntra(ctx, cfg, code, codeVerifier, expectedNonce, redirectURI)
 	case SSOProviderGitHub:
 		return s.exchangeGitHub(ctx, cfg, code, redirectURI)
 	case SSOProviderGitLab:
 		return s.exchangeGitLab(ctx, cfg, code, codeVerifier, redirectURI)
 	case SSOProviderOIDC:
-		return s.exchangeGenericOIDC(ctx, cfg, code, codeVerifier, redirectURI)
+		return s.exchangeGenericOIDC(ctx, cfg, code, codeVerifier, expectedNonce, redirectURI)
 	default:
 		return nil, errors.New("unsupported SSO provider")
 	}
@@ -150,18 +183,165 @@ func (s *Service) exchangeGitLab(ctx context.Context, cfg *resolvedSSOProvider, 
 	return s.exchangeOIDCFlow(ctx, SSOProviderGitLab, cfg, tokenEndpoint, userinfoEndpoint, code, codeVerifier, redirectURI)
 }
 
-func (s *Service) exchangeGenericOIDC(ctx context.Context, cfg *resolvedSSOProvider, code, codeVerifier, redirectURI string) (*ExternalIdentity, error) {
+func (s *Service) exchangeEntra(ctx context.Context, cfg *resolvedSSOProvider, code, codeVerifier, expectedNonce, redirectURI string) (*ExternalIdentity, error) {
 	doc, err := s.discoverOIDCIssuer(ctx, cfg.IssuerURL)
 	if err != nil {
 		return nil, err
 	}
-	return s.exchangeOIDCFlow(ctx, SSOProviderOIDC, cfg, doc.TokenEndpoint, doc.UserinfoEndpoint, code, codeVerifier, redirectURI)
+	if strings.TrimSpace(doc.JWKSURI) == "" {
+		return nil, errors.New("Microsoft Entra ID discovery document is missing jwks_uri")
+	}
+	form := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"redirect_uri":  {redirectURI},
+		"client_id":     {cfg.ClientID},
+		"client_secret": {cfg.ClientSecret},
+	}
+	if codeVerifier != "" {
+		form.Set("code_verifier", codeVerifier)
+	}
+	accessToken, idToken, err := s.postOAuthTokenResponse(ctx, doc.TokenEndpoint, cfg.DisplayName, form, "")
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(idToken) == "" {
+		return nil, errors.New("Microsoft Entra ID token response did not include an id_token")
+	}
+
+	// Determine whether the provider is pinned to a single enterprise tenant.
+	_, configuredSeg, _ := NormalizeEntraIssuer(cfg.IssuerURL)
+	singleTenantPinned := configuredSeg != "" && !IsEntraMultiTenantSegment(configuredSeg)
+	expectedTenantID := ""
+	if singleTenantPinned {
+		// Discovery resolves custom domains (e.g. contoso.onmicrosoft.com) to the canonical tenant GUID.
+		if discTenant := ExtractEntraTenantFromIssuer(doc.Issuer); discTenant != "" && !IsEntraMultiTenantSegment(discTenant) && !strings.Contains(discTenant, "{") {
+			expectedTenantID = discTenant
+		} else {
+			expectedTenantID = configuredSeg
+		}
+	}
+
+	claims, err := s.VerifyOIDCIDToken(ctx, idToken, doc.JWKSURI, doc.Issuer, cfg.ClientID, expectedNonce, expectedTenantID, time.Now().UTC())
+	if err != nil {
+		return nil, fmt.Errorf("Microsoft Entra ID token verification failed: %w", err)
+	}
+
+	// Optional fallback enrichment from Graph /oidc/userinfo (never fatal if Graph User.Read is not granted).
+	var fallbackEmail, fallbackName string
+	if doc.UserinfoEndpoint != "" && accessToken != "" {
+		if ui, uiErr := s.fetchOIDCUserinfo(ctx, doc.UserinfoEndpoint, cfg.DisplayName, accessToken); uiErr == nil && ui != nil {
+			fallbackEmail = ui.Email
+			fallbackName = ui.Name
+		}
+	}
+	return ResolveEntraIdentityFromClaims(claims, singleTenantPinned, fallbackEmail, fallbackName)
+}
+
+func (s *Service) exchangeGenericOIDC(ctx context.Context, cfg *resolvedSSOProvider, code, codeVerifier, expectedNonce, redirectURI string) (*ExternalIdentity, error) {
+	doc, err := s.discoverOIDCIssuer(ctx, cfg.IssuerURL)
+	if err != nil {
+		return nil, err
+	}
+	form := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {code},
+		"redirect_uri":  {redirectURI},
+		"client_id":     {cfg.ClientID},
+		"client_secret": {cfg.ClientSecret},
+	}
+	if codeVerifier != "" {
+		form.Set("code_verifier", codeVerifier)
+	}
+	accessToken, idToken, err := s.postOAuthTokenResponse(ctx, doc.TokenEndpoint, cfg.DisplayName, form, "")
+	if err != nil {
+		return nil, err
+	}
+
+	var idClaims *OIDCIDTokenClaims
+	if strings.TrimSpace(idToken) != "" && strings.TrimSpace(doc.JWKSURI) != "" {
+		verified, err := s.VerifyOIDCIDToken(ctx, idToken, doc.JWKSURI, doc.Issuer, cfg.ClientID, expectedNonce, "", time.Now().UTC())
+		if err != nil {
+			return nil, fmt.Errorf("%s id_token verification failed: %w", cfg.DisplayName, err)
+		}
+		idClaims = verified
+	}
+
+	var ui *oidcUserinfo
+	if doc.UserinfoEndpoint != "" && accessToken != "" {
+		fetched, uiErr := s.fetchOIDCUserinfo(ctx, doc.UserinfoEndpoint, cfg.DisplayName, accessToken)
+		if uiErr != nil {
+			if idClaims == nil {
+				return nil, uiErr
+			}
+		} else {
+			ui = fetched
+		}
+	}
+
+	var sub, email, name, username string
+	var emailVerified bool
+	var roles, groups []string
+	if idClaims != nil {
+		sub = strings.TrimSpace(idClaims.Subject)
+		email = strings.ToLower(strings.TrimSpace(idClaims.Email))
+		emailVerified = idClaims.EmailVerified || idClaims.XmsEdov
+		username = strings.TrimSpace(nonEmptyOr(idClaims.PreferredUsername, idClaims.Nickname))
+		name = strings.TrimSpace(idClaims.Name)
+		roles = cleanStringSlice(idClaims.Roles)
+		groups = cleanStringSlice(idClaims.Groups)
+		if email == "" && strings.Contains(idClaims.PreferredUsername, "@") {
+			email = strings.ToLower(strings.TrimSpace(idClaims.PreferredUsername))
+		}
+	}
+	if ui != nil {
+		if sub == "" {
+			sub = ui.Sub
+		}
+		if email == "" && ui.Email != "" {
+			email = ui.Email
+		}
+		if ui.EmailVerified {
+			emailVerified = true
+		}
+		if username == "" {
+			username = ui.Username
+		}
+		if name == "" {
+			name = ui.Name
+		}
+		if len(roles) == 0 {
+			roles = ui.Roles
+		}
+		if len(groups) == 0 {
+			groups = ui.Groups
+		}
+	}
+	if sub == "" {
+		return nil, fmt.Errorf("%s did not return a user subject (sub)", cfg.DisplayName)
+	}
+	name = deriveDisplayName(name, username, email)
+	return &ExternalIdentity{
+		Provider:      SSOProviderOIDC,
+		Subject:       sub,
+		Email:         email,
+		EmailVerified: emailVerified,
+		Name:          name,
+		Username:      username,
+		Roles:         roles,
+		Groups:        groups,
+	}, nil
 }
 
 func (s *Service) postOAuthToken(ctx context.Context, endpoint, displayName string, form url.Values, userAgent string) (string, error) {
+	accessToken, _, err := s.postOAuthTokenResponse(ctx, endpoint, displayName, form, userAgent)
+	return accessToken, err
+}
+
+func (s *Service) postOAuthTokenResponse(ctx context.Context, endpoint, displayName string, form url.Values, userAgent string) (string, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
@@ -170,24 +350,78 @@ func (s *Service) postOAuthToken(ctx context.Context, endpoint, displayName stri
 	}
 	resp, err := s.httpClient.Do(req)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("%s token endpoint returned HTTP %d", displayName, resp.StatusCode)
+		return "", "", fmt.Errorf("%s token endpoint returned HTTP %d", displayName, resp.StatusCode)
 	}
 	var tokResp struct {
 		AccessToken string `json:"access_token"`
+		IDToken     string `json:"id_token"`
 		Error       string `json:"error"`
 		ErrorDesc   string `json:"error_description"`
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tokResp); err != nil || tokResp.Error != "" || tokResp.AccessToken == "" {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&tokResp); err != nil || tokResp.Error != "" || (tokResp.AccessToken == "" && tokResp.IDToken == "") {
 		if tokResp.ErrorDesc != "" {
-			return "", fmt.Errorf("%s token exchange failed: %s", displayName, tokResp.ErrorDesc)
+			return "", "", fmt.Errorf("%s token exchange failed: %s", displayName, tokResp.ErrorDesc)
 		}
-		return "", fmt.Errorf("%s token exchange failed", displayName)
+		return "", "", fmt.Errorf("%s token exchange failed", displayName)
 	}
-	return tokResp.AccessToken, nil
+	return tokResp.AccessToken, tokResp.IDToken, nil
+}
+
+type oidcUserinfo struct {
+	Sub           string
+	Email         string
+	EmailVerified bool
+	Name          string
+	Username      string
+	Roles         []string
+	Groups        []string
+}
+
+func (s *Service) fetchOIDCUserinfo(ctx context.Context, userinfoEndpoint, displayName, accessToken string) (*oidcUserinfo, error) {
+	uiReq, err := http.NewRequestWithContext(ctx, http.MethodGet, userinfoEndpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+	uiReq.Header.Set("Authorization", "Bearer "+accessToken)
+	uiReq.Header.Set("Accept", "application/json")
+	uiResp, err := s.httpClient.Do(uiReq)
+	if err != nil {
+		return nil, err
+	}
+	defer uiResp.Body.Close()
+	if uiResp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%s userinfo endpoint returned HTTP %d", displayName, uiResp.StatusCode)
+	}
+	var info struct {
+		Sub               any      `json:"sub"`
+		Email             string   `json:"email"`
+		EmailVerified     bool     `json:"email_verified"`
+		Name              string   `json:"name"`
+		PreferredUsername string   `json:"preferred_username"`
+		Nickname          string   `json:"nickname"`
+		Roles             []string `json:"roles"`
+		Groups            []string `json:"groups"`
+	}
+	if err := json.NewDecoder(io.LimitReader(uiResp.Body, 1<<20)).Decode(&info); err != nil {
+		return nil, fmt.Errorf("failed to decode %s userinfo", displayName)
+	}
+	sub := strings.TrimSpace(fmt.Sprint(info.Sub))
+	if info.Sub == nil || sub == "<nil>" {
+		sub = ""
+	}
+	return &oidcUserinfo{
+		Sub:           sub,
+		Email:         strings.ToLower(strings.TrimSpace(info.Email)),
+		EmailVerified: info.EmailVerified,
+		Name:          strings.TrimSpace(info.Name),
+		Username:      nonEmptyOr(strings.TrimSpace(info.PreferredUsername), strings.TrimSpace(info.Nickname)),
+		Roles:         cleanStringSlice(info.Roles),
+		Groups:        cleanStringSlice(info.Groups),
+	}, nil
 }
 
 func (s *Service) exchangeOIDCFlow(ctx context.Context, provider string, cfg *resolvedSSOProvider, tokenEndpoint, userinfoEndpoint, code, codeVerifier, redirectURI string) (*ExternalIdentity, error) {
@@ -206,48 +440,24 @@ func (s *Service) exchangeOIDCFlow(ctx context.Context, provider string, cfg *re
 		return nil, err
 	}
 
-	uiReq, err := http.NewRequestWithContext(ctx, http.MethodGet, userinfoEndpoint, nil)
+	ui, err := s.fetchOIDCUserinfo(ctx, userinfoEndpoint, cfg.DisplayName, accessToken)
 	if err != nil {
 		return nil, err
 	}
-	uiReq.Header.Set("Authorization", "Bearer "+accessToken)
-	uiReq.Header.Set("Accept", "application/json")
-	uiResp, err := s.httpClient.Do(uiReq)
-	if err != nil {
-		return nil, err
-	}
-	defer uiResp.Body.Close()
-	if uiResp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s userinfo endpoint returned HTTP %d", cfg.DisplayName, uiResp.StatusCode)
-	}
-
-	var info struct {
-		Sub               any    `json:"sub"`
-		Email             string `json:"email"`
-		EmailVerified     bool   `json:"email_verified"`
-		Name              string `json:"name"`
-		PreferredUsername string `json:"preferred_username"`
-		Nickname          string `json:"nickname"`
-	}
-	if err := json.NewDecoder(io.LimitReader(uiResp.Body, 1<<20)).Decode(&info); err != nil {
-		return nil, fmt.Errorf("failed to decode %s userinfo", cfg.DisplayName)
-	}
-
-	sub := strings.TrimSpace(fmt.Sprint(info.Sub))
-	if info.Sub == nil || sub == "" || sub == "<nil>" {
+	if ui.Sub == "" {
 		return nil, fmt.Errorf("%s did not return a user subject (sub)", cfg.DisplayName)
 	}
-	email := strings.ToLower(strings.TrimSpace(info.Email))
-	username := nonEmptyOr(strings.TrimSpace(info.PreferredUsername), strings.TrimSpace(info.Nickname))
-	name := deriveDisplayName(info.Name, username, email)
+	name := deriveDisplayName(ui.Name, ui.Username, ui.Email)
 
 	return &ExternalIdentity{
 		Provider:      provider,
-		Subject:       sub,
-		Email:         email,
-		EmailVerified: info.EmailVerified,
+		Subject:       ui.Sub,
+		Email:         ui.Email,
+		EmailVerified: ui.EmailVerified,
 		Name:          name,
-		Username:      username,
+		Username:      ui.Username,
+		Roles:         ui.Roles,
+		Groups:        ui.Groups,
 	}, nil
 }
 

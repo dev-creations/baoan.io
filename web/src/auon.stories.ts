@@ -774,6 +774,7 @@ export const baoanProjectSwitcherAndFavoritesStory = "baoan-project-switcher-fav
  * @step expect visible "team-tab-users"
  * @step click "team-tab-sso"
  * @step expect text "Google"
+ * @step expect text "Microsoft Entra ID"
  * @step click "team-tab-email"
  * @step expect text "SMTP"
  * @step click "nav-global-settings"

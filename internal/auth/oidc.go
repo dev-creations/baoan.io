@@ -16,9 +16,11 @@ import (
 )
 
 type oidcDiscovery struct {
+	Issuer                string `json:"issuer"`
 	AuthorizationEndpoint string `json:"authorization_endpoint"`
 	TokenEndpoint         string `json:"token_endpoint"`
 	UserinfoEndpoint      string `json:"userinfo_endpoint"`
+	JWKSURI               string `json:"jwks_uri"`
 }
 
 func validateOIDCEndpoint(raw, issuer string) error {
@@ -73,8 +75,18 @@ func (s *Service) discoverOIDCIssuer(ctx context.Context, issuer string) (*oidcD
 	if err := validateOIDCEndpoint(doc.TokenEndpoint, issuer); err != nil {
 		return nil, fmt.Errorf("invalid OIDC token_endpoint: %w", err)
 	}
-	if err := validateOIDCEndpoint(doc.UserinfoEndpoint, issuer); err != nil {
-		return nil, fmt.Errorf("invalid OIDC userinfo_endpoint: %w", err)
+	if strings.TrimSpace(doc.UserinfoEndpoint) != "" {
+		if err := validateOIDCEndpoint(doc.UserinfoEndpoint, issuer); err != nil {
+			return nil, fmt.Errorf("invalid OIDC userinfo_endpoint: %w", err)
+		}
+	}
+	if strings.TrimSpace(doc.JWKSURI) != "" {
+		if err := validateOIDCEndpoint(doc.JWKSURI, issuer); err != nil {
+			return nil, fmt.Errorf("invalid OIDC jwks_uri: %w", err)
+		}
+	}
+	if strings.TrimSpace(doc.UserinfoEndpoint) == "" && strings.TrimSpace(doc.JWKSURI) == "" {
+		return nil, errors.New("OIDC discovery must provide userinfo_endpoint or jwks_uri")
 	}
 	return &doc, nil
 }

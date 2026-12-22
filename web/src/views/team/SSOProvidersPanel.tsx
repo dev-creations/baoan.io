@@ -3,10 +3,18 @@ import { Check, Copy, Settings, X } from 'lucide-react'
 import { api, SSOProviderConfig } from '../../api'
 import { ProviderIcon } from '../../components/ProviderIcon'
 
-const PROVIDER_META: Record<string, { desc: string; setupHint: string; baseLabel?: string; basePlaceholder?: string }> = {
+const PROVIDER_META: Record<string, { desc: string; setupHint: string; baseLabel?: string; basePlaceholder?: string; baseHint?: string; requiredBase?: boolean }> = {
   google: {
     desc: 'Sign in with Google Workspace or personal Google accounts (OIDC + PKCE).',
     setupHint: 'Create an OAuth 2.0 Web Client in Google Cloud Console → APIs & Services → Credentials and add the callback URL above as an Authorized redirect URI.',
+  },
+  entra: {
+    desc: 'Sign in with Microsoft Entra ID (Azure AD) using OIDC v2.0, PKCE, and cryptographic ID token verification.',
+    setupHint: 'Create an App Registration in Microsoft Entra admin center → App registrations → New registration (Web redirect URI above), create a Client Secret under Certificates & secrets, and copy the Directory (tenant) ID and Application (client) ID.',
+    baseLabel: 'Directory (tenant) ID or issuer URL',
+    basePlaceholder: 'xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx or contoso.onmicrosoft.com',
+    baseHint: 'Pinning a specific Tenant ID enforces single-tenant isolation and verifies the tid claim on every sign-in.',
+    requiredBase: true,
   },
   github: {
     desc: 'Sign in with GitHub.com or GitHub Enterprise Server OAuth Apps.',
@@ -21,10 +29,11 @@ const PROVIDER_META: Record<string, { desc: string; setupHint: string; baseLabel
     basePlaceholder: 'https://gitlab.com',
   },
   oidc: {
-    desc: 'Connect any standard OpenID Connect provider (Authentik, Keycloak, Okta, Entra ID).',
+    desc: 'Connect any standard OpenID Connect provider (Authentik, Keycloak, Okta, JumpCloud).',
     setupHint: 'Register an OIDC client with scopes "openid", "email", and "profile" and paste the callback URL above as the Redirect URI.',
     baseLabel: 'Issuer URL',
     basePlaceholder: 'https://auth.example.com/application/o/baoan/',
+    requiredBase: true,
   },
 }
 
@@ -145,7 +154,7 @@ export function SSOProvidersPanel({ providers, onReload, onNotice }: Props) {
                     {cfg.source === 'env' ? (
                       <span className="hint" style={{ padding: '0 6px' }}>Managed via env</span>
                     ) : (
-                      <button type="button" className="btn btn-sm" onClick={() => openEditSSO(cfg)}>
+                      <button type="button" data-testid={`sso-configure-${cfg.provider}`} className="btn btn-sm" onClick={() => openEditSSO(cfg)}>
                         <Settings size={13} /> Configure
                       </button>
                     )}
@@ -194,12 +203,12 @@ export function SSOProvidersPanel({ providers, onReload, onNotice }: Props) {
                   <span>Enable {editingProvider.display_name} sign-in and account linking</span>
                 </label>
 
-                {editingProvider.provider === 'oidc' && (
+                {(editingProvider.provider === 'oidc' || editingProvider.provider === 'entra') && (
                   <div className="field">
                     <label className="label">Display name</label>
                     <input
                       className="input"
-                      placeholder="e.g. Authentik, Keycloak, Okta"
+                      placeholder={editingProvider.provider === 'entra' ? 'Microsoft Entra ID' : 'e.g. Authentik, Keycloak, Okta'}
                       value={ssoDisplayName}
                       onChange={(e) => setSsoDisplayName(e.target.value)}
                     />
@@ -210,15 +219,18 @@ export function SSOProvidersPanel({ providers, onReload, onNotice }: Props) {
                   <div className="field">
                     <label className="label">
                       {PROVIDER_META[editingProvider.provider].baseLabel}
-                      {editingProvider.provider !== 'oidc' && <span className="hint"> (optional, for self-hosted)</span>}
+                      {!PROVIDER_META[editingProvider.provider].requiredBase && <span className="hint"> (optional, for self-hosted)</span>}
                     </label>
                     <input
                       className="input mono"
-                      required={editingProvider.provider === 'oidc' && ssoEnabled}
+                      required={!!PROVIDER_META[editingProvider.provider].requiredBase && ssoEnabled}
                       placeholder={PROVIDER_META[editingProvider.provider].basePlaceholder}
                       value={ssoIssuerURL}
                       onChange={(e) => setSsoIssuerURL(e.target.value)}
                     />
+                    {PROVIDER_META[editingProvider.provider].baseHint && (
+                      <span className="hint">{PROVIDER_META[editingProvider.provider].baseHint}</span>
+                    )}
                   </div>
                 )}
 

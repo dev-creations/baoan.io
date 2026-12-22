@@ -461,7 +461,7 @@ export function AuthScreen({
         {hideLocalSetupForm ? (
           ssoProviders.length === 0 && (
             <div className="alert err" data-testid="local-reg-disabled-alert" style={{ marginBottom: 0 }}>
-              Local registration without SSO is disabled (<code>BAOAN_DISABLE_LOCAL_REGISTRATION=true</code>), and no SSO provider is configured yet. Configure Google, GitHub, GitLab, or OIDC via environment variables to create the initial owner account.
+              Local registration without SSO is disabled (<code>BAOAN_DISABLE_LOCAL_REGISTRATION=true</code>), and no SSO provider is configured yet. Configure Google, Microsoft Entra ID, GitHub, GitLab, or OIDC via environment variables to create the initial owner account.
             </div>
           )
         ) : (

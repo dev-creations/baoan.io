@@ -83,7 +83,7 @@ func (s *Server) startSSOFlow(w http.ResponseWriter, r *http.Request, provider, 
 		writeErr(w, http.StatusInternalServerError, "failed to generate SSO state")
 		return
 	}
-	var verifier, challenge string
+	var verifier, challenge, nonce string
 	if provider != auth.SSOProviderGitHub {
 		verifier, _, _, err = crypto.GeneratePrefixedToken("pkce_")
 		if err != nil {
@@ -91,9 +91,14 @@ func (s *Server) startSSOFlow(w http.ResponseWriter, r *http.Request, provider, 
 			return
 		}
 		challenge = auth.PKCEChallenge(verifier)
+		nonce, _, _, err = crypto.GeneratePrefixedToken("nc_")
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, "failed to generate OIDC nonce")
+			return
+		}
 	}
 
-	authURL, err := s.auth.BuildSSOAuthURL(r.Context(), provider, state, challenge, redirectURI)
+	authURL, err := s.auth.BuildSSOAuthURLWithNonce(r.Context(), provider, state, challenge, nonce, redirectURI)
 	if err != nil {
 		if mode == "link" {
 			redirectWithSSOError(w, r, mode, err.Error())
@@ -107,6 +112,7 @@ func (s *Server) startSSOFlow(w http.ResponseWriter, r *http.Request, provider, 
 		Provider:    provider,
 		State:       state,
 		Verifier:    verifier,
+		Nonce:       nonce,
 		Mode:        mode,
 		LinkUserID:  linkUserID,
 		RedirectURI: redirectURI,
@@ -188,7 +194,7 @@ func (s *Server) completeSSOCallback(w http.ResponseWriter, r *http.Request, pro
 		return
 	}
 
-	ident, err := s.auth.ExchangeSSOCode(r.Context(), provider, r.URL.Query().Get("code"), payload.Verifier, payload.RedirectURI)
+	ident, err := s.auth.ExchangeSSOCodeWithNonce(r.Context(), provider, r.URL.Query().Get("code"), payload.Verifier, payload.Nonce, payload.RedirectURI)
 	if err != nil {
 		redirectWithSSOError(w, r, payload.Mode, err.Error())
 		return

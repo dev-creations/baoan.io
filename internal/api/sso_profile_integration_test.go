@@ -3,28 +3,36 @@ package api_test
 import (
 	"bytes"
 	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/dev-creations/baoan.io/internal/api"
 	"github.com/dev-creations/baoan.io/internal/auth"
 	"github.com/dev-creations/baoan.io/internal/config"
-	"github.com/dev-creations/baoan.io/internal/crypto"
+	baoancrypto "github.com/dev-creations/baoan.io/internal/crypto"
 	"github.com/dev-creations/baoan.io/internal/store"
 	"github.com/dev-creations/baoan.io/internal/vault"
 )
 
 func TestSSOProvidersAndUserProfileLifecycle(t *testing.T) {
 	st := openIsolatedAPIStore(t)
-	masterKey, err := crypto.GenerateKey()
+	masterKey, err := baoancrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("generate master key: %v", err)
 	}
-	cipher, err := crypto.NewCipher(masterKey)
+	cipher, err := baoancrypto.NewCipher(masterKey)
 	if err != nil {
 		t.Fatalf("new cipher: %v", err)
 	}
@@ -320,11 +328,11 @@ func TestSSOProvidersAndUserProfileLifecycle(t *testing.T) {
 
 func TestFirstOwnerBootstrapViaSSOAndDisableLocalRegistration(t *testing.T) {
 	st := openIsolatedAPIStore(t)
-	masterKey, err := crypto.GenerateKey()
+	masterKey, err := baoancrypto.GenerateKey()
 	if err != nil {
 		t.Fatalf("generate master key: %v", err)
 	}
-	cipher, err := crypto.NewCipher(masterKey)
+	cipher, err := baoancrypto.NewCipher(masterKey)
 	if err != nil {
 		t.Fatalf("new cipher: %v", err)
 	}
@@ -514,5 +522,211 @@ func TestFirstOwnerBootstrapViaSSOAndDisableLocalRegistration(t *testing.T) {
 	_ = json.Unmarshal(raw, &invProf)
 	if invProf.Email != "invited-admin@example.com" || invProf.Role != "admin" {
 		t.Fatalf("expected invited SSO user to receive admin role, got %+v", invProf)
+	}
+}
+
+func TestEntraIDSSOLoginAndTenantIsolation(t *testing.T) {
+	st := openIsolatedAPIStore(t)
+	masterKey, err := baoancrypto.GenerateKey()
+	if err != nil {
+		t.Fatalf("generate master key: %v", err)
+	}
+	cipher, err := baoancrypto.NewCipher(masterKey)
+	if err != nil {
+		t.Fatalf("new cipher: %v", err)
+	}
+
+	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatalf("generate RSA key: %v", err)
+	}
+	signIDToken := func(claims map[string]any) string {
+		hdrB, _ := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": "entra-key-1"})
+		payB, _ := json.Marshal(claims)
+		input := base64.RawURLEncoding.EncodeToString(hdrB) + "." + base64.RawURLEncoding.EncodeToString(payB)
+		h := sha256.Sum256([]byte(input))
+		sig, err := rsa.SignPKCS1v15(rand.Reader, rsaKey, crypto.SHA256, h[:])
+		if err != nil {
+			t.Fatalf("sign id_token: %v", err)
+		}
+		return input + "." + base64.RawURLEncoding.EncodeToString(sig)
+	}
+
+	const tenantGUID = "11111111-2222-3333-4444-555555555555"
+	var (
+		entraURL string
+		mu       sync.Mutex
+		nonces   = map[string]string{}
+	)
+	entraIdP := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/" + tenantGUID + "/v2.0/.well-known/openid-configuration":
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"issuer":                 entraURL + "/" + tenantGUID + "/v2.0",
+				"authorization_endpoint": entraURL + "/" + tenantGUID + "/oauth2/v2.0/authorize",
+				"token_endpoint":         entraURL + "/" + tenantGUID + "/oauth2/v2.0/token",
+				"jwks_uri":               entraURL + "/" + tenantGUID + "/discovery/v2.0/keys",
+				"userinfo_endpoint":      entraURL + "/oidc/userinfo",
+			})
+		case "/" + tenantGUID + "/discovery/v2.0/keys":
+			eBytes := big.NewInt(int64(rsaKey.PublicKey.E)).Bytes()
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"keys": []map[string]any{{
+					"kty": "RSA", "use": "sig", "kid": "entra-key-1", "alg": "RS256",
+					"n": base64.RawURLEncoding.EncodeToString(rsaKey.PublicKey.N.Bytes()),
+					"e": base64.RawURLEncoding.EncodeToString(eBytes),
+				}},
+			})
+		case "/oidc/userinfo":
+			// Simulate Entra app without Microsoft Graph User.Read permission — id_token alone must suffice!
+			http.Error(w, "Graph permission denied", http.StatusForbidden)
+		case "/" + tenantGUID + "/oauth2/v2.0/token":
+			_ = r.ParseForm()
+			if r.FormValue("code_verifier") == "" || r.FormValue("client_secret") != "entra-secret-xyz" {
+				http.Error(w, "bad token exchange", http.StatusBadRequest)
+				return
+			}
+			code := r.FormValue("code")
+			mu.Lock()
+			nonce := nonces[code]
+			mu.Unlock()
+			now := time.Now().UTC()
+			claims := map[string]any{
+				"iss":   entraURL + "/" + tenantGUID + "/v2.0",
+				"aud":   "entra-client-id",
+				"exp":   now.Add(15 * time.Minute).Unix(),
+				"nonce": nonce,
+			}
+			switch code {
+			case "code-member":
+				// Classic Entra ID token: NO email, NO email_verified — only preferred_username + oid + tid!
+				claims["sub"] = "pairwise-sub-alice"
+				claims["oid"] = "aaaa-bbbb-cccc"
+				claims["tid"] = tenantGUID
+				claims["preferred_username"] = "alice@contoso.com"
+				claims["name"] = "Alice Contoso"
+				claims["acct"] = 0
+			case "code-wrong-tenant":
+				claims["sub"] = "pairwise-sub-evil"
+				claims["oid"] = "eeee-ffff-0000"
+				claims["tid"] = "99999999-8888-7777-6666-555555555555"
+				claims["preferred_username"] = "attacker@evilcorp.com"
+				claims["acct"] = 0
+			case "code-unverified-guest":
+				claims["sub"] = "pairwise-sub-guest"
+				claims["oid"] = "gggg-hhhh-1111"
+				claims["tid"] = tenantGUID
+				claims["email"] = "guest@external.example"
+				claims["preferred_username"] = "guest_external.example#EXT#@contoso.onmicrosoft.com"
+				claims["acct"] = 1
+			case "code-bad-nonce":
+				claims["sub"] = "pairwise-sub-alice"
+				claims["oid"] = "aaaa-bbbb-cccc"
+				claims["tid"] = tenantGUID
+				claims["preferred_username"] = "alice@contoso.com"
+				claims["nonce"] = "tampered-nonce"
+				claims["acct"] = 0
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{
+				"access_token": "entra_access_token",
+				"id_token":     signIDToken(claims),
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer entraIdP.Close()
+	entraURL = entraIdP.URL
+
+	cfg := &config.Config{MasterKey: masterKey, AgentProxyPort: "8443"}
+	authSvc := auth.NewService(st, cfg)
+	vaultSvc := vault.NewService(st, cipher)
+	srv := api.NewServer(cfg, st, authSvc, vaultSvc, nil, nil, nil)
+	ts := httptest.NewServer(srv.Handler())
+	defer ts.Close()
+
+	ownerClient := newTestHTTPClient(t)
+	if code, raw := doJSON(t, ownerClient, http.MethodPost, ts.URL+"/api/v1/auth/setup", map[string]string{
+		"email": "owner@contoso.com", "name": "Owner", "password": "OwnerPassword123!",
+	}); code != http.StatusCreated {
+		t.Fatalf("setup expected 201, got %d: %s", code, raw)
+	}
+
+	// Owner configures Microsoft Entra ID via API
+	if code, raw := doJSON(t, ownerClient, http.MethodPut, ts.URL+"/api/v1/sso/providers/entra", map[string]any{
+		"enabled":       true,
+		"display_name":  "Microsoft Entra ID",
+		"issuer_url":    entraURL + "/" + tenantGUID, // intentionally omit /v2.0 to verify normalization!
+		"client_id":     "entra-client-id",
+		"client_secret": "entra-secret-xyz",
+	}); code != http.StatusOK {
+		t.Fatalf("configure entra expected 200, got %d: %s", code, raw)
+	}
+
+	runEntraFlow := func(client *http.Client, authCode string) *http.Response {
+		t.Helper()
+		nr := *client
+		nr.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		resp1, err := nr.Get(ts.URL + "/api/v1/auth/sso/entra/login")
+		if err != nil {
+			t.Fatalf("start Entra login: %v", err)
+		}
+		resp1.Body.Close()
+		if resp1.StatusCode != http.StatusFound {
+			t.Fatalf("expected 302 from Entra login start, got %d", resp1.StatusCode)
+		}
+		loc, _ := url.Parse(resp1.Header.Get("Location"))
+		state := loc.Query().Get("state")
+		nonce := loc.Query().Get("nonce")
+		if state == "" || nonce == "" {
+			t.Fatalf("expected both state and nonce in Entra authorize redirect, got %s", loc.String())
+		}
+		mu.Lock()
+		nonces[authCode] = nonce
+		mu.Unlock()
+		cbURL := loc.Query().Get("redirect_uri") + "?code=" + url.QueryEscape(authCode) + "&state=" + url.QueryEscape(state)
+		resp2, err := nr.Get(cbURL)
+		if err != nil {
+			t.Fatalf("Entra callback failed: %v", err)
+		}
+		resp2.Body.Close()
+		return resp2
+	}
+
+	// 1. Valid single-tenant Entra member (NO email, NO email_verified, Graph userinfo 403) -> signs in cleanly!
+	aliceClient := newTestHTTPClient(t)
+	cb := runEntraFlow(aliceClient, "code-member")
+	if cb.StatusCode != http.StatusFound || cb.Header.Get("Location") != "/" {
+		t.Fatalf("Entra member login expected redirect to /, got %d -> %q", cb.StatusCode, cb.Header.Get("Location"))
+	}
+	code, raw := doJSON(t, aliceClient, http.MethodGet, ts.URL+"/api/v1/auth/profile", nil)
+	if code != http.StatusOK {
+		t.Fatalf("Alice profile expected 200, got %d: %s", code, raw)
+	}
+	var aliceProf auth.UserProfile
+	_ = json.Unmarshal(raw, &aliceProf)
+	if aliceProf.Email != "alice@contoso.com" || len(aliceProf.Identities) != 1 || aliceProf.Identities[0].Provider != "entra" {
+		t.Fatalf("unexpected Entra profile: %+v", aliceProf)
+	}
+
+	// 2. Cross-tenant token (wrong tid) MUST be rejected!
+	evilClient := newTestHTTPClient(t)
+	cbEvil := runEntraFlow(evilClient, "code-wrong-tenant")
+	if !strings.HasPrefix(cbEvil.Header.Get("Location"), "/?sso_error=") {
+		t.Fatalf("expected cross-tenant Entra login to be rejected, got %q", cbEvil.Header.Get("Location"))
+	}
+
+	// 3. Unverified B2B guest (acct=1, no xms_edov) MUST be rejected!
+	guestClient := newTestHTTPClient(t)
+	cbGuest := runEntraFlow(guestClient, "code-unverified-guest")
+	if !strings.HasPrefix(cbGuest.Header.Get("Location"), "/?sso_error=") {
+		t.Fatalf("expected unverified Entra B2B guest to be rejected, got %q", cbGuest.Header.Get("Location"))
+	}
+
+	// 4. Nonce mismatch MUST be rejected!
+	replayClient := newTestHTTPClient(t)
+	cbReplay := runEntraFlow(replayClient, "code-bad-nonce")
+	if !strings.HasPrefix(cbReplay.Header.Get("Location"), "/?sso_error=") {
+		t.Fatalf("expected Entra nonce mismatch to be rejected, got %q", cbReplay.Header.Get("Location"))
 	}
 }

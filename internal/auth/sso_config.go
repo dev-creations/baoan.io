@@ -21,6 +21,7 @@ import (
 
 const (
 	SSOProviderGoogle = "google"
+	SSOProviderEntra  = "entra"
 	SSOProviderGitHub = "github"
 	SSOProviderGitLab = "gitlab"
 	SSOProviderOIDC   = "oidc"
@@ -29,6 +30,7 @@ const (
 // SupportedSSOProviders defines the canonical display order of built-in SSO providers.
 var SupportedSSOProviders = []string{
 	SSOProviderGoogle,
+	SSOProviderEntra,
 	SSOProviderGitHub,
 	SSOProviderGitLab,
 	SSOProviderOIDC,
@@ -48,6 +50,8 @@ type ExternalIdentity struct {
 	EmailVerified bool
 	Name          string
 	Username      string
+	Roles         []string
+	Groups        []string
 }
 
 // SSOStatePayload is HMAC-signed into a short-lived HttpOnly cookie to protect OAuth2/OIDC callbacks.
@@ -55,6 +59,7 @@ type SSOStatePayload struct {
 	Provider    string `json:"p"`
 	State       string `json:"s"`
 	Verifier    string `json:"v,omitempty"`
+	Nonce       string `json:"n,omitempty"`
 	Mode        string `json:"m"` // "login" | "link"
 	LinkUserID  string `json:"u,omitempty"`
 	RedirectURI string `json:"r"`
@@ -85,7 +90,7 @@ type resolvedSSOProvider struct {
 
 func IsValidSSOProvider(provider string) bool {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case SSOProviderGoogle, SSOProviderGitHub, SSOProviderGitLab, SSOProviderOIDC:
+	case SSOProviderGoogle, SSOProviderEntra, SSOProviderGitHub, SSOProviderGitLab, SSOProviderOIDC:
 		return true
 	default:
 		return false
@@ -96,6 +101,8 @@ func DefaultSSOProviderName(provider string) string {
 	switch strings.ToLower(strings.TrimSpace(provider)) {
 	case SSOProviderGoogle:
 		return "Google"
+	case SSOProviderEntra:
+		return "Microsoft Entra ID"
 	case SSOProviderGitHub:
 		return "GitHub"
 	case SSOProviderGitLab:
@@ -194,6 +201,27 @@ func (s *Service) envSSOProvider(provider string) *resolvedSSOProvider {
 				ClientSecret: s.cfg.GoogleClientSecret,
 				HasSecret:    true,
 				RedirectURL:  s.cfg.GoogleRedirectURL,
+			}
+		}
+	case SSOProviderEntra:
+		if s.cfg.EntraEnvEnabled() {
+			issuer, _, err := NormalizeEntraIssuer(s.cfg.EntraTenantID)
+			if err == nil && issuer != "" {
+				name := s.cfg.EntraDisplayName
+				if name == "" {
+					name = DefaultSSOProviderName(SSOProviderEntra)
+				}
+				return &resolvedSSOProvider{
+					Provider:     SSOProviderEntra,
+					DisplayName:  name,
+					Enabled:      true,
+					Source:       "env",
+					IssuerURL:    issuer,
+					ClientID:     s.cfg.EntraClientID,
+					ClientSecret: s.cfg.EntraClientSecret,
+					HasSecret:    true,
+					RedirectURL:  s.cfg.EntraRedirectURL,
+				}
 			}
 		}
 	case SSOProviderGitHub:
@@ -305,7 +333,7 @@ func (s *Service) resolveSSOProvider(ctx context.Context, provider string, decry
 	res := &resolvedSSOProvider{
 		Provider:    provider,
 		DisplayName: displayName,
-		Enabled:     enabled && clientID != "" && len(encSecret) > 0 && (provider != SSOProviderOIDC || issuerURL != ""),
+		Enabled:     enabled && clientID != "" && len(encSecret) > 0 && ((provider != SSOProviderOIDC && provider != SSOProviderEntra) || issuerURL != ""),
 		Source:      "database",
 		IssuerURL:   strings.TrimRight(issuerURL, "/"),
 		ClientID:    clientID,
@@ -389,6 +417,13 @@ func (s *Service) UpsertSSOProviderConfig(ctx context.Context, provider string, 
 		displayName = DefaultSSOProviderName(provider)
 	}
 	issuerURL := strings.TrimRight(strings.TrimSpace(in.IssuerURL), "/")
+	if provider == SSOProviderEntra && issuerURL != "" {
+		normIssuer, _, normErr := NormalizeEntraIssuer(issuerURL)
+		if normErr != nil {
+			return nil, &StatusError{Code: http.StatusBadRequest, Message: normErr.Error()}
+		}
+		issuerURL = normIssuer
+	}
 	if issuerURL == "" {
 		issuerURL = DefaultSSOIssuerURL(provider)
 	}
@@ -427,6 +462,9 @@ func (s *Service) UpsertSSOProviderConfig(ctx context.Context, provider string, 
 		}
 		if provider == SSOProviderOIDC && issuerURL == "" {
 			return nil, &StatusError{Code: http.StatusBadRequest, Message: "issuer_url is required for Custom OIDC"}
+		}
+		if provider == SSOProviderEntra && issuerURL == "" {
+			return nil, &StatusError{Code: http.StatusBadRequest, Message: "tenant ID or issuer URL is required for Microsoft Entra ID"}
 		}
 	}
 
