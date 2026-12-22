@@ -80,9 +80,9 @@ func TestProjectFavoritesPerUserAndBatchedProjectListing(t *testing.T) {
 		t.Fatalf("anon favorite expected 401, got %d", code)
 	}
 
-	// Member cannot favorite p1 (no access -> 403).
-	if code, _ := doJSON(t, member, http.MethodPut, ts.URL+"/api/v1/projects/"+p1+"/favorite", nil); code != http.StatusForbidden {
-		t.Fatalf("member favoriting inaccessible p1 expected 403, got %d", code)
+	// Member cannot favorite p1 (no access -> 403 or 404 under DB-level RLS).
+	if code, _ := doJSON(t, member, http.MethodPut, ts.URL+"/api/v1/projects/"+p1+"/favorite", nil); code != http.StatusForbidden && code != http.StatusNotFound {
+		t.Fatalf("member favoriting inaccessible p1 expected 403 or 404, got %d", code)
 	}
 
 	// Service tokens cannot favorite projects (403).

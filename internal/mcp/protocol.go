@@ -135,6 +135,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
 		return
 	}
+	mcpCtx := store.WithRLSActor(r.Context(), store.RLSActor{
+		ActorType:  "mcp_token",
+		UserID:     p.UserID,
+		UserRole:   p.UserRole,
+		ProjectIDs: p.ProjectIDs,
+		Scopes:     p.Scopes,
+	})
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxMCPBodyBytes)
 	rawBody, err := io.ReadAll(r.Body)
@@ -169,7 +176,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		responses := make([]rpcResponse, 0, len(batch))
 		for _, item := range batch {
-			if resp, send := s.dispatch(r.Context(), p, item); send {
+			if resp, send := s.dispatch(mcpCtx, p, item); send {
 				responses = append(responses, resp)
 			}
 		}
@@ -192,7 +199,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	resp, send := s.dispatch(r.Context(), p, req)
+	resp, send := s.dispatch(mcpCtx, p, req)
 	if !send {
 		w.WriteHeader(http.StatusAccepted)
 		return

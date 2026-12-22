@@ -104,7 +104,7 @@ func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, r
 			}
 		}
 	}
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		INSERT INTO radar_sources(
 			id, project_id, name, provider, repo_url, branch,
 			webhook_secret_hash, encrypted_webhook_secret, webhook_secret_nonce,
@@ -123,7 +123,7 @@ func (s *Service) CreateSource(ctx context.Context, projectID, name, provider, r
 func (s *Service) UpdateSource(ctx context.Context, projectID, sourceID, name, repoURL, branch string, enabled *bool, accessToken string, clearAccessToken bool) (*store.RadarSource, error) {
 	var cur store.RadarSource
 	var curEncTok, curTokNonce []byte
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		SELECT id, project_id, name, provider, repo_url, branch, enabled, last_scanned_at, created_at,
 		       encrypted_access_token, access_token_nonce
 		FROM radar_sources WHERE id = $1 AND project_id = $2
@@ -172,7 +172,7 @@ func (s *Service) UpdateSource(ctx context.Context, projectID, sourceID, name, r
 		}
 	}
 
-	_, err = s.store.Pool.Exec(ctx, `
+	_, err = s.store.DB(ctx).Exec(ctx, `
 		UPDATE radar_sources
 		SET name = $3, repo_url = $4, branch = $5, enabled = $6,
 		    encrypted_access_token = $7, access_token_nonce = $8
@@ -187,7 +187,7 @@ func (s *Service) UpdateSource(ctx context.Context, projectID, sourceID, name, r
 }
 
 func (s *Service) ListSources(ctx context.Context, projectID string) ([]store.RadarSource, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT id, project_id, name, provider, repo_url, branch,
 		       (encrypted_access_token IS NOT NULL AND octet_length(encrypted_access_token) > 0) AS has_access_token,
 		       enabled, last_scanned_at, created_at
@@ -210,7 +210,7 @@ func (s *Service) ListSources(ctx context.Context, projectID string) ([]store.Ra
 }
 
 func (s *Service) DeleteSource(ctx context.Context, projectID, sourceID string) error {
-	_, err := s.store.Pool.Exec(ctx, `DELETE FROM radar_sources WHERE id = $1 AND project_id = $2`, sourceID, projectID)
+	_, err := s.store.DB(ctx).Exec(ctx, `DELETE FROM radar_sources WHERE id = $1 AND project_id = $2`, sourceID, projectID)
 	return err
 }
 
@@ -218,7 +218,7 @@ func (s *Service) GetSource(ctx context.Context, sourceID string) (*store.RadarS
 	var src store.RadarSource
 	var whHash string
 	var encSecret, nonce []byte
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		SELECT id, project_id, name, provider, repo_url, branch, enabled, last_scanned_at, created_at,
 		       webhook_secret_hash, encrypted_webhook_secret, webhook_secret_nonce
 		FROM radar_sources WHERE id = $1
@@ -240,7 +240,7 @@ func (s *Service) GetSource(ctx context.Context, sourceID string) (*store.RadarS
 
 func (s *Service) ListRules(ctx context.Context, projectID string) ([]store.RadarRule, error) {
 	out := BuiltinRules()
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT id, project_id, rule_id, name, pattern, entropy_threshold, severity, enabled, created_at
 		FROM radar_rules WHERE project_id = $1 ORDER BY created_at DESC
 	`, projectID)
@@ -278,7 +278,7 @@ func (s *Service) CreateCustomRule(ctx context.Context, projectID, ruleID, name,
 		Severity:         severity,
 		Enabled:          true,
 	}
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		INSERT INTO radar_rules(id, project_id, rule_id, name, pattern, entropy_threshold, severity, enabled)
 		VALUES($1,$2,$3,$4,$5,$6,$7,TRUE)
 		RETURNING created_at
@@ -290,12 +290,12 @@ func (s *Service) CreateCustomRule(ctx context.Context, projectID, ruleID, name,
 }
 
 func (s *Service) DeleteCustomRule(ctx context.Context, projectID, id string) error {
-	_, err := s.store.Pool.Exec(ctx, `DELETE FROM radar_rules WHERE id = $1 AND project_id = $2`, id, projectID)
+	_, err := s.store.DB(ctx).Exec(ctx, `DELETE FROM radar_rules WHERE id = $1 AND project_id = $2`, id, projectID)
 	return err
 }
 
 func (s *Service) customRulesForProject(ctx context.Context, projectID string) ([]store.RadarRule, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT rule_id, name, pattern, entropy_threshold, severity, enabled
 		FROM radar_rules WHERE project_id = $1 AND enabled = TRUE
 	`, projectID)
@@ -355,7 +355,7 @@ func (s *Service) sourceAccessToken(ctx context.Context, projectID, sourceID str
 		return ""
 	}
 	var encTok, nonce []byte
-	if err := s.store.Pool.QueryRow(ctx, `
+	if err := s.store.DB(ctx).QueryRow(ctx, `
 		SELECT encrypted_access_token, access_token_nonce FROM radar_sources WHERE id = $1 AND project_id = $2
 	`, sourceID, projectID).Scan(&encTok, &nonce); err != nil || len(encTok) == 0 || len(nonce) == 0 {
 		return ""
@@ -399,7 +399,7 @@ func (s *Service) scanSource(ctx context.Context, projectID, sourceID string) ([
 	if err := s.RecordFindings(ctx, src.ProjectID, &src.ID, matches); err != nil {
 		return matches, err
 	}
-	_, _ = s.store.Pool.Exec(ctx, `UPDATE radar_sources SET last_scanned_at = NOW() WHERE id = $1`, src.ID)
+	_, _ = s.store.DB(ctx).Exec(ctx, `UPDATE radar_sources SET last_scanned_at = NOW() WHERE id = $1`, src.ID)
 	return matches, nil
 }
 
@@ -407,7 +407,7 @@ func (s *Service) RecordFindings(ctx context.Context, projectID string, sourceID
 	var newlyInserted []Match
 	for _, m := range matches {
 		var inserted bool
-		err := s.store.Pool.QueryRow(ctx, `
+		err := s.store.DB(ctx).QueryRow(ctx, `
 			INSERT INTO radar_findings(
 				id, source_id, project_id, rule_id, rule_name, severity, file_path, line_number,
 				commit_sha, author, fingerprint, match_preview_redacted, status
@@ -444,7 +444,7 @@ func (s *Service) ListFindings(ctx context.Context, projectID, status string) ([
 	}
 	query += ` ORDER BY created_at DESC LIMIT 200`
 
-	rows, err := s.store.Pool.Query(ctx, query, args...)
+	rows, err := s.store.DB(ctx).Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -468,7 +468,7 @@ func (s *Service) UpdateFindingStatus(ctx context.Context, projectID, findingID,
 	if status != "open" && status != "ignored" && status != "resolved" {
 		return errors.New("status must be open, ignored, or resolved")
 	}
-	_, err := s.store.Pool.Exec(ctx, `
+	_, err := s.store.DB(ctx).Exec(ctx, `
 		UPDATE radar_findings
 		SET status = $3, resolved_by = $4, updated_at = NOW()
 		WHERE id = $1 AND project_id = $2

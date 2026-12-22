@@ -173,8 +173,8 @@ func (s *Server) toolListSecretKeys(ctx context.Context, p *auth.MCPPrincipal, r
 	if err != nil {
 		return nil, err
 	}
-	// STRICT ZERO-SECRET-READ: includeValues is ALWAYS false.
-	list, err := s.vault.ListSecretsWithValues(ctx, proj.ID, env.ID, folder, false)
+	// STRICT ZERO-SECRET-READ: queries only secrets metadata (PostgreSQL RLS blocks mcp_token from secret_versions).
+	list, err := s.vault.ListSecretMetadata(ctx, proj.ID, env.ID, folder)
 	if err != nil {
 		return nil, err
 	}
@@ -219,12 +219,12 @@ func (s *Server) toolCompareEnvironments(ctx context.Context, p *auth.MCPPrincip
 	if folder == "" {
 		folder = "*"
 	}
-	// STRICT ZERO-SECRET-READ: compare exclusively via DEK-keyed value_hash.
-	srcList, err := s.vault.ListSecretsWithValues(ctx, proj.ID, srcEnv.ID, folder, false)
+	// STRICT ZERO-SECRET-READ: compare exclusively via persisted DEK-keyed value_hash without querying secret_versions.
+	srcList, err := s.vault.ListSecretMetadata(ctx, proj.ID, srcEnv.ID, folder)
 	if err != nil {
 		return nil, err
 	}
-	dstList, err := s.vault.ListSecretsWithValues(ctx, proj.ID, dstEnv.ID, folder, false)
+	dstList, err := s.vault.ListSecretMetadata(ctx, proj.ID, dstEnv.ID, folder)
 	if err != nil {
 		return nil, err
 	}
@@ -400,7 +400,8 @@ func (s *Server) toolCopySecrets(ctx context.Context, p *auth.MCPPrincipal, raw 
 	if err != nil {
 		return nil, err
 	}
-	copied, skipped, err := s.vault.CopySecrets(ctx, proj.ID, srcEnv.ID, dstEnv.ID, args.FolderPath, args.Keys, args.Overwrite, p.ActorLabel())
+	// Server-side copy within the authorized project (plaintext never returned through MCP).
+	copied, skipped, err := s.vault.CopySecrets(store.WithProjectWorkerActor(ctx, proj.ID), proj.ID, srcEnv.ID, dstEnv.ID, args.FolderPath, args.Keys, args.Overwrite, p.ActorLabel())
 	if err != nil {
 		return nil, err
 	}
@@ -439,7 +440,7 @@ func (s *Server) toolDeleteSecret(ctx context.Context, p *auth.MCPPrincipal, raw
 			return nil, err
 		}
 		folder := vault.NormalizeFolder(args.FolderPath)
-		list, err := s.vault.ListSecretsWithValues(ctx, proj.ID, env.ID, folder, false)
+		list, err := s.vault.ListSecretMetadata(ctx, proj.ID, env.ID, folder)
 		if err != nil {
 			return nil, err
 		}

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/dev-creations/baoan.io/internal/auth"
+	"github.com/dev-creations/baoan.io/internal/store"
 )
 
 func (s *Server) registerSyncTools() {
@@ -458,7 +459,7 @@ func (s *Server) toolDiffSync(ctx context.Context, p *auth.MCPPrincipal, raw jso
 	if err != nil {
 		return nil, err
 	}
-	diff, known, err := s.sync.DiffSync(ctx, proj.ID, args.SyncID)
+	diff, known, err := s.sync.DiffSync(store.WithProjectWorkerActor(ctx, proj.ID), proj.ID, args.SyncID)
 	if err != nil {
 		return nil, err
 	}
@@ -480,7 +481,7 @@ func (s *Server) toolRunSync(ctx context.Context, p *auth.MCPPrincipal, raw json
 	if err != nil {
 		return nil, err
 	}
-	run, err := s.sync.RunSyncForProject(ctx, proj.ID, args.SyncID, "mcp")
+	run, err := s.sync.RunSyncForProject(store.WithProjectWorkerActor(ctx, proj.ID), proj.ID, args.SyncID, "mcp")
 	s.store.WriteAudit(ctx, p.ActorType(), p.ActorID(), p.ActorLabel(), "sync.run", "secret_sync", args.SyncID, &proj.ID, map[string]any{"via": "mcp"}, p.IPAddress)
 	if err != nil {
 		return nil, err

@@ -17,7 +17,7 @@ func (s *Store) EnqueueJob(ctx context.Context, kind string, payload any) error 
 	if err != nil {
 		return err
 	}
-	_, err = s.Pool.Exec(ctx, `INSERT INTO jobs(kind, payload) VALUES($1, $2)`, kind, b)
+	_, err = s.DB(ctx).Exec(ctx, `INSERT INTO jobs(kind, payload) VALUES($1, $2)`, kind, b)
 	return err
 }
 
@@ -154,7 +154,7 @@ func (s *Store) WriteAudit(ctx context.Context, actorType, actorID, actorLabel, 
 		meta = map[string]any{}
 	}
 	b, _ := json.Marshal(meta)
-	_, err := s.Pool.Exec(ctx, `
+	_, err := s.DB(ctx).Exec(ctx, `
 		INSERT INTO audit_logs(id, actor_type, actor_id, actor_label, action, resource_type, resource_id, project_id, metadata, ip_address)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 	`, uuid.NewString(), actorType, actorID, actorLabel, action, resourceType, resourceID, projectID, b, "")

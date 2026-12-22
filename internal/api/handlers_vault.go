@@ -156,13 +156,12 @@ func (s *Server) handleUnfavoriteProject(w http.ResponseWriter, r *http.Request)
 }
 
 func (s *Server) handleSetProjectFavorite(w http.ResponseWriter, r *http.Request, favorite bool) {
+	if _, ok := s.requireUserSession(w, r, "only user sessions can favorite projects"); !ok {
+		return
+	}
 	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read", "viewer")
 	if err != nil {
 		writeErr(w, code, err.Error())
-		return
-	}
-	if p.Type != "user" {
-		writeErr(w, http.StatusForbidden, "only user sessions can favorite projects")
 		return
 	}
 	if err := s.vault.SetProjectFavorite(r.Context(), p.UserID, proj.ID, favorite); err != nil {

@@ -63,7 +63,7 @@ func (s *Service) CreateBundle(ctx context.Context, projectID, envID, folderPath
 		Rules:         rules,
 		MCPPolicy:     mcp,
 	}
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		INSERT INTO agent_bundles(id, project_id, environment_id, folder_path, name, description, default_action, rules, mcp_policy)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
 		RETURNING created_at, updated_at
@@ -75,7 +75,7 @@ func (s *Service) CreateBundle(ctx context.Context, projectID, envID, folderPath
 }
 
 func (s *Service) ListBundles(ctx context.Context, projectID string) ([]store.AgentBundle, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT ab.id, ab.project_id, ab.environment_id, e.slug, ab.folder_path, ab.name, ab.description,
 		       ab.default_action, ab.rules, ab.mcp_policy, ab.created_at, ab.updated_at
 		FROM agent_bundles ab
@@ -122,7 +122,7 @@ func (s *Service) UpdateBundle(ctx context.Context, projectID, bundleID, envID, 
 	mcpB, _ := json.Marshal(mcp)
 
 	var b store.AgentBundle
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		UPDATE agent_bundles
 		SET environment_id = $3, folder_path = $4, name = $5, description = $6,
 		    default_action = $7, rules = $8, mcp_policy = $9, updated_at = NOW()
@@ -143,7 +143,7 @@ func (s *Service) UpdateBundle(ctx context.Context, projectID, bundleID, envID, 
 }
 
 func (s *Service) DeleteBundle(ctx context.Context, projectID, bundleID string) error {
-	_, err := s.store.Pool.Exec(ctx, `DELETE FROM agent_bundles WHERE id = $1 AND project_id = $2`, bundleID, projectID)
+	_, err := s.store.DB(ctx).Exec(ctx, `DELETE FROM agent_bundles WHERE id = $1 AND project_id = $2`, bundleID, projectID)
 	return err
 }
 
@@ -153,7 +153,7 @@ func (s *Service) CreateSession(ctx context.Context, projectID, bundleID, label 
 
 func (s *Service) CreateSessionWithOptions(ctx context.Context, projectID, bundleID, label string, ttlMinutes, maxTTLMinutes int, slidingWindow bool, createdBy string) (*store.AgentSession, string, error) {
 	var exists bool
-	if err := s.store.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_bundles WHERE id = $1 AND project_id = $2)`, bundleID, projectID).Scan(&exists); err != nil {
+	if err := s.store.DB(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_bundles WHERE id = $1 AND project_id = $2)`, bundleID, projectID).Scan(&exists); err != nil {
 		return nil, "", err
 	}
 	if !exists {
@@ -211,7 +211,7 @@ func (s *Service) CreateSessionWithOptions(ctx context.Context, projectID, bundl
 	if createdBy != "" {
 		creator = &createdBy
 	}
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		INSERT INTO agent_sessions(id, bundle_id, label, token_prefix, token_hash, ttl_minutes, sliding_window, expires_at, max_expires_at, created_by)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 		RETURNING created_at
@@ -223,7 +223,7 @@ func (s *Service) CreateSessionWithOptions(ctx context.Context, projectID, bundl
 }
 
 func (s *Service) ListSessions(ctx context.Context, projectID string) ([]store.AgentSession, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT s.id, s.bundle_id, b.name, s.label, s.token_prefix, s.ttl_minutes, s.sliding_window,
 		       s.expires_at, s.max_expires_at, s.last_used_at, s.revoked_at, s.created_at
 		FROM agent_sessions s
@@ -252,7 +252,7 @@ func (s *Service) ListSessions(ctx context.Context, projectID string) ([]store.A
 }
 
 func (s *Service) RevokeSession(ctx context.Context, projectID, sessionID string) error {
-	tag, err := s.store.Pool.Exec(ctx, `
+	tag, err := s.store.DB(ctx).Exec(ctx, `
 		UPDATE agent_sessions s
 		SET revoked_at = NOW()
 		FROM agent_bundles b
@@ -324,7 +324,8 @@ func (s *Service) ResolveAgentToken(ctx context.Context, rawToken string) (*Reso
 		sess.LastUsedAt = &now
 	}
 
-	secretsMap, err := s.vault.GetSecretsMap(ctx, b.ProjectID, b.EnvironmentID, b.FolderPath)
+	// Read secrets strictly under an agent_session RLS actor locked to this bundle's (project, environment).
+	secretsMap, err := s.vault.GetSecretsMap(store.WithAgentSessionActor(ctx, b.ProjectID, b.EnvironmentID), b.ProjectID, b.EnvironmentID, b.FolderPath)
 	if err != nil {
 		return nil, err
 	}
@@ -339,7 +340,7 @@ func (s *Service) RecordAuditEvent(ctx context.Context, ev store.AgentAuditEvent
 		ev.InjectedSecrets = []string{}
 	}
 	injB, _ := json.Marshal(ev.InjectedSecrets)
-	_, _ = s.store.Pool.Exec(ctx, `
+	_, _ = s.store.DB(ctx).Exec(ctx, `
 		INSERT INTO agent_audit_events(id, session_id, bundle_id, protocol, method, target_host, target_path, mcp_tool, decision, status_code, injected_secrets, redacted_response_count, latency_ms)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 	`, ev.ID, ev.SessionID, ev.BundleID, ev.Protocol, ev.Method, ev.TargetHost, ev.TargetPath, ev.MCPTool, ev.Decision, ev.StatusCode, injB, ev.RedactedResponseCount, ev.LatencyMs)
@@ -349,7 +350,7 @@ func (s *Service) ListAuditEvents(ctx context.Context, projectID string, limit i
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT e.id, e.session_id, e.bundle_id, e.protocol, e.method, e.target_host, e.target_path,
 		       e.mcp_tool, e.decision, e.status_code, e.injected_secrets, e.redacted_response_count, e.latency_ms, e.created_at
 		FROM agent_audit_events e

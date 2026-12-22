@@ -245,7 +245,7 @@ func (s *Service) CreateUser(ctx context.Context, email, name, password, role st
 		OIDCSub:      oidcSub,
 	}
 
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		INSERT INTO users(id, email, name, password_hash, role, oidc_sub)
 		VALUES($1, $2, $3, $4, $5, $6)
 		RETURNING created_at
@@ -282,7 +282,7 @@ func (s *Service) AuthenticatePassword(ctx context.Context, email, password stri
 
 func (s *Service) GetUserByID(ctx context.Context, userID string) (*store.User, error) {
 	var u store.User
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		SELECT id, email, name, role, oidc_sub, totp_enabled, created_at
 		FROM users WHERE id = $1
 	`, userID).Scan(&u.ID, &u.Email, &u.Name, &u.Role, &u.OIDCSub, &u.TOTPEnabled, &u.CreatedAt)
@@ -386,7 +386,7 @@ func (s *Service) CreateServiceToken(ctx context.Context, projectID, name string
 	if createdBy != "" {
 		creator = &createdBy
 	}
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		INSERT INTO service_tokens(id, project_id, name, token_prefix, token_hash, scopes, environment_slugs, expires_at, created_by)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
 		RETURNING created_at
@@ -398,7 +398,7 @@ func (s *Service) CreateServiceToken(ctx context.Context, projectID, name string
 }
 
 func (s *Service) ListServiceTokens(ctx context.Context, projectID string) ([]store.ServiceToken, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT id, project_id, name, token_prefix, scopes, environment_slugs, expires_at, revoked_at, last_used_at, created_at
 		FROM service_tokens
 		WHERE project_id = $1
@@ -424,7 +424,7 @@ func (s *Service) ListServiceTokens(ctx context.Context, projectID string) ([]st
 }
 
 func (s *Service) RevokeServiceToken(ctx context.Context, projectID, tokenID string) error {
-	_, err := s.store.Pool.Exec(ctx, `
+	_, err := s.store.DB(ctx).Exec(ctx, `
 		UPDATE service_tokens SET revoked_at = NOW()
 		WHERE id = $1 AND project_id = $2
 	`, tokenID, projectID)
@@ -505,7 +505,23 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "authentication required"})
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(WithPrincipal(r.Context(), p)))
+		ctx := WithPrincipal(r.Context(), p)
+		switch p.Type {
+		case "user":
+			ctx = store.WithRLSActor(ctx, store.RLSActor{
+				ActorType: "user",
+				UserID:    p.UserID,
+				UserRole:  p.Role,
+			})
+		case "service_token":
+			ctx = store.WithRLSActor(ctx, store.RLSActor{
+				ActorType: "service_token",
+				ProjectID: p.TokenProjectID,
+				Envs:      p.TokenEnvSlugs,
+				Scopes:    p.TokenScopes,
+			})
+		}
+		next.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

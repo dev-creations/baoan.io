@@ -267,7 +267,7 @@ func (s *Service) UpdateSSOPolicy(ctx context.Context, actorRole string, in Upda
 	mappingsJSON, _ := json.Marshal(mappings)
 
 	var updatedAt = current.UpdatedAt
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		INSERT INTO global_settings(
 			id, disable_local_registration, enforce_sso, enforce_sso_allow_owner,
 			sso_auto_provision, sso_allowed_domains, sso_role_mappings, updated_at

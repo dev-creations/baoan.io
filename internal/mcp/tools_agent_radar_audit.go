@@ -812,12 +812,12 @@ func (s *Server) toolQueryAuditLogs(ctx context.Context, p *auth.MCPPrincipal, r
 		whereClause = " WHERE " + strings.Join(conds, " AND ")
 	}
 	var total int
-	if err := s.store.Pool.QueryRow(ctx, "SELECT COUNT(*) FROM audit_logs"+whereClause, sqlArgs...).Scan(&total); err != nil {
+	if err := s.store.DB(ctx).QueryRow(ctx, "SELECT COUNT(*) FROM audit_logs"+whereClause, sqlArgs...).Scan(&total); err != nil {
 		return nil, err
 	}
 	limitPH := addArg(limit)
 	offsetPH := addArg(offset)
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT id, actor_type, actor_id, actor_label, action, resource_type, resource_id, project_id, metadata, created_at
 		FROM audit_logs`+whereClause+`
 		ORDER BY created_at DESC, id DESC

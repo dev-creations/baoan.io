@@ -61,7 +61,7 @@ func RoleSatisfies(actual, required string) bool {
 }
 
 func (s *Service) ListUsers(ctx context.Context) ([]store.User, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT id, email, name, role, oidc_sub, created_at
 		FROM users
 		ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, created_at ASC
@@ -88,7 +88,7 @@ func (s *Service) UpdateUserRole(ctx context.Context, userID, role, actingRole s
 		return &StatusError{Code: http.StatusBadRequest, Message: "role must be owner, admin, or member"}
 	}
 
-	tx, err := s.store.Pool.Begin(ctx)
+	tx, err := s.store.BeginTx(ctx)
 	if err != nil {
 		return err
 	}
@@ -134,7 +134,7 @@ func (s *Service) DeleteUser(ctx context.Context, targetUserID, actingUserID, ac
 		return &StatusError{Code: http.StatusBadRequest, Message: "you cannot delete your own account"}
 	}
 
-	tx, err := s.store.Pool.Begin(ctx)
+	tx, err := s.store.BeginTx(ctx)
 	if err != nil {
 		return err
 	}
@@ -175,7 +175,7 @@ func (s *Service) DeleteUser(ctx context.Context, targetUserID, actingUserID, ac
 
 func (s *Service) ChangePassword(ctx context.Context, userID, currentPassword, newPassword, keepSessionToken string) error {
 	var pwHash string
-	if err := s.store.Pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&pwHash); err != nil {
+	if err := s.store.DB(ctx).QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&pwHash); err != nil {
 		return errors.New("user not found")
 	}
 	if pwHash != "" && !crypto.VerifyPassword(currentPassword, pwHash) {
@@ -185,14 +185,14 @@ func (s *Service) ChangePassword(ctx context.Context, userID, currentPassword, n
 	if err != nil {
 		return err
 	}
-	if _, err := s.store.Pool.Exec(ctx, `UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1`, userID, newHash); err != nil {
+	if _, err := s.store.DB(ctx).Exec(ctx, `UPDATE users SET password_hash = $2, updated_at = NOW() WHERE id = $1`, userID, newHash); err != nil {
 		return err
 	}
 	// Revoke all other sessions for this user after password rotation
 	if keepSessionToken != "" {
-		_, _ = s.store.Pool.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2`, userID, crypto.HashToken(keepSessionToken))
+		_, _ = s.store.DB(ctx).Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2`, userID, crypto.HashToken(keepSessionToken))
 	} else {
-		_, _ = s.store.Pool.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
+		_, _ = s.store.DB(ctx).Exec(ctx, `DELETE FROM sessions WHERE user_id = $1`, userID)
 	}
 	return nil
 }
@@ -214,7 +214,7 @@ type UserProfile struct {
 func (s *Service) GetUserProfile(ctx context.Context, userID string) (*UserProfile, error) {
 	var prof UserProfile
 	var createdAt store.User
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		SELECT id, email, name, role, (password_hash <> ''), totp_enabled, created_at
 		FROM users WHERE id = $1
 	`, userID).Scan(&prof.ID, &prof.Email, &prof.Name, &prof.Role, &prof.HasPassword, &prof.TOTPEnabled, &createdAt.CreatedAt)
@@ -226,7 +226,7 @@ func (s *Service) GetUserProfile(ctx context.Context, userID string) (*UserProfi
 	}
 	prof.CreatedAt = createdAt.CreatedAt.Format("2006-01-02T15:04:05Z07:00")
 	if prof.TOTPEnabled {
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM user_recovery_codes WHERE user_id = $1 AND used_at IS NULL`, userID).Scan(&prof.RecoveryCodesRemaining)
+		_ = s.store.DB(ctx).QueryRow(ctx, `SELECT COUNT(*) FROM user_recovery_codes WHERE user_id = $1 AND used_at IS NULL`, userID).Scan(&prof.RecoveryCodesRemaining)
 	}
 
 	identities, err := s.ListUserIdentities(ctx, userID)
@@ -244,7 +244,7 @@ func (s *Service) GetUserProfile(ctx context.Context, userID string) (*UserProfi
 }
 
 func (s *Service) ListUserSessions(ctx context.Context, userID, currentSessionID string) ([]store.UserSession, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT id, ip_address, user_agent, created_at, last_seen_at, expires_at
 		FROM sessions
 		WHERE user_id = $1 AND expires_at > NOW()
@@ -268,7 +268,7 @@ func (s *Service) ListUserSessions(ctx context.Context, userID, currentSessionID
 }
 
 func (s *Service) RevokeUserSession(ctx context.Context, userID, sessionID string) error {
-	tag, err := s.store.Pool.Exec(ctx, `DELETE FROM sessions WHERE id = $1 AND user_id = $2`, sessionID, userID)
+	tag, err := s.store.DB(ctx).Exec(ctx, `DELETE FROM sessions WHERE id = $1 AND user_id = $2`, sessionID, userID)
 	if err != nil {
 		return err
 	}
@@ -279,7 +279,7 @@ func (s *Service) RevokeUserSession(ctx context.Context, userID, sessionID strin
 }
 
 func (s *Service) RevokeOtherUserSessions(ctx context.Context, userID, currentSessionID string) (int64, error) {
-	tag, err := s.store.Pool.Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, userID, currentSessionID)
+	tag, err := s.store.DB(ctx).Exec(ctx, `DELETE FROM sessions WHERE user_id = $1 AND id <> $2`, userID, currentSessionID)
 	if err != nil {
 		return 0, err
 	}
@@ -295,7 +295,7 @@ func (s *Service) UpdateUserProfile(ctx context.Context, userID, name string) (*
 		return nil, &StatusError{Code: http.StatusBadRequest, Message: "name must be 120 characters or fewer"}
 	}
 	var u store.User
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		UPDATE users SET name = $2, updated_at = NOW()
 		WHERE id = $1
 		RETURNING id, email, name, role, created_at
@@ -317,7 +317,7 @@ func (s *Service) GetProjectRole(ctx context.Context, projectID, userID, globalR
 		return "owner", nil
 	}
 	var role string
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		SELECT role FROM project_members WHERE project_id = $1 AND user_id = $2
 	`, projectID, userID).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -336,7 +336,7 @@ func (s *Service) GetProjectRole(ctx context.Context, projectID, userID, globalR
 }
 
 func (s *Service) ListProjectMembers(ctx context.Context, projectID string) ([]store.ProjectMember, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT pm.project_id, pm.user_id, u.email, u.name, u.role, pm.role, pm.created_at
 		FROM project_members pm
 		JOIN users u ON u.id = pm.user_id
@@ -368,7 +368,7 @@ func (s *Service) UpsertProjectMember(ctx context.Context, projectID, emailOrUse
 		return nil, &StatusError{Code: http.StatusForbidden, Message: "only project owners can assign the owner role"}
 	}
 
-	tx, err := s.store.Pool.Begin(ctx)
+	tx, err := s.store.BeginTx(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -434,7 +434,7 @@ func (s *Service) UpsertProjectMember(ctx context.Context, projectID, emailOrUse
 }
 
 func (s *Service) RemoveProjectMember(ctx context.Context, projectID, userID, actingProjectRole string) error {
-	tx, err := s.store.Pool.Begin(ctx)
+	tx, err := s.store.BeginTx(ctx)
 	if err != nil {
 		return err
 	}

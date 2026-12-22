@@ -262,7 +262,7 @@ func (s *Service) LinkSSOIdentity(ctx context.Context, userID string, ident *Ext
 
 // ListUserIdentities lists all SSO identities connected to a user.
 func (s *Service) ListUserIdentities(ctx context.Context, userID string) ([]store.UserIdentity, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT id, user_id, provider, provider_email, provider_username, created_at
 		FROM user_identities
 		WHERE user_id = $1
@@ -291,7 +291,7 @@ func (s *Service) UnlinkSSOIdentity(ctx context.Context, userID, provider string
 		return &StatusError{Code: http.StatusNotFound, Message: "unsupported SSO provider"}
 	}
 
-	tx, err := s.store.Pool.Begin(ctx)
+	tx, err := s.store.BeginTx(ctx)
 	if err != nil {
 		return err
 	}

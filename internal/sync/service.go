@@ -111,7 +111,7 @@ func (s *Service) CreateConnection(ctx context.Context, projectID, name, provide
 		Provider:      providerID,
 		ConfigPreview: s.redactConfig(prov.Meta(), cleanCfg),
 	}
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		INSERT INTO sync_connections(id, project_id, name, provider, encrypted_config, config_nonce)
 		VALUES($1,$2,$3,$4,$5,$6)
 		RETURNING created_at, updated_at
@@ -131,12 +131,12 @@ func (s *Service) ListConnections(ctx context.Context, projectID string) ([]stor
 		err  error
 	)
 	if projectID == "" {
-		rows, err = s.store.Pool.Query(ctx, `
+		rows, err = s.store.DB(ctx).Query(ctx, `
 			SELECT id, COALESCE(project_id::text, ''), name, provider, encrypted_config, config_nonce, created_at, updated_at
 			FROM sync_connections WHERE project_id IS NULL ORDER BY created_at DESC
 		`)
 	} else {
-		rows, err = s.store.Pool.Query(ctx, `
+		rows, err = s.store.DB(ctx).Query(ctx, `
 			SELECT id, COALESCE(project_id::text, ''), name, provider, encrypted_config, config_nonce, created_at, updated_at
 			FROM sync_connections WHERE project_id = $1 OR project_id IS NULL
 			ORDER BY (project_id IS NULL) DESC, created_at DESC
@@ -172,12 +172,12 @@ func (s *Service) UpdateConnection(ctx context.Context, projectID, connID, name 
 	var cur store.SyncConnection
 	var err error
 	if projectID == "" {
-		err = s.store.Pool.QueryRow(ctx, `
+		err = s.store.DB(ctx).QueryRow(ctx, `
 			SELECT id, COALESCE(project_id::text, ''), name, provider, encrypted_config, config_nonce, created_at, updated_at
 			FROM sync_connections WHERE id = $1 AND project_id IS NULL
 		`, connID).Scan(&cur.ID, &cur.ProjectID, &cur.Name, &cur.Provider, &cur.EncryptedConfig, &cur.ConfigNonce, &cur.CreatedAt, &cur.UpdatedAt)
 	} else {
-		err = s.store.Pool.QueryRow(ctx, `
+		err = s.store.DB(ctx).QueryRow(ctx, `
 			SELECT id, COALESCE(project_id::text, ''), name, provider, encrypted_config, config_nonce, created_at, updated_at
 			FROM sync_connections WHERE id = $1 AND project_id = $2
 		`, connID, projectID).Scan(&cur.ID, &cur.ProjectID, &cur.Name, &cur.Provider, &cur.EncryptedConfig, &cur.ConfigNonce, &cur.CreatedAt, &cur.UpdatedAt)
@@ -223,13 +223,13 @@ func (s *Service) UpdateConnection(ctx context.Context, projectID, connID, name 
 		return nil, err
 	}
 	if projectID == "" {
-		err = s.store.Pool.QueryRow(ctx, `
+		err = s.store.DB(ctx).QueryRow(ctx, `
 			UPDATE sync_connections SET name = $2, encrypted_config = $3, config_nonce = $4, updated_at = NOW()
 			WHERE id = $1 AND project_id IS NULL
 			RETURNING updated_at
 		`, connID, cur.Name, encCfg, nonce).Scan(&cur.UpdatedAt)
 	} else {
-		err = s.store.Pool.QueryRow(ctx, `
+		err = s.store.DB(ctx).QueryRow(ctx, `
 			UPDATE sync_connections SET name = $3, encrypted_config = $4, config_nonce = $5, updated_at = NOW()
 			WHERE id = $1 AND project_id = $2
 			RETURNING updated_at
@@ -249,9 +249,9 @@ func (s *Service) DeleteConnection(ctx context.Context, projectID, connID string
 		err error
 	)
 	if projectID == "" {
-		tag, err = s.store.Pool.Exec(ctx, `DELETE FROM sync_connections WHERE id = $1 AND project_id IS NULL`, connID)
+		tag, err = s.store.DB(ctx).Exec(ctx, `DELETE FROM sync_connections WHERE id = $1 AND project_id IS NULL`, connID)
 	} else {
-		tag, err = s.store.Pool.Exec(ctx, `DELETE FROM sync_connections WHERE id = $1 AND project_id = $2`, connID, projectID)
+		tag, err = s.store.DB(ctx).Exec(ctx, `DELETE FROM sync_connections WHERE id = $1 AND project_id = $2`, connID, projectID)
 	}
 	if err != nil {
 		return err
@@ -284,7 +284,7 @@ func (s *Service) redactConfig(meta ProviderMeta, cfg map[string]any) map[string
 
 func (s *Service) lookupAccessibleConnection(ctx context.Context, projectID, connectionID string) (provider, connScope string, err error) {
 	var connProjID string
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		SELECT provider, COALESCE(project_id::text, '')
 		FROM sync_connections
 		WHERE id = $1 AND (project_id = $2 OR project_id IS NULL)
@@ -362,7 +362,7 @@ func (s *Service) CreateSync(ctx context.Context, projectID, envID, folderPath, 
 	if envID == "" {
 		sy.EnvironmentSlug = "*"
 	}
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		INSERT INTO secret_syncs(id, project_id, environment_id, folder_path, connection_id, name, target_config, secret_scope, auto_sync, delete_removed, enabled)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 		RETURNING created_at, updated_at
@@ -374,7 +374,7 @@ func (s *Service) CreateSync(ctx context.Context, projectID, envID, folderPath, 
 }
 
 func (s *Service) ListSyncs(ctx context.Context, projectID string) ([]store.SecretSync, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT sy.id, sy.project_id, COALESCE(sy.environment_id::text, ''), COALESCE(e.slug, '*'), sy.folder_path,
 		       sy.connection_id, sc.name,
 		       CASE WHEN sc.project_id IS NULL THEN 'organization' ELSE 'project' END,
@@ -446,7 +446,7 @@ func (s *Service) UpdateSync(ctx context.Context, projectID, syncID, envID, fold
 	targetJSON, _ := json.Marshal(targetCfg)
 
 	var sy store.SecretSync
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		UPDATE secret_syncs
 		SET environment_id = $3, folder_path = $4, connection_id = $5, name = $6,
 		    target_config = $7, secret_scope = CASE WHEN $8 <> '' THEN $8 ELSE secret_scope END,
@@ -476,7 +476,7 @@ func (s *Service) UpdateSync(ctx context.Context, projectID, syncID, envID, fold
 // GetSyncEnvSlug returns the environment slug ("*" for all-environments syncs) for a sync owned by projectID.
 func (s *Service) GetSyncEnvSlug(ctx context.Context, projectID, syncID string) (string, error) {
 	var slug string
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		SELECT COALESCE(e.slug, '*')
 		FROM secret_syncs sy
 		LEFT JOIN environments e ON e.id = sy.environment_id
@@ -489,7 +489,7 @@ func (s *Service) GetSyncEnvSlug(ctx context.Context, projectID, syncID string) 
 }
 
 func (s *Service) DeleteSync(ctx context.Context, projectID, syncID string) error {
-	_, err := s.store.Pool.Exec(ctx, `DELETE FROM secret_syncs WHERE id = $1 AND project_id = $2`, syncID, projectID)
+	_, err := s.store.DB(ctx).Exec(ctx, `DELETE FROM secret_syncs WHERE id = $1 AND project_id = $2`, syncID, projectID)
 	return err
 }
 
@@ -497,7 +497,7 @@ func (s *Service) ListSyncRuns(ctx context.Context, projectID, syncID string, li
 	if limit <= 0 || limit > 100 {
 		limit = 25
 	}
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT sr.id, sr.sync_id, sr.trigger, sr.status, sr.added_count, sr.updated_count, sr.deleted_count, sr.diff_summary, sr.error_message, sr.started_at, sr.finished_at
 		FROM sync_runs sr
 		JOIN secret_syncs sy ON sy.id = sr.sync_id
@@ -562,7 +562,7 @@ func (s *Service) loadSyncAndConnection(ctx context.Context, projectID, syncID s
 		`
 		args = []any{syncID}
 	}
-	err := s.store.Pool.QueryRow(ctx, query, args...).Scan(
+	err := s.store.DB(ctx).QueryRow(ctx, query, args...).Scan(
 		&sy.ID, &sy.ProjectID, &sy.EnvironmentID, &sy.EnvironmentSlug, &sy.FolderPath, &sy.ConnectionID,
 		&sy.Name, &targetB, &sy.SecretScope, &sy.AutoSync, &sy.DeleteRemoved, &sy.Enabled, &sy.LastStatus,
 		&providerID, &connProjectID, &encCfg, &nonce,
@@ -787,8 +787,8 @@ func (s *Service) runSync(ctx context.Context, projectID, syncID, trigger, onlyE
 		StartedAt: time.Now().UTC(),
 	}
 	prevStatus := sy.LastStatus
-	_, _ = s.store.Pool.Exec(ctx, `INSERT INTO sync_runs(id, sync_id, trigger, status) VALUES($1,$2,$3,'running')`, run.ID, run.SyncID, run.Trigger)
-	_, _ = s.store.Pool.Exec(ctx, `UPDATE secret_syncs SET last_status = 'running', updated_at = NOW() WHERE id = $1`, sy.ID)
+	_, _ = s.store.DB(ctx).Exec(ctx, `INSERT INTO sync_runs(id, sync_id, trigger, status) VALUES($1,$2,$3,'running')`, run.ID, run.SyncID, run.Trigger)
+	_, _ = s.store.DB(ctx).Exec(ctx, `UPDATE secret_syncs SET last_status = 'running', updated_at = NOW() WHERE id = $1`, sy.ID)
 
 	if stepErr != nil {
 		return s.finishRun(ctx, sy, prevStatus, run, SecretDiff{}, nil, stepErr)
@@ -925,13 +925,13 @@ func (s *Service) finishRun(ctx context.Context, sy *store.SecretSync, prevStatu
 		run.Status = "success"
 	}
 	diffB, _ := json.Marshal(run.DiffSummary)
-	_, _ = s.store.Pool.Exec(ctx, `
+	_, _ = s.store.DB(ctx).Exec(ctx, `
 		UPDATE sync_runs
 		SET status = $2, added_count = $3, updated_count = $4, deleted_count = $5, diff_summary = $6, error_message = $7, finished_at = $8
 		WHERE id = $1
 	`, run.ID, run.Status, run.AddedCount, run.UpdatedCount, run.DeletedCount, diffB, run.ErrorMessage, now)
 
-	_, _ = s.store.Pool.Exec(ctx, `
+	_, _ = s.store.DB(ctx).Exec(ctx, `
 		UPDATE secret_syncs
 		SET last_synced_at = $2, last_status = $3, last_error = $4, updated_at = NOW()
 		WHERE id = $1

@@ -62,12 +62,13 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	st, err := store.New(ctx, cfg.DatabaseURL)
+	st, err := store.NewWithOptions(ctx, cfg.DatabaseURL, cfg.AppDatabaseURL)
 	if err != nil {
 		slog.Error("failed to initialize database", "err", err)
 		os.Exit(1)
 	}
 	defer st.Close()
+	slog.Info("PostgreSQL Row-Level Security status", "rls_enforced", st.RLSEnabled(), "app_role", st.RLSRoleName())
 
 	authSvc := auth.NewService(st, cfg)
 	if err := authSvc.BootstrapAdmin(ctx); err != nil {
