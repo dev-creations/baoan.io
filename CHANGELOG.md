@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/dev-creations/baoan.io/compare/v0.11.0...v0.12.0) (2026-12-22)
+
+
+### Features
+
+* add topbar project switcher, zero-secret-read MCP service, and sliding-window sessions ([6840854](https://github.com/dev-creations/baoan.io/commit/68408542f80fa17ccb854b8cf388ba879201f245))
+
 ## [0.11.0](https://github.com/dev-creations/baoan.io/compare/v0.10.0...v0.11.0) (2026-12-22)
 
 
