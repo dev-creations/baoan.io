@@ -36,6 +36,7 @@ export interface Project {
   environments: Environment[]
   secret_count: number
   sync_count: number
+  sync_providers?: string[]
   open_finding_count: number
   is_favorite?: boolean
   created_at: string

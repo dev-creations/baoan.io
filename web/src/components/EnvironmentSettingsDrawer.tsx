@@ -8,11 +8,19 @@ interface Props {
   projectId: string
   environment: Environment
   canEdit: boolean
+  showCoolifyTargets?: boolean
   onClose: () => void
   onSaved: (env: Environment) => void
 }
 
-export function EnvironmentSettingsDrawer({ projectId, environment, canEdit, onClose, onSaved }: Props) {
+export function EnvironmentSettingsDrawer({
+  projectId,
+  environment,
+  canEdit,
+  showCoolifyTargets = false,
+  onClose,
+  onSaved,
+}: Props) {
   const [name, setName] = useState(environment.name)
   const [targets, setTargets] = useState<CoolifyEnvTarget[]>(
     (environment.coolify_targets || []).map((t) => ({
@@ -59,16 +67,18 @@ export function EnvironmentSettingsDrawer({ projectId, environment, canEdit, onC
     setErr('')
     setSaving(true)
     try {
-      const cleanedTargets: CoolifyEnvTarget[] = targets.map((t) => ({
-        label: (t.label || '').trim(),
-        resource_type: t.resource_type === 'service' ? 'service' : 'application',
-        resource_uuid: t.resource_uuid.trim(),
-        is_preview: !!t.is_preview,
-      }))
-      const updated = await api.updateEnvironment(projectId, environment.id, {
+      const payload: { name: string; coolify_targets?: CoolifyEnvTarget[] } = {
         name: name.trim(),
-        coolify_targets: cleanedTargets,
-      })
+      }
+      if (showCoolifyTargets) {
+        payload.coolify_targets = targets.map((t) => ({
+          label: (t.label || '').trim(),
+          resource_type: t.resource_type === 'service' ? 'service' : 'application',
+          resource_uuid: t.resource_uuid.trim(),
+          is_preview: !!t.is_preview,
+        }))
+      }
+      const updated = await api.updateEnvironment(projectId, environment.id, payload)
       onSaved(updated)
     } catch (e2) {
       setErr((e2 as Error).message)
@@ -88,10 +98,14 @@ export function EnvironmentSettingsDrawer({ projectId, environment, canEdit, onC
     [environment],
   )
   const initialSnap = useMemo(
-    () => snapshotFormState({ name: environment.name, targets: initialTargets }),
-    [environment.name, initialTargets],
+    () =>
+      snapshotFormState(
+        showCoolifyTargets ? { name: environment.name, targets: initialTargets } : { name: environment.name },
+      ),
+    [environment.name, initialTargets, showCoolifyTargets],
   )
-  const isDirty = canEdit && hasUnsavedChanges(initialSnap, { name, targets })
+  const isDirty =
+    canEdit && hasUnsavedChanges(initialSnap, showCoolifyTargets ? { name, targets } : { name })
 
   return (
     <Drawer
@@ -123,111 +137,115 @@ export function EnvironmentSettingsDrawer({ projectId, environment, canEdit, onC
               </div>
             </div>
 
-            <div className="divider" />
+            {showCoolifyTargets && (
+              <>
+                <div className="divider" />
 
-            <div className="row-between">
-              <div>
-                <div style={{ fontWeight: 500, fontSize: 13.5 }}>Coolify targets</div>
-                <div className="hint" style={{ marginTop: 2 }}>
-                  Map this environment to one or more Coolify Applications or Services. Any Coolify sync using a shared Team Token automatically pulls these UUIDs.
-                </div>
-              </div>
-              {canEdit && (
-                <button
-                  type="button"
-                  data-testid="env-add-coolify-target-btn"
-                  className="btn btn-sm"
-                  onClick={addTarget}
-                >
-                  <Plus size={12} /> Add target
-                </button>
-              )}
-            </div>
-
-            {targets.length === 0 ? (
-              <div className="rule-box">
-                <div className="hint">
-                  No Coolify applications or services linked to <strong>{environment.name}</strong> yet.
-                  {canEdit && ' Click "Add target" to link a Coolify Application or Service UUID.'}
-                </div>
-              </div>
-            ) : (
-              <div className="form-stack" style={{ gap: 12 }}>
-                {targets.map((t, idx) => (
-                  <div key={idx} className="rule-box" data-testid={`env-coolify-target-${idx}`}>
-                    <div className="row-between">
-                      <span className="label" style={{ marginBottom: 0 }}>Target #{idx + 1}</span>
-                      {canEdit && (
-                        <button
-                          type="button"
-                          className="btn btn-ghost btn-icon-sm"
-                          title="Remove target"
-                          onClick={() => removeTarget(idx)}
-                        >
-                          <Trash2 size={13} />
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="form-grid-2">
-                      <div className="field">
-                        <label className="label">Resource UUID</label>
-                        <input
-                          data-testid={`env-coolify-uuid-${idx}`}
-                          className="input mono"
-                          required
-                          disabled={!canEdit}
-                          placeholder="e.g. z8k4o0g8k08g..."
-                          value={t.resource_uuid}
-                          onChange={(e) => updateTarget(idx, { resource_uuid: e.target.value })}
-                        />
-                      </div>
-                      <div className="field">
-                        <label className="label">Resource type</label>
-                        <select
-                          data-testid={`env-coolify-type-${idx}`}
-                          className="select-clean"
-                          disabled={!canEdit}
-                          value={t.resource_type}
-                          onChange={(e) =>
-                            updateTarget(idx, {
-                              resource_type: e.target.value === 'service' ? 'service' : 'application',
-                            })
-                          }
-                        >
-                          <option value="application">Application</option>
-                          <option value="service">Service (Docker Compose)</option>
-                        </select>
-                      </div>
-                    </div>
-
-                    <div className="form-grid-2">
-                      <div className="field">
-                        <label className="label">Label <span className="hint">(optional)</span></label>
-                        <input
-                          data-testid={`env-coolify-label-${idx}`}
-                          className="input"
-                          disabled={!canEdit}
-                          placeholder="e.g. API, Worker, Frontend"
-                          value={t.label || ''}
-                          onChange={(e) => updateTarget(idx, { label: e.target.value })}
-                        />
-                      </div>
-                      <div className="field" style={{ justifyContent: 'flex-end' }}>
-                        <label className="checkbox-row" style={{ marginTop: 18 }}>
-                          <input
-                            type="checkbox"
-                            disabled={!canEdit}
-                            checked={!!t.is_preview}
-                            onChange={(e) => updateTarget(idx, { is_preview: e.target.checked })}
-                          />
-                          Preview deployments scope
-                        </label>
-                      </div>
+                <div className="row-between">
+                  <div>
+                    <div style={{ fontWeight: 500, fontSize: 13.5 }}>Coolify targets</div>
+                    <div className="hint" style={{ marginTop: 2 }}>
+                      Map this environment to one or more Coolify Applications or Services. Any Coolify sync using a shared Team Token automatically pulls these UUIDs.
                     </div>
                   </div>
-                ))}
-              </div>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      data-testid="env-add-coolify-target-btn"
+                      className="btn btn-sm"
+                      onClick={addTarget}
+                    >
+                      <Plus size={12} /> Add target
+                    </button>
+                  )}
+                </div>
+
+                {targets.length === 0 ? (
+                  <div className="rule-box">
+                    <div className="hint">
+                      No Coolify applications or services linked to <strong>{environment.name}</strong> yet.
+                      {canEdit && ' Click "Add target" to link a Coolify Application or Service UUID.'}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="form-stack" style={{ gap: 12 }}>
+                    {targets.map((t, idx) => (
+                      <div key={idx} className="rule-box" data-testid={`env-coolify-target-${idx}`}>
+                        <div className="row-between">
+                          <span className="label" style={{ marginBottom: 0 }}>Target #{idx + 1}</span>
+                          {canEdit && (
+                            <button
+                              type="button"
+                              className="btn btn-ghost btn-icon-sm"
+                              title="Remove target"
+                              onClick={() => removeTarget(idx)}
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
+                        </div>
+
+                        <div className="form-grid-2">
+                          <div className="field">
+                            <label className="label">Resource UUID</label>
+                            <input
+                              data-testid={`env-coolify-uuid-${idx}`}
+                              className="input mono"
+                              required
+                              disabled={!canEdit}
+                              placeholder="e.g. z8k4o0g8k08g..."
+                              value={t.resource_uuid}
+                              onChange={(e) => updateTarget(idx, { resource_uuid: e.target.value })}
+                            />
+                          </div>
+                          <div className="field">
+                            <label className="label">Resource type</label>
+                            <select
+                              data-testid={`env-coolify-type-${idx}`}
+                              className="select-clean"
+                              disabled={!canEdit}
+                              value={t.resource_type}
+                              onChange={(e) =>
+                                updateTarget(idx, {
+                                  resource_type: e.target.value === 'service' ? 'service' : 'application',
+                                })
+                              }
+                            >
+                              <option value="application">Application</option>
+                              <option value="service">Service (Docker Compose)</option>
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="form-grid-2">
+                          <div className="field">
+                            <label className="label">Label <span className="hint">(optional)</span></label>
+                            <input
+                              data-testid={`env-coolify-label-${idx}`}
+                              className="input"
+                              disabled={!canEdit}
+                              placeholder="e.g. API, Worker, Frontend"
+                              value={t.label || ''}
+                              onChange={(e) => updateTarget(idx, { label: e.target.value })}
+                            />
+                          </div>
+                          <div className="field" style={{ justifyContent: 'flex-end' }}>
+                            <label className="checkbox-row" style={{ marginTop: 18 }}>
+                              <input
+                                type="checkbox"
+                                disabled={!canEdit}
+                                checked={!!t.is_preview}
+                                onChange={(e) => updateTarget(idx, { is_preview: e.target.checked })}
+                              />
+                              Preview deployments scope
+                            </label>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
 

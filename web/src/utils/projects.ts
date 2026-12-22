@@ -143,3 +143,22 @@ export function groupProjectsForSwitcher<T extends ProjectSummary>(
 
   return { isSearching: false, matches: [], favorites, recent, others }
 }
+
+/**
+ * Checks whether a project has at least one configured sync using the given provider
+ * (used to show provider-specific UI sections like Coolify targets only when relevant).
+ *
+ * @case matches_configured_provider: ({"sync_providers":["coolify","gitlab_ci"]}, "coolify") => true
+ * @case case_insensitive_match: ({"sync_providers":["Coolify"]}, "coolify") => true
+ * @case false_when_missing: ({"sync_providers":["gitlab_ci"]}, "coolify") => false
+ * @case false_when_empty: ({"sync_providers":[]}, "coolify") => false
+ * @case false_when_null: (null, "coolify") => false
+ */
+export function projectHasSyncProvider(
+  project: { sync_providers?: string[] } | null | undefined,
+  provider: string,
+): boolean {
+  const target = (provider || '').trim().toLowerCase()
+  if (!target || !project?.sync_providers?.length) return false
+  return project.sync_providers.some((p) => (p || '').trim().toLowerCase() === target)
+}

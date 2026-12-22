@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Plus, Settings, Trash2 } from 'lucide-react'
 import { api, Environment, Project } from '../api'
 import { formatRole } from '../utils/format'
+import { projectHasSyncProvider } from '../utils/projects'
 import { EnvironmentSettingsDrawer } from '../components/EnvironmentSettingsDrawer'
 
 interface Props {
@@ -15,6 +16,7 @@ interface Props {
 export function ProjectSettingsView({ project, isOrgAdmin, isOrgOwner, onRefreshProjects, onProjectDeleted }: Props) {
   const isOwner = isOrgOwner || project.project_role === 'owner'
   const isAdmin = isOwner || isOrgAdmin || project.project_role === 'admin'
+  const hasCoolifySync = projectHasSyncProvider(project, 'coolify')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -204,7 +206,12 @@ export function ProjectSettingsView({ project, isOrgAdmin, isOrgOwner, onRefresh
             <div className="table-scroll">
               <table>
                 <thead>
-                  <tr><th>Name</th><th>Slug</th><th>Coolify targets</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
+                  <tr>
+                    <th>Name</th>
+                    <th>Slug</th>
+                    {hasCoolifySync && <th>Coolify targets</th>}
+                    <th style={{ textAlign: 'right' }}>Actions</th>
+                  </tr>
                 </thead>
                 <tbody>
                   {(project.environments || []).map((env) => {
@@ -213,27 +220,29 @@ export function ProjectSettingsView({ project, isOrgAdmin, isOrgOwner, onRefresh
                       <tr key={env.id}>
                         <td style={{ fontWeight: 500 }}>{env.name}</td>
                         <td className="mono hint">{env.slug}</td>
-                        <td>
-                          {targets.length === 0 ? (
-                            <span className="hint">Not configured</span>
-                          ) : (
-                            <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
-                              {targets.map((t, i) => (
-                                <span key={i} className="tag mono" title={`${t.resource_type}: ${t.resource_uuid}${t.is_preview ? ' (preview)' : ''}`}>
-                                  {t.label ? `${t.label}: ` : ''}{t.resource_uuid}
-                                  {t.resource_type === 'service' ? ' · svc' : ''}
-                                  {t.is_preview ? ' · preview' : ''}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </td>
+                        {hasCoolifySync && (
+                          <td>
+                            {targets.length === 0 ? (
+                              <span className="hint">Not configured</span>
+                            ) : (
+                              <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                                {targets.map((t, i) => (
+                                  <span key={i} className="tag mono" title={`${t.resource_type}: ${t.resource_uuid}${t.is_preview ? ' (preview)' : ''}`}>
+                                    {t.label ? `${t.label}: ` : ''}{t.resource_uuid}
+                                    {t.resource_type === 'service' ? ' · svc' : ''}
+                                    {t.is_preview ? ' · preview' : ''}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </td>
+                        )}
                         <td style={{ textAlign: 'right' }}>
                           <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
                             <button
                               className="btn btn-sm"
                               data-testid={`env-configure-btn-${env.slug}`}
-                              title="Configure environment & Coolify targets"
+                              title={hasCoolifySync ? 'Configure environment & Coolify targets' : 'Edit environment settings'}
                               onClick={() => setEditingEnv(env)}
                             >
                               <Settings size={12} /> Configure
@@ -312,6 +321,7 @@ export function ProjectSettingsView({ project, isOrgAdmin, isOrgOwner, onRefresh
           projectId={project.id}
           environment={editingEnv}
           canEdit={isAdmin}
+          showCoolifyTargets={hasCoolifySync}
           onClose={() => setEditingEnv(null)}
           onSaved={(updated) => {
             setEditingEnv(null)
