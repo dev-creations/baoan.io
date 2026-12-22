@@ -38,7 +38,7 @@ func (s *Service) CreateInvite(ctx context.Context, email, name, role, invitedBy
 	}
 
 	var exists bool
-	if err := s.store.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE email = $1)`, email).Scan(&exists); err != nil {
+	if err := s.store.DB(ctx).QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE email = $1)`, email).Scan(&exists); err != nil {
 		return nil, "", err
 	}
 	if exists {
@@ -50,7 +50,7 @@ func (s *Service) CreateInvite(ctx context.Context, email, name, role, invitedBy
 		return nil, "", err
 	}
 
-	tx, err := s.store.Pool.Begin(ctx)
+	tx, err := s.store.BeginTx(ctx)
 	if err != nil {
 		return nil, "", err
 	}
@@ -89,7 +89,7 @@ func (s *Service) CreateInvite(ctx context.Context, email, name, role, invitedBy
 
 // ListInvites returns active (unaccepted, unexpired) organization invites.
 func (s *Service) ListInvites(ctx context.Context) ([]store.UserInvite, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT id, email, name, role, invited_by, expires_at, accepted_at, created_at
 		FROM user_invites
 		WHERE accepted_at IS NULL AND expires_at > NOW()
@@ -114,7 +114,7 @@ func (s *Service) ListInvites(ctx context.Context) ([]store.UserInvite, error) {
 // RevokeInvite deletes a pending invitation (org admins may only revoke member invites).
 func (s *Service) RevokeInvite(ctx context.Context, inviteID, actingRole string) error {
 	var targetRole string
-	err := s.store.Pool.QueryRow(ctx, `SELECT role FROM user_invites WHERE id = $1`, inviteID).Scan(&targetRole)
+	err := s.store.DB(ctx).QueryRow(ctx, `SELECT role FROM user_invites WHERE id = $1`, inviteID).Scan(&targetRole)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return &StatusError{Code: http.StatusNotFound, Message: "invite not found"}
 	}
@@ -124,7 +124,7 @@ func (s *Service) RevokeInvite(ctx context.Context, inviteID, actingRole string)
 	if !IsOrgOwner(actingRole) && targetRole != "member" {
 		return &StatusError{Code: http.StatusForbidden, Message: "only organization owners can revoke admin or owner invites"}
 	}
-	_, err = s.store.Pool.Exec(ctx, `DELETE FROM user_invites WHERE id = $1`, inviteID)
+	_, err = s.store.DB(ctx).Exec(ctx, `DELETE FROM user_invites WHERE id = $1`, inviteID)
 	return err
 }
 

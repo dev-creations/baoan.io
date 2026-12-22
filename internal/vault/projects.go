@@ -72,7 +72,7 @@ func FallbackDefaultEnvironments() []store.DefaultEnvironmentSpec {
 func (s *Service) GetGlobalSettings(ctx context.Context) (*store.GlobalSettings, error) {
 	var raw []byte
 	var cfg store.GlobalSettings
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		SELECT default_environments, updated_at
 		FROM global_settings
 		WHERE id = 'default'
@@ -126,7 +126,7 @@ func (s *Service) UpdateGlobalSettings(ctx context.Context, envs []store.Default
 		return nil, err
 	}
 	var cfg store.GlobalSettings
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		INSERT INTO global_settings(id, default_environments, updated_at)
 		VALUES('default', $1, NOW())
 		ON CONFLICT (id) DO UPDATE
@@ -163,7 +163,7 @@ func (s *Service) CreateProject(ctx context.Context, name, slug, description, cr
 		return nil, err
 	}
 
-	tx, err := s.store.Pool.Begin(ctx)
+	tx, err := s.store.BeginTx(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +191,9 @@ func (s *Service) CreateProject(ctx context.Context, name, slug, description, cr
 	}
 
 	if createdBy != "" {
-		_, _ = tx.Exec(ctx, `INSERT INTO project_members(project_id, user_id, role) VALUES($1,$2,'owner') ON CONFLICT DO NOTHING`, p.ID, createdBy)
+		if _, err := tx.Exec(ctx, `INSERT INTO project_members(project_id, user_id, role) VALUES($1,$2,'owner') ON CONFLICT DO NOTHING`, p.ID, createdBy); err != nil {
+			return nil, fmt.Errorf("seed project owner: %w", err)
+		}
 		p.ProjectRole = "owner"
 	}
 
@@ -278,7 +280,7 @@ func (s *Service) ListProjects(ctx context.Context, userID, globalRole string) (
 		ORDER BY p.created_at ASC
 	`, roleExpr, projectStatsColumns, favExpr, joinSQL)
 
-	rows, err := s.store.Pool.Query(ctx, query, args...)
+	rows, err := s.store.DB(ctx).Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +324,7 @@ func (s *Service) ListProjects(ctx context.Context, userID, globalRole string) (
 }
 
 func (s *Service) listSyncProvidersByProjects(ctx context.Context, projectIDs []string) (map[string][]string, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT DISTINCT sy.project_id, sc.provider
 		FROM secret_syncs sy
 		JOIN sync_connections sc ON sc.id = sy.connection_id
@@ -346,7 +348,7 @@ func (s *Service) listSyncProvidersByProjects(ctx context.Context, projectIDs []
 }
 
 func (s *Service) listEnvironmentsByProjects(ctx context.Context, projectIDs []string) (map[string][]store.Environment, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT id, project_id, slug, name, position, COALESCE(coolify_targets, '[]'::jsonb), created_at
 		FROM environments
 		WHERE project_id = ANY($1::uuid[])
@@ -376,14 +378,14 @@ func (s *Service) SetProjectFavorite(ctx context.Context, userID, projectID stri
 		return errors.New("user_id and project_id are required")
 	}
 	if favorite {
-		_, err := s.store.Pool.Exec(ctx, `
+		_, err := s.store.DB(ctx).Exec(ctx, `
 			INSERT INTO user_project_favorites(user_id, project_id)
 			VALUES($1, $2)
 			ON CONFLICT (user_id, project_id) DO NOTHING
 		`, userID, projectID)
 		return err
 	}
-	_, err := s.store.Pool.Exec(ctx, `
+	_, err := s.store.DB(ctx).Exec(ctx, `
 		DELETE FROM user_project_favorites
 		WHERE user_id = $1 AND project_id = $2
 	`, userID, projectID)
@@ -403,7 +405,7 @@ func (s *Service) ListProjectsForToken(ctx context.Context, projectID string) ([
 	`, projectStatsColumns)
 
 	var p store.Project
-	err := s.store.Pool.QueryRow(ctx, query, projectID).Scan(
+	err := s.store.DB(ctx).QueryRow(ctx, query, projectID).Scan(
 		&p.ID, &p.Slug, &p.Name, &p.Description, &p.KeyVersion, &p.ProjectRole,
 		&p.CreatedAt, &p.UpdatedAt, &p.SecretCount, &p.SyncCount, &p.FindingCount,
 	)
@@ -426,7 +428,7 @@ func (s *Service) ListProjectsForToken(ctx context.Context, projectID string) ([
 
 func (s *Service) GetProject(ctx context.Context, idOrSlug string) (*store.Project, error) {
 	var p store.Project
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		SELECT id, slug, name, description, encrypted_dek, dek_nonce, key_version, created_at, updated_at
 		FROM projects
 		WHERE id::text = $1 OR slug = $1
@@ -454,7 +456,7 @@ func (s *Service) UpdateProject(ctx context.Context, projectID, name, descriptio
 	if name == "" {
 		return nil, errors.New("project name is required")
 	}
-	tag, err := s.store.Pool.Exec(ctx, `
+	tag, err := s.store.DB(ctx).Exec(ctx, `
 		UPDATE projects SET name = $2, description = $3, updated_at = NOW()
 		WHERE id = $1
 	`, projectID, name, strings.TrimSpace(description))
@@ -468,7 +470,7 @@ func (s *Service) UpdateProject(ctx context.Context, projectID, name, descriptio
 }
 
 func (s *Service) DeleteProject(ctx context.Context, projectID string) error {
-	_, err := s.store.Pool.Exec(ctx, `DELETE FROM projects WHERE id = $1`, projectID)
+	_, err := s.store.DB(ctx).Exec(ctx, `DELETE FROM projects WHERE id = $1`, projectID)
 	return err
 }
 
@@ -520,7 +522,7 @@ func unmarshalCoolifyTargets(raw []byte) []store.CoolifyEnvTarget {
 }
 
 func (s *Service) ListEnvironments(ctx context.Context, projectID string) ([]store.Environment, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT id, project_id, slug, name, position, COALESCE(coolify_targets, '[]'::jsonb), created_at
 		FROM environments WHERE project_id = $1 ORDER BY position ASC, created_at ASC
 	`, projectID)
@@ -564,7 +566,7 @@ func (s *Service) CreateEnvironmentWithTargets(ctx context.Context, projectID, n
 		slug = Slugify(slug)
 	}
 	var maxPos int
-	_ = s.store.Pool.QueryRow(ctx, `SELECT COALESCE(MAX(position), -1) FROM environments WHERE project_id = $1`, projectID).Scan(&maxPos)
+	_ = s.store.DB(ctx).QueryRow(ctx, `SELECT COALESCE(MAX(position), -1) FROM environments WHERE project_id = $1`, projectID).Scan(&maxPos)
 	e := &store.Environment{
 		ID:             uuid.NewString(),
 		ProjectID:      projectID,
@@ -573,7 +575,7 @@ func (s *Service) CreateEnvironmentWithTargets(ctx context.Context, projectID, n
 		Position:       maxPos + 1,
 		CoolifyTargets: cleanTargets,
 	}
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		INSERT INTO environments(id, project_id, slug, name, position, coolify_targets)
 		VALUES($1,$2,$3,$4,$5,$6)
 		RETURNING created_at
@@ -618,7 +620,7 @@ func (s *Service) UpdateEnvironmentSettings(ctx context.Context, projectID, envI
 	}
 	var env store.Environment
 	var outTargetsB []byte
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		UPDATE environments SET name = $3, coolify_targets = $4
 		WHERE id = $1 AND project_id = $2
 		RETURNING id, project_id, slug, name, position, COALESCE(coolify_targets, '[]'::jsonb), created_at
@@ -635,13 +637,13 @@ func (s *Service) UpdateEnvironmentSettings(ctx context.Context, projectID, envI
 
 func (s *Service) DeleteEnvironment(ctx context.Context, projectID, envID string) error {
 	var total int
-	if err := s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM environments WHERE project_id = $1`, projectID).Scan(&total); err != nil {
+	if err := s.store.DB(ctx).QueryRow(ctx, `SELECT COUNT(*) FROM environments WHERE project_id = $1`, projectID).Scan(&total); err != nil {
 		return err
 	}
 	if total <= 1 {
 		return errors.New("cannot delete the last remaining environment in a project")
 	}
-	tag, err := s.store.Pool.Exec(ctx, `DELETE FROM environments WHERE id = $1 AND project_id = $2`, envID, projectID)
+	tag, err := s.store.DB(ctx).Exec(ctx, `DELETE FROM environments WHERE id = $1 AND project_id = $2`, envID, projectID)
 	if err != nil {
 		return err
 	}
@@ -654,7 +656,7 @@ func (s *Service) DeleteEnvironment(ctx context.Context, projectID, envID string
 func (s *Service) ResolveEnvironment(ctx context.Context, projectID, envIDOrSlug string) (*store.Environment, error) {
 	var e store.Environment
 	var targetsB []byte
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		SELECT id, project_id, slug, name, position, COALESCE(coolify_targets, '[]'::jsonb), created_at
 		FROM environments
 		WHERE project_id = $1 AND (id::text = $2 OR slug = $2)

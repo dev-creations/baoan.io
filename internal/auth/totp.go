@@ -192,7 +192,7 @@ func (s *Service) BeginTOTPSetup(ctx context.Context, userID string) (*TOTPSetup
 	}
 	var email string
 	var enabled bool
-	err := s.store.Pool.QueryRow(ctx, `SELECT email, totp_enabled FROM users WHERE id = $1`, userID).Scan(&email, &enabled)
+	err := s.store.DB(ctx).QueryRow(ctx, `SELECT email, totp_enabled FROM users WHERE id = $1`, userID).Scan(&email, &enabled)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, &StatusError{Code: http.StatusNotFound, Message: "user not found"}
 	}
@@ -213,7 +213,7 @@ func (s *Service) BeginTOTPSetup(ctx context.Context, userID string) (*TOTPSetup
 		return nil, err
 	}
 
-	if _, err := s.store.Pool.Exec(ctx, `
+	if _, err := s.store.DB(ctx).Exec(ctx, `
 		UPDATE users
 		SET encrypted_totp_secret = $2, totp_secret_nonce = $3, totp_enabled = FALSE, totp_last_step = 0, updated_at = NOW()
 		WHERE id = $1
@@ -239,7 +239,7 @@ func (s *Service) EnableTOTP(ctx context.Context, userID, code string) ([]string
 	if s.cipher == nil {
 		return nil, errors.New("encryption cipher not initialized")
 	}
-	tx, err := s.store.Pool.Begin(ctx)
+	tx, err := s.store.BeginTx(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -306,7 +306,7 @@ func (s *Service) VerifyUserMFA(ctx context.Context, userID, code string) (usedR
 	if s.cipher == nil {
 		return false, errors.New("encryption cipher not initialized")
 	}
-	tx, err := s.store.Pool.Begin(ctx)
+	tx, err := s.store.BeginTx(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -377,7 +377,7 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, userID, code stri
 	if err != nil {
 		return nil, err
 	}
-	tx, err := s.store.Pool.Begin(ctx)
+	tx, err := s.store.BeginTx(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +403,7 @@ func (s *Service) RegenerateRecoveryCodes(ctx context.Context, userID, code stri
 // DisableTOTP disables 2FA after verifying the user's current password (if set) and a valid TOTP/recovery code.
 func (s *Service) DisableTOTP(ctx context.Context, userID, password, code string) error {
 	var pwHash string
-	if err := s.store.Pool.QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&pwHash); err != nil {
+	if err := s.store.DB(ctx).QueryRow(ctx, `SELECT password_hash FROM users WHERE id = $1`, userID).Scan(&pwHash); err != nil {
 		return &StatusError{Code: http.StatusNotFound, Message: "user not found"}
 	}
 	if pwHash != "" && !crypto.VerifyPassword(password, pwHash) {
@@ -412,7 +412,7 @@ func (s *Service) DisableTOTP(ctx context.Context, userID, password, code string
 	if _, err := s.VerifyUserMFA(ctx, userID, code); err != nil {
 		return err
 	}
-	tx, err := s.store.Pool.Begin(ctx)
+	tx, err := s.store.BeginTx(ctx)
 	if err != nil {
 		return err
 	}

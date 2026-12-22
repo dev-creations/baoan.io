@@ -259,7 +259,7 @@ func (s *Service) CreateMCPTokenWithOptions(ctx context.Context, userID, name st
 		ExpiresAt:     exp,
 		MaxExpiresAt:  maxExp,
 	}
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		INSERT INTO mcp_tokens(id, user_id, name, token_prefix, token_hash, scopes, project_ids, allowed_hosts, ttl_days, sliding_window, expires_at, max_expires_at)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
 		RETURNING created_at
@@ -271,7 +271,7 @@ func (s *Service) CreateMCPTokenWithOptions(ctx context.Context, userID, name st
 }
 
 func (s *Service) ListMCPTokens(ctx context.Context, userID string) ([]store.MCPToken, error) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT id, user_id, name, token_prefix, scopes, project_ids, allowed_hosts,
 		       ttl_days, sliding_window, expires_at, max_expires_at, revoked_at, last_used_at, created_at
 		FROM mcp_tokens
@@ -311,7 +311,7 @@ func (s *Service) ListMCPTokens(ctx context.Context, userID string) ([]store.MCP
 }
 
 func (s *Service) RevokeMCPToken(ctx context.Context, userID, tokenID string) error {
-	tag, err := s.store.Pool.Exec(ctx, `
+	tag, err := s.store.DB(ctx).Exec(ctx, `
 		UPDATE mcp_tokens SET revoked_at = NOW()
 		WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
 	`, tokenID, userID)

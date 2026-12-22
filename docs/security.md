@@ -64,6 +64,20 @@ Machine tokens are scoped to a single project, optional environment list, option
 
 ---
 
+## Database-Level Isolation (PostgreSQL Row-Level Security)
+
+As defense-in-depth beneath the application layer, Baoan enforces **PostgreSQL Row-Level Security (`ENABLE` + `FORCE ROW LEVEL SECURITY`)** across all 28 application tables:
+
+- **Unprivileged Application Role:** Authenticated API, MCP, and Agent Vault queries run through a dedicated `NOSUPERUSER NOBYPASSRLS` PostgreSQL role (`baoan_app`), separate from the migration/worker connection pool.
+  - On self-hosted PostgreSQL instances where the primary database user has `CREATEROLE` or `SUPERUSER`, Baoan automatically provisions and connects as `baoan_app` with zero manual setup.
+  - On restricted managed PostgreSQL providers (such as RDS or Cloud SQL without `CREATEROLE`), configure `BAOAN_APP_DATABASE_URL` pointing to a pre-created `NOSUPERUSER NOBYPASSRLS` role with DML grants on the application tables.
+  - Live enforcement status is reported via `"rls_enforced": true` on `GET /api/v1/health`.
+- **HMAC-SHA256 Signed Session Context:** Before executing authenticated queries, Baoan signs the verified caller context (`actor_type`, `user_id`, `user_role`, `project_id`, `project_ids`, `envs`, `scopes`, `exp`) with a 256-bit secret stored in `_baoan_rls_config` (inaccessible to `baoan_app`) and binds it to the transaction via `SET LOCAL baoan.ctx`. `SECURITY DEFINER` SQL helpers verify the HMAC-SHA256 signature and expiration inside PostgreSQL and fail closed to `anonymous` (0 rows visible) on any missing, forged, tampered, or expired context.
+- **Database-Enforced Zero-Secret-Read for MCP:** `secret_versions` `SELECT` policies explicitly deny `actor_type = 'mcp_token'` — even for MCP tokens owned by an organization Owner. MCP key listings and cross-environment drift checks read metadata (`secrets.value_hash`) without ever touching `secret_versions`.
+- **Audit Immutability & Personal Credential Isolation:** `audit_logs` is append-only for all non-system actors (`UPDATE`/`DELETE` affect 0 rows even for organization owners), and personal credentials (`sessions`, `mcp_tokens`, `user_identities`, `user_recovery_codes`) are strictly isolated to `user_id = baoan_rls_user_id()`.
+
+---
+
 ## Web & Network Hardening
 
 - **Strict Same-Origin CORS by default:** Cross-origin credentialed requests are rejected unless the requesting origin is explicitly listed in `BAOAN_ALLOWED_ORIGINS`.

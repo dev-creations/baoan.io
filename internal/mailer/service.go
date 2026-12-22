@@ -113,7 +113,7 @@ func (s *Service) GetSettings(ctx context.Context) (*store.SMTPSettings, error) 
 
 	var out store.SMTPSettings
 	var encPW []byte
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		SELECT enabled, host, port, username, encrypted_password, from_email, from_name,
 		       tls_mode, skip_tls_verify, alert_radar_findings, alert_sync_failures,
 		       alert_extra_recipients, updated_at
@@ -276,7 +276,7 @@ func (s *Service) UpdateSettings(ctx context.Context, in UpdateSMTPInput) (*stor
 	}
 
 	var curEncPW, curNonce []byte
-	_ = s.store.Pool.QueryRow(ctx, `SELECT encrypted_password, password_nonce FROM smtp_settings WHERE id = $1`, smtpSingletonID).Scan(&curEncPW, &curNonce)
+	_ = s.store.DB(ctx).QueryRow(ctx, `SELECT encrypted_password, password_nonce FROM smtp_settings WHERE id = $1`, smtpSingletonID).Scan(&curEncPW, &curNonce)
 
 	if in.ClearPassword {
 		curEncPW = nil
@@ -291,7 +291,7 @@ func (s *Service) UpdateSettings(ctx context.Context, in UpdateSMTPInput) (*stor
 		}
 	}
 
-	_, err = s.store.Pool.Exec(ctx, `
+	_, err = s.store.DB(ctx).Exec(ctx, `
 		INSERT INTO smtp_settings(
 			id, enabled, host, port, username, encrypted_password, password_nonce,
 			from_email, from_name, tls_mode, skip_tls_verify,
@@ -327,7 +327,7 @@ func (s *Service) DeleteSettings(ctx context.Context) error {
 	if s.envConfigured() {
 		return &StatusError{Code: http.StatusConflict, Message: "SMTP is managed via BAOAN_SMTP_* environment variables"}
 	}
-	_, err := s.store.Pool.Exec(ctx, `DELETE FROM smtp_settings WHERE id = $1`, smtpSingletonID)
+	_, err := s.store.DB(ctx).Exec(ctx, `DELETE FROM smtp_settings WHERE id = $1`, smtpSingletonID)
 	return err
 }
 

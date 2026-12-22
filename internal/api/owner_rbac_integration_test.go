@@ -69,7 +69,12 @@ func openIsolatedAPIStore(t *testing.T) *store.Store {
 	if err != nil {
 		t.Fatalf("store.New: %v", err)
 	}
-	t.Cleanup(st.Close)
+	t.Cleanup(func() {
+		dropCtx, dropCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer dropCancel()
+		st.CleanupIsolatedRLSRole(dropCtx)
+		st.Close()
+	})
 	return st
 }
 

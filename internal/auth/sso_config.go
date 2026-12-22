@@ -435,7 +435,7 @@ func (s *Service) UpsertSSOProviderConfig(ctx context.Context, provider string, 
 
 	// Preserve existing secret when editing without supplying a new secret
 	var existingEnc, existingNonce []byte
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		SELECT encrypted_client_secret, secret_nonce FROM sso_providers WHERE provider = $1
 	`, provider).Scan(&existingEnc, &existingNonce)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -475,7 +475,7 @@ func (s *Service) UpsertSSOProviderConfig(ctx context.Context, provider string, 
 	}
 
 	var updatedAt time.Time
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		INSERT INTO sso_providers(provider, enabled, display_name, issuer_url, client_id, encrypted_client_secret, secret_nonce, updated_at)
 		VALUES($1, $2, $3, $4, $5, $6, $7, NOW())
 		ON CONFLICT (provider) DO UPDATE SET
@@ -516,7 +516,7 @@ func (s *Service) DeleteSSOProviderConfig(ctx context.Context, provider string) 
 	if err := s.ensureNotDisablingLastEnforcedSSO(ctx, provider); err != nil {
 		return err
 	}
-	_, err := s.store.Pool.Exec(ctx, `DELETE FROM sso_providers WHERE provider = $1`, provider)
+	_, err := s.store.DB(ctx).Exec(ctx, `DELETE FROM sso_providers WHERE provider = $1`, provider)
 	return err
 }
 

@@ -116,7 +116,9 @@ func (s *Service) UpsertSecretWithScope(ctx context.Context, projectID, envID, f
 		return nil, err
 	}
 
-	tx, err := s.store.Pool.Begin(ctx)
+	valueHash := secretValueFingerprint(dek, key, []byte(value))
+
+	tx, err := s.store.BeginTx(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -144,15 +146,16 @@ func (s *Service) UpsertSecretWithScope(ctx context.Context, projectID, envID, f
 			EnvironmentID:  envID,
 			FolderPath:     folderPath,
 			Key:            key,
+			ValueHash:      valueHash,
 			Description:    strings.TrimSpace(description),
 			UsageScope:     scope,
 			CurrentVersion: 1,
 		}
 		err = tx.QueryRow(ctx, `
-			INSERT INTO secrets(id, project_id, environment_id, folder_path, key, description, usage_scope, current_version)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+			INSERT INTO secrets(id, project_id, environment_id, folder_path, key, description, usage_scope, current_version, value_hash)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
 			RETURNING created_at, updated_at
-		`, sec.ID, sec.ProjectID, sec.EnvironmentID, sec.FolderPath, sec.Key, sec.Description, sec.UsageScope, sec.CurrentVersion).Scan(&sec.CreatedAt, &sec.UpdatedAt)
+		`, sec.ID, sec.ProjectID, sec.EnvironmentID, sec.FolderPath, sec.Key, sec.Description, sec.UsageScope, sec.CurrentVersion, valueHash).Scan(&sec.CreatedAt, &sec.UpdatedAt)
 		if err != nil {
 			return nil, err
 		}
@@ -170,14 +173,15 @@ func (s *Service) UpsertSecretWithScope(ctx context.Context, projectID, envID, f
 		}
 		err = tx.QueryRow(ctx, `
 			UPDATE secrets
-			SET current_version = $2, description = $3, usage_scope = $4, updated_at = NOW()
+			SET current_version = $2, description = $3, usage_scope = $4, value_hash = $5, updated_at = NOW()
 			WHERE id = $1
 			RETURNING updated_at
-		`, sec.ID, nextVersion, sec.Description, sec.UsageScope).Scan(&sec.UpdatedAt)
+		`, sec.ID, nextVersion, sec.Description, sec.UsageScope, valueHash).Scan(&sec.UpdatedAt)
 		if err != nil {
 			return nil, err
 		}
 		sec.CurrentVersion = nextVersion
+		sec.ValueHash = valueHash
 	}
 
 	aad := crypto.SecretAAD(proj.ID, envID, key, nextVersion)
@@ -200,6 +204,44 @@ func (s *Service) UpsertSecretWithScope(ctx context.Context, projectID, envID, f
 
 	s.enqueueAutoSyncs(ctx, proj.ID, envID, folderPath)
 	return &sec, nil
+}
+
+// ListSecretMetadata returns secret metadata (including keyed value_hash) directly from the
+// secrets table without ever touching secret_versions. Used by zero-secret-read MCP tools so
+// PostgreSQL RLS can strictly deny mcp_token SELECT access to secret_versions.
+func (s *Service) ListSecretMetadata(ctx context.Context, projectID, envID, folderPath string) ([]store.Secret, error) {
+	query := `
+		SELECT id, project_id, environment_id, folder_path, key, description, usage_scope,
+		       current_version, value_hash, created_at, updated_at
+		FROM secrets
+		WHERE project_id = $1 AND environment_id = $2
+	`
+	args := []any{projectID, envID}
+	if folderPath != "" && folderPath != "*" {
+		query += ` AND folder_path = $3`
+		args = append(args, NormalizeFolder(folderPath))
+	}
+	query += ` ORDER BY folder_path ASC, key ASC`
+
+	rows, err := s.store.DB(ctx).Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := []store.Secret{}
+	for rows.Next() {
+		var sec store.Secret
+		if err := rows.Scan(
+			&sec.ID, &sec.ProjectID, &sec.EnvironmentID, &sec.FolderPath, &sec.Key,
+			&sec.Description, &sec.UsageScope, &sec.CurrentVersion, &sec.ValueHash,
+			&sec.CreatedAt, &sec.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, sec)
+	}
+	return out, rows.Err()
 }
 
 // ListSecrets returns all decrypted secrets for a project/environment (and optional folder filter).
@@ -233,7 +275,7 @@ func (s *Service) ListSecretsWithValues(ctx context.Context, projectID, envID, f
 	}
 	query += ` ORDER BY s.folder_path ASC, s.key ASC`
 
-	rows, err := s.store.Pool.Query(ctx, query, args...)
+	rows, err := s.store.DB(ctx).Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -276,7 +318,7 @@ func (s *Service) GetSecret(ctx context.Context, projectID, secretID string) (*s
 	var sec store.Secret
 	var envSlug string
 	var ct, nonce []byte
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		SELECT s.id, s.project_id, s.environment_id, e.slug, s.folder_path, s.key, s.description, s.usage_scope,
 		       s.current_version, s.created_at, s.updated_at, sv.ciphertext, sv.nonce
 		FROM secrets s
@@ -304,7 +346,7 @@ func (s *Service) GetSecret(ctx context.Context, projectID, secretID string) (*s
 
 // GetSecretMeta returns the key and owning environment slug for secretID without decrypting.
 func (s *Service) GetSecretMeta(ctx context.Context, projectID, secretID string) (key, envSlug string, err error) {
-	err = s.store.Pool.QueryRow(ctx, `
+	err = s.store.DB(ctx).QueryRow(ctx, `
 		SELECT s.key, e.slug
 		FROM secrets s
 		JOIN environments e ON e.id = s.environment_id
@@ -343,7 +385,7 @@ func (s *Service) GetSecretsMapByScope(ctx context.Context, projectID, envID, fo
 // GetSecretEnvSlug returns the environment slug owning secretID within projectID.
 func (s *Service) GetSecretEnvSlug(ctx context.Context, projectID, secretID string) (string, error) {
 	var slug string
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		SELECT e.slug
 		FROM secrets s
 		JOIN environments e ON e.id = s.environment_id
@@ -357,7 +399,7 @@ func (s *Service) GetSecretEnvSlug(ctx context.Context, projectID, secretID stri
 
 func (s *Service) DeleteSecret(ctx context.Context, projectID, secretID string) error {
 	var envID, folderPath string
-	err := s.store.Pool.QueryRow(ctx, `
+	err := s.store.DB(ctx).QueryRow(ctx, `
 		DELETE FROM secrets WHERE id = $1 AND project_id = $2
 		RETURNING environment_id, folder_path
 	`, secretID, projectID).Scan(&envID, &folderPath)
@@ -382,11 +424,11 @@ func (s *Service) ListSecretVersions(ctx context.Context, projectID, secretID st
 	}
 
 	var envID, key string
-	if err := s.store.Pool.QueryRow(ctx, `SELECT environment_id, key FROM secrets WHERE id = $1 AND project_id = $2`, secretID, proj.ID).Scan(&envID, &key); err != nil {
+	if err := s.store.DB(ctx).QueryRow(ctx, `SELECT environment_id, key FROM secrets WHERE id = $1 AND project_id = $2`, secretID, proj.ID).Scan(&envID, &key); err != nil {
 		return nil, errors.New("secret not found")
 	}
 
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT id, secret_id, version, ciphertext, nonce, key_version, comment, created_by, created_at
 		FROM secret_versions WHERE secret_id = $1 ORDER BY version DESC
 	`, secretID)
@@ -431,7 +473,7 @@ func (s *Service) RollbackSecret(ctx context.Context, projectID, secretID string
 	}
 
 	var envID, folderPath, key, desc, usageScope string
-	if err := s.store.Pool.QueryRow(ctx, `SELECT environment_id, folder_path, key, description, usage_scope FROM secrets WHERE id = $1 AND project_id = $2`, secretID, projectID).Scan(&envID, &folderPath, &key, &desc, &usageScope); err != nil {
+	if err := s.store.DB(ctx).QueryRow(ctx, `SELECT environment_id, folder_path, key, description, usage_scope FROM secrets WHERE id = $1 AND project_id = $2`, secretID, projectID).Scan(&envID, &folderPath, &key, &desc, &usageScope); err != nil {
 		return nil, err
 	}
 	return s.UpsertSecretWithScope(ctx, projectID, envID, folderPath, key, targetVal, desc, usageScope, fmt.Sprintf("Rollback to v%d", targetVersion), actorLabel)
@@ -480,7 +522,7 @@ func (s *Service) CopySecrets(ctx context.Context, projectID, sourceEnvID, targe
 }
 
 func (s *Service) enqueueAutoSyncs(ctx context.Context, projectID, envID, folderPath string) {
-	rows, err := s.store.Pool.Query(ctx, `
+	rows, err := s.store.DB(ctx).Query(ctx, `
 		SELECT sy.id FROM secret_syncs sy
 		WHERE sy.project_id = $1
 		  AND (

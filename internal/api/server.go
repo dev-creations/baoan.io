@@ -314,6 +314,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		"license":          "MIT",
 		"sync_limit":       "unlimited",
 		"encryption":       "AES-256-GCM",
+		"rls_enforced":     s.store.RLSEnabled(),
 		"agent_proxy_port": s.cfg.AgentProxyPort,
 	})
 }
@@ -473,30 +474,31 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	stats.AgentProxyPort = s.cfg.AgentProxyPort
 	stats.SyncLimit = "unlimited"
 
+	db := s.store.DB(ctx)
 	switch {
 	case p.Type == "user" && auth.IsOrgAdmin(p.Role):
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM projects`).Scan(&stats.Projects)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secrets`).Scan(&stats.Secrets)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secret_syncs`).Scan(&stats.Syncs)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_bundles`).Scan(&stats.AgentBundles)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_sessions WHERE revoked_at IS NULL AND expires_at > NOW()`).Scan(&stats.ActiveAgentSession)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM radar_findings WHERE status = 'open'`).Scan(&stats.OpenFindings)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM projects`).Scan(&stats.Projects)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM secrets`).Scan(&stats.Secrets)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM secret_syncs`).Scan(&stats.Syncs)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM agent_bundles`).Scan(&stats.AgentBundles)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM agent_sessions WHERE revoked_at IS NULL AND expires_at > NOW()`).Scan(&stats.ActiveAgentSession)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM radar_findings WHERE status = 'open'`).Scan(&stats.OpenFindings)
 	case p.Type == "user":
 		// Strictly scope counts to projects this user is an explicit member of
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM project_members WHERE user_id = $1`, p.UserID).Scan(&stats.Projects)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secrets sec JOIN project_members pm ON pm.project_id = sec.project_id WHERE pm.user_id = $1`, p.UserID).Scan(&stats.Secrets)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secret_syncs sy JOIN project_members pm ON pm.project_id = sy.project_id WHERE pm.user_id = $1`, p.UserID).Scan(&stats.Syncs)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_bundles ab JOIN project_members pm ON pm.project_id = ab.project_id WHERE pm.user_id = $1`, p.UserID).Scan(&stats.AgentBundles)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_sessions s JOIN agent_bundles ab ON ab.id = s.bundle_id JOIN project_members pm ON pm.project_id = ab.project_id WHERE pm.user_id = $1 AND s.revoked_at IS NULL AND s.expires_at > NOW()`, p.UserID).Scan(&stats.ActiveAgentSession)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM radar_findings rf JOIN project_members pm ON pm.project_id = rf.project_id WHERE pm.user_id = $1 AND rf.status = 'open'`, p.UserID).Scan(&stats.OpenFindings)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM project_members WHERE user_id = $1`, p.UserID).Scan(&stats.Projects)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM secrets sec JOIN project_members pm ON pm.project_id = sec.project_id WHERE pm.user_id = $1`, p.UserID).Scan(&stats.Secrets)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM secret_syncs sy JOIN project_members pm ON pm.project_id = sy.project_id WHERE pm.user_id = $1`, p.UserID).Scan(&stats.Syncs)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM agent_bundles ab JOIN project_members pm ON pm.project_id = ab.project_id WHERE pm.user_id = $1`, p.UserID).Scan(&stats.AgentBundles)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM agent_sessions s JOIN agent_bundles ab ON ab.id = s.bundle_id JOIN project_members pm ON pm.project_id = ab.project_id WHERE pm.user_id = $1 AND s.revoked_at IS NULL AND s.expires_at > NOW()`, p.UserID).Scan(&stats.ActiveAgentSession)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM radar_findings rf JOIN project_members pm ON pm.project_id = rf.project_id WHERE pm.user_id = $1 AND rf.status = 'open'`, p.UserID).Scan(&stats.OpenFindings)
 	case p.Type == "service_token":
 		// Strictly scope counts to the single project bound to this service token
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM projects WHERE id = $1`, p.TokenProjectID).Scan(&stats.Projects)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secrets WHERE project_id = $1`, p.TokenProjectID).Scan(&stats.Secrets)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secret_syncs WHERE project_id = $1`, p.TokenProjectID).Scan(&stats.Syncs)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_bundles WHERE project_id = $1`, p.TokenProjectID).Scan(&stats.AgentBundles)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM agent_sessions s JOIN agent_bundles ab ON ab.id = s.bundle_id WHERE ab.project_id = $1 AND s.revoked_at IS NULL AND s.expires_at > NOW()`, p.TokenProjectID).Scan(&stats.ActiveAgentSession)
-		_ = s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM radar_findings WHERE project_id = $1 AND status = 'open'`, p.TokenProjectID).Scan(&stats.OpenFindings)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM projects WHERE id = $1`, p.TokenProjectID).Scan(&stats.Projects)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM secrets WHERE project_id = $1`, p.TokenProjectID).Scan(&stats.Secrets)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM secret_syncs WHERE project_id = $1`, p.TokenProjectID).Scan(&stats.Syncs)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM agent_bundles WHERE project_id = $1`, p.TokenProjectID).Scan(&stats.AgentBundles)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM agent_sessions s JOIN agent_bundles ab ON ab.id = s.bundle_id WHERE ab.project_id = $1 AND s.revoked_at IS NULL AND s.expires_at > NOW()`, p.TokenProjectID).Scan(&stats.ActiveAgentSession)
+		_ = db.QueryRow(ctx, `SELECT COUNT(*) FROM radar_findings WHERE project_id = $1 AND status = 'open'`, p.TokenProjectID).Scan(&stats.OpenFindings)
 	}
 
 	writeJSON(w, http.StatusOK, stats)
@@ -599,7 +601,7 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var total int
-	if err := s.store.Pool.QueryRow(r.Context(), "SELECT COUNT(*) FROM audit_logs"+whereClause, args...).Scan(&total); err != nil {
+	if err := s.store.DB(r.Context()).QueryRow(r.Context(), "SELECT COUNT(*) FROM audit_logs"+whereClause, args...).Scan(&total); err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
@@ -612,7 +614,7 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 		ORDER BY created_at DESC, id DESC
 		LIMIT ` + limitPH + ` OFFSET ` + offsetPH
 
-	rows, err := s.store.Pool.Query(r.Context(), query, args...)
+	rows, err := s.store.DB(r.Context()).Query(r.Context(), query, args...)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return

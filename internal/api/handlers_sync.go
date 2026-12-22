@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/dev-creations/baoan.io/internal/auth"
+	"github.com/dev-creations/baoan.io/internal/store"
 )
 
 func (s *Server) handleListSyncProviders(w http.ResponseWriter, r *http.Request) {
@@ -327,7 +328,11 @@ func (s *Server) handleDiffSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	diff, known, err := s.sync.DiffSync(r.Context(), proj.ID, syncID)
+	syncCtx := r.Context()
+	if p.Type == "service_token" && !p.HasScope("secrets:read") {
+		syncCtx = store.WithProjectWorkerActor(syncCtx, proj.ID)
+	}
+	diff, known, err := s.sync.DiffSync(syncCtx, proj.ID, syncID)
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err.Error())
 		return
@@ -353,7 +358,11 @@ func (s *Server) handleRunSync(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	run, runErr := s.sync.RunSyncForProject(r.Context(), proj.ID, syncID, "manual")
+	syncCtx := r.Context()
+	if p.Type == "service_token" && !p.HasScope("secrets:read") {
+		syncCtx = store.WithProjectWorkerActor(syncCtx, proj.ID)
+	}
+	run, runErr := s.sync.RunSyncForProject(syncCtx, proj.ID, syncID, "manual")
 	if run == nil {
 		writeErr(w, http.StatusNotFound, runErr.Error())
 		return
