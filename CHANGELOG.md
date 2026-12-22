@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/dev-creations/baoan.io/compare/v0.13.0...v0.14.0) (2026-12-22)
+
+
+### Features
+
+* **ui:** show Coolify environment options only when a Coolify sync is configured ([efb5651](https://github.com/dev-creations/baoan.io/commit/efb565131bcfa2a968ea8fb4ec99a93003c6cc6a))
+
 ## [0.13.0](https://github.com/dev-creations/baoan.io/compare/v0.12.0...v0.13.0) (2026-12-22)
 
 
