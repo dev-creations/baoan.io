@@ -248,7 +248,7 @@ func (s *Server) toolCompareEnvironments(ctx context.Context, p *auth.MCPPrincip
 		match, ok := dstMap[id]
 		if !ok {
 			missing = append(missing, label)
-		} else if match.ValueHash != sc.ValueHash {
+		} else if sc.ValueHash == "" || match.ValueHash == "" || match.ValueHash != sc.ValueHash {
 			different = append(different, label)
 		} else {
 			matching = append(matching, label)

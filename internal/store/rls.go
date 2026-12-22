@@ -150,6 +150,15 @@ func (s *Store) BeginTx(ctx context.Context) (pgx.Tx, error) {
 	return s.Pool.Begin(ctx)
 }
 
+func rollbackTx(tx pgx.Tx) {
+	if tx == nil {
+		return
+	}
+	rbCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_ = tx.Rollback(rbCtx)
+}
+
 func (s *Store) beginRLSTx(ctx context.Context, actor RLSActor) (pgx.Tx, error) {
 	signed, err := s.SignRLSContext(actor)
 	if err != nil {
@@ -160,7 +169,7 @@ func (s *Store) beginRLSTx(ctx context.Context, actor RLSActor) (pgx.Tx, error) 
 		return nil, err
 	}
 	if _, err := tx.Exec(ctx, `SELECT set_config('baoan.ctx', $1, true)`, signed); err != nil {
-		_ = tx.Rollback(ctx)
+		rollbackTx(tx)
 		return nil, fmt.Errorf("set RLS context: %w", err)
 	}
 	return tx, nil
@@ -178,7 +187,7 @@ func (e *rlsExecutor) Exec(ctx context.Context, sql string, args ...any) (pgconn
 	}
 	tag, err := tx.Exec(ctx, sql, args...)
 	if err != nil {
-		_ = tx.Rollback(ctx)
+		rollbackTx(tx)
 		return tag, err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -204,7 +213,7 @@ func (e *rlsExecutor) Query(ctx context.Context, sql string, args ...any) (pgx.R
 	}
 	rows, err := tx.Query(ctx, sql, args...)
 	if err != nil {
-		_ = tx.Rollback(ctx)
+		rollbackTx(tx)
 		return nil, err
 	}
 	return &rlsRows{Rows: rows, tx: tx, ctx: ctx}, nil
@@ -225,7 +234,7 @@ func (r *rlsRow) Scan(dest ...any) error {
 	}
 	scanErr := tx.QueryRow(r.ctx, r.sql, r.args...).Scan(dest...)
 	if scanErr != nil {
-		_ = tx.Rollback(r.ctx)
+		rollbackTx(tx)
 		return scanErr
 	}
 	return tx.Commit(r.ctx)
@@ -311,17 +320,26 @@ func (s *Store) initRLS(ctx context.Context, primaryDatabaseURL, explicitAppData
 			return fmt.Errorf("connect BAOAN_APP_DATABASE_URL: %w", err)
 		}
 		var roleName string
-		var isSuper, bypassRLS bool
+		var isSuper, bypassRLS, ownsTables bool
 		if err := appPool.QueryRow(ctx, `
-			SELECT current_user, rolsuper, rolbypassrls
-			FROM pg_roles WHERE rolname = current_user
-		`).Scan(&roleName, &isSuper, &bypassRLS); err != nil {
+			SELECT current_user,
+			       r.rolsuper,
+			       r.rolbypassrls,
+			       COALESCE((
+			           SELECT pg_has_role(current_user, c.relowner, 'MEMBER')
+			           FROM pg_class c
+			           JOIN pg_namespace n ON n.oid = c.relnamespace
+			           WHERE n.nspname = current_schema() AND c.relname = 'projects'
+			           LIMIT 1
+			       ), FALSE)
+			FROM pg_roles r WHERE r.rolname = current_user
+		`).Scan(&roleName, &isSuper, &bypassRLS, &ownsTables); err != nil {
 			appPool.Close()
 			return fmt.Errorf("verify BAOAN_APP_DATABASE_URL role: %w", err)
 		}
-		if isSuper || bypassRLS {
+		if isSuper || bypassRLS || ownsTables {
 			appPool.Close()
-			slog.Warn("BAOAN_APP_DATABASE_URL uses a SUPERUSER or BYPASSRLS role — PostgreSQL RLS cannot be enforced on this role", "role", roleName)
+			slog.Warn("BAOAN_APP_DATABASE_URL uses a SUPERUSER, BYPASSRLS, or table-owner role — PostgreSQL RLS cannot be enforced on this role", "role", roleName, "super", isSuper, "bypass_rls", bypassRLS, "table_owner", ownsTables)
 			return nil
 		}
 		s.appPool = appPool
@@ -376,14 +394,25 @@ func (s *Store) initRLS(ctx context.Context, primaryDatabaseURL, explicitAppData
 	if err != nil {
 		return fmt.Errorf("connect as unprivileged role %s: %w", roleName, err)
 	}
-	var verifiedSuper, verifiedBypass bool
-	if err := appPool.QueryRow(ctx, `SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user`).Scan(&verifiedSuper, &verifiedBypass); err != nil {
+	var verifiedSuper, verifiedBypass, verifiedOwner bool
+	if err := appPool.QueryRow(ctx, `
+		SELECT r.rolsuper,
+		       r.rolbypassrls,
+		       COALESCE((
+		           SELECT pg_has_role(current_user, c.relowner, 'MEMBER')
+		           FROM pg_class c
+		           JOIN pg_namespace n ON n.oid = c.relnamespace
+		           WHERE n.nspname = current_schema() AND c.relname = 'projects'
+		           LIMIT 1
+		       ), FALSE)
+		FROM pg_roles r WHERE r.rolname = current_user
+	`).Scan(&verifiedSuper, &verifiedBypass, &verifiedOwner); err != nil {
 		appPool.Close()
 		return fmt.Errorf("verify app role %s: %w", roleName, err)
 	}
-	if verifiedSuper || verifiedBypass {
+	if verifiedSuper || verifiedBypass || verifiedOwner {
 		appPool.Close()
-		return fmt.Errorf("refusing to activate RLS on privileged role %s", roleName)
+		return fmt.Errorf("refusing to activate RLS on privileged/table-owner role %s", roleName)
 	}
 
 	s.appPool = appPool

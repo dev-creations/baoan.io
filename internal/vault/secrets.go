@@ -206,6 +206,77 @@ func (s *Service) UpsertSecretWithScope(ctx context.Context, projectID, envID, f
 	return &sec, nil
 }
 
+// BackfillSecretValueHashes populates persisted keyed value_hash fingerprints on any
+// legacy secrets created prior to migration 014 so zero-secret-read MCP comparisons
+// remain accurate without ever querying secret_versions.
+func (s *Service) BackfillSecretValueHashes(ctx context.Context) (int, error) {
+	var missing int
+	if err := s.store.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM secrets WHERE value_hash = ''`).Scan(&missing); err != nil {
+		return 0, err
+	}
+	if missing == 0 {
+		return 0, nil
+	}
+
+	rows, err := s.store.Pool.Query(ctx, `
+		SELECT s.id, s.project_id, s.environment_id, s.key, s.current_version,
+		       sv.ciphertext, sv.nonce, p.encrypted_dek, p.dek_nonce, p.key_version
+		FROM secrets s
+		JOIN projects p ON p.id = s.project_id
+		JOIN secret_versions sv ON sv.secret_id = s.id AND sv.version = s.current_version
+		WHERE s.value_hash = ''
+	`)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+
+	type updateItem struct {
+		id   string
+		hash string
+	}
+	dekCache := make(map[string][]byte)
+	var updates []updateItem
+	for rows.Next() {
+		var (
+			secID, projID, envID, key string
+			curVer, keyVer            int
+			ct, nonce, encDEK, dekN   []byte
+		)
+		if err := rows.Scan(&secID, &projID, &envID, &key, &curVer, &ct, &nonce, &encDEK, &dekN, &keyVer); err != nil {
+			return 0, err
+		}
+		dek, ok := dekCache[projID]
+		if !ok {
+			var derr error
+			dek, derr = s.cipher.DecryptWithMaster(encDEK, dekN, crypto.ProjectDEKAAD(projID, keyVer))
+			if derr != nil {
+				return 0, fmt.Errorf("backfill decrypt project DEK %s: %w", projID, derr)
+			}
+			dekCache[projID] = dek
+		}
+		pt, err := crypto.DecryptAESGCM(dek, ct, nonce, crypto.SecretAAD(projID, envID, key, curVer))
+		if err != nil {
+			return 0, fmt.Errorf("backfill decrypt secret %s: %w", key, err)
+		}
+		updates = append(updates, updateItem{
+			id:   secID,
+			hash: secretValueFingerprint(dek, key, pt),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	rows.Close()
+
+	for _, u := range updates {
+		if _, err := s.store.Pool.Exec(ctx, `UPDATE secrets SET value_hash = $2 WHERE id = $1 AND value_hash = ''`, u.id, u.hash); err != nil {
+			return 0, err
+		}
+	}
+	return len(updates), nil
+}
+
 // ListSecretMetadata returns secret metadata (including keyed value_hash) directly from the
 // secrets table without ever touching secret_versions. Used by zero-secret-read MCP tools so
 // PostgreSQL RLS can strictly deny mcp_token SELECT access to secret_versions.

@@ -82,6 +82,11 @@ func main() {
 	}
 
 	vaultSvc := vault.NewService(st, cipher)
+	if filled, err := vaultSvc.BackfillSecretValueHashes(ctx); err != nil {
+		slog.Warn("failed to backfill legacy secret value hashes", "err", err)
+	} else if filled > 0 {
+		slog.Info("backfilled secret value_hash metadata for zero-secret-read MCP", "count", filled)
+	}
 	syncSvc := bsync.NewService(st, cipher, vaultSvc, cfg.DataDir, cfg.SyncAllowPrivateUpstream)
 	radarSvc := radar.NewService(st, cipher, cfg.SyncAllowPrivateUpstream)
 	mailerSvc := mailer.NewService(st, cipher, cfg)
