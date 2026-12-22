@@ -147,6 +147,31 @@ func (s *Server) handleDeleteProject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
+func (s *Server) handleFavoriteProject(w http.ResponseWriter, r *http.Request) {
+	s.handleSetProjectFavorite(w, r, true)
+}
+
+func (s *Server) handleUnfavoriteProject(w http.ResponseWriter, r *http.Request) {
+	s.handleSetProjectFavorite(w, r, false)
+}
+
+func (s *Server) handleSetProjectFavorite(w http.ResponseWriter, r *http.Request, favorite bool) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read", "viewer")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	if p.Type != "user" {
+		writeErr(w, http.StatusForbidden, "only user sessions can favorite projects")
+		return
+	}
+	if err := s.vault.SetProjectFavorite(r.Context(), p.UserID, proj.ID, favorite); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"project_id": proj.ID, "is_favorite": favorite})
+}
+
 func (s *Server) handleCreateEnvironment(w http.ResponseWriter, r *http.Request) {
 	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:write", "editor")
 	if err != nil {

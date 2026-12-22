@@ -171,6 +171,7 @@ export function ProjectAuditView({ project }: Props) {
             <option value="">All actors</option>
             <option value="user">Users</option>
             <option value="service_token">Service tokens</option>
+            <option value="mcp_token">MCP tokens</option>
           </select>
 
           {hasFilters && (

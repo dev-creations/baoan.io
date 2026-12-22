@@ -3,6 +3,7 @@ import {
   Bot,
   FolderPlus,
   KeyRound,
+  LayoutGrid,
   LogOut,
   Menu,
   Plus,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react'
 import { api, DefaultEnvironmentSpec, OverviewStats, Project, PublicSSOProvider } from './api'
 import { AuthScreen } from './views/AuthScreen'
+import { ProjectsView } from './views/ProjectsView'
 import { VaultView } from './views/VaultView'
 import { SyncsView } from './views/SyncsView'
 import { AgentVaultView } from './views/AgentVaultView'
@@ -28,8 +30,31 @@ import { ProjectSettingsView } from './views/ProjectSettingsView'
 import { GlobalSettingsView } from './views/GlobalSettingsView'
 import { TeamView } from './views/TeamView'
 import { ProfileView } from './views/ProfileView'
+import { ProjectSwitcher } from './components/ProjectSwitcher'
 import { buildPath, parseLocation, Section, SECTION_TITLES, TeamTab } from './router'
 import { getInitials } from './utils/format'
+import { pushRecentProjectId } from './utils/projects'
+
+function loadRecentIds(uid: string): string[] {
+  if (!uid) return []
+  try {
+    const raw = window.localStorage.getItem(`baoan_recent_projects_${uid}`)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function saveRecentIds(uid: string, ids: string[]) {
+  if (!uid) return
+  try {
+    window.localStorage.setItem(`baoan_recent_projects_${uid}`, JSON.stringify(ids))
+  } catch {
+    // ignore storage quota / privacy mode errors
+  }
+}
 
 const PROVIDER_NAMES: Record<string, string> = {
   google: 'Google',
@@ -67,6 +92,7 @@ export default function App() {
     { slug: 'production', name: 'Production' },
   ])
   const [selectedProjectId, setSelectedProjectId] = useState('')
+  const [recentProjectIds, setRecentProjectIds] = useState<string[]>([])
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
   // New project dialog
@@ -155,6 +181,15 @@ export default function App() {
     const fromURL = route.projectSlug ? projs.find((p) => p.slug === route.projectSlug) : undefined
     const chosen = fromURL || projs.find((p) => p.id === selectedProjectId) || projs[0]
     setSelectedProjectId(chosen?.id || '')
+
+    const uid = me.UserID || ''
+    const storedRecent = loadRecentIds(uid)
+    const nextRecent = chosen?.id ? pushRecentProjectId(storedRecent, chosen.id) : storedRecent
+    setRecentProjectIds(nextRecent)
+    if (chosen?.id) {
+      saveRecentIds(uid, nextRecent)
+    }
+
     if (effectiveSection === 'team' && route.teamTab && route.teamTab !== 'users') {
       window.history.replaceState(null, '', `/team/${route.teamTab}`)
     } else {
@@ -189,6 +224,23 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState)
   }, [projects, isOrgAdmin, authed])
 
+  useEffect(() => {
+    if (!mobileMenuOpen) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) setMobileMenuOpen(false)
+    }
+    const mq = window.matchMedia('(min-width: 861px)')
+    const onMediaChange = (e: MediaQueryListEvent) => {
+      if (e.matches) setMobileMenuOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    mq.addEventListener('change', onMediaChange)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      mq.removeEventListener('change', onMediaChange)
+    }
+  }, [mobileMenuOpen])
+
   const activeProject = projects.find((p) => p.id === selectedProjectId) || projects[0] || null
 
   useEffect(() => {
@@ -198,10 +250,28 @@ export default function App() {
     }
     const label = SECTION_TITLES[section]
     document.title =
-      section === 'team' || section === 'global-settings' || section === 'profile' || !activeProject
+      section === 'projects' || section === 'team' || section === 'global-settings' || section === 'profile' || !activeProject
         ? `${label} · Baoan`
         : `${label} — ${activeProject.name} · Baoan`
   }, [authed, section, activeProject])
+
+  const recordRecentProject = (projectId: string) => {
+    setRecentProjectIds((prev) => {
+      const next = pushRecentProjectId(prev, projectId)
+      saveRecentIds(userId, next)
+      return next
+    })
+  }
+
+  const handleToggleFavorite = async (projectId: string, favorite: boolean) => {
+    setProjects((prev) => prev.map((p) => (p.id === projectId ? { ...p, is_favorite: favorite } : p)))
+    try {
+      await api.setProjectFavorite(projectId, favorite)
+    } catch {
+      // Revert optimistic update on failure
+      setProjects((prev) => prev.map((p) => (p.id === projectId ? { ...p, is_favorite: !favorite } : p)))
+    }
+  }
 
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -211,6 +281,7 @@ export default function App() {
       setProjName('')
       setProjDesc('')
       setShowNewProj(false)
+      recordRecentProject(created.id)
       syncURL('vault', created.slug)
       await loadWorkspace()
       setSelectedProjectId(created.id)
@@ -259,65 +330,96 @@ export default function App() {
 
   const handleSelectProject = (projectId: string) => {
     setSelectedProjectId(projectId)
+    recordRecentProject(projectId)
     const nextProj = projects.find((p) => p.id === projectId)
     const nextSection: Section =
-      section === 'team' || section === 'global-settings' || section === 'profile' ? 'vault' : section
+      section === 'projects' || section === 'team' || section === 'global-settings' || section === 'profile' ? 'vault' : section
     setSection(nextSection)
+    setMobileMenuOpen(false)
     syncURL(nextSection, nextProj?.slug)
   }
 
+  const isGlobalSection = section === 'team' || section === 'global-settings' || section === 'profile'
+
   return (
-    <div className="shell">
-      <div className="mobile-bar">
-        <div className="brand" style={{ padding: 0 }}>
-          <div className="brand-icon"><Shield size={15} /></div>
-          <span>Baoan</span>
-          {activeProject && <span className="hint" style={{ fontWeight: 400 }}>/ {activeProject.name}</span>}
-        </div>
-        <button className="btn btn-ghost btn-icon-sm" aria-label="Toggle menu" onClick={() => setMobileMenuOpen((v) => !v)}>
-          {mobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
-        </button>
-      </div>
+    <div className="app-frame">
+      <header className="topbar">
+        <div className="topbar-left">
+          <button
+            type="button"
+            className="btn btn-ghost btn-icon-sm mobile-menu-btn"
+            aria-label={mobileMenuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={mobileMenuOpen}
+            aria-controls="primary-sidebar"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+          >
+            {mobileMenuOpen ? <X size={18} /> : <Menu size={18} />}
+          </button>
 
-      {mobileMenuOpen && <div className="sidebar-backdrop" onClick={() => setMobileMenuOpen(false)} />}
+          <a
+            href={buildPath('projects')}
+            className="topbar-brand"
+            title="All projects"
+            onClick={(e) => navigate('projects', e)}
+          >
+            <div className="brand-icon"><Shield size={15} /></div>
+            <span className="topbar-brand-name">Baoan</span>
+          </a>
 
-      <aside className={`sidebar ${mobileMenuOpen ? 'mobile-open' : ''}`}>
-        <div className="brand">
-          <div className="brand-icon"><Shield size={15} /></div>
-          <span>Baoan</span>
+          <span className="topbar-sep" aria-hidden="true">/</span>
+
+          <ProjectSwitcher
+            projects={projects}
+            activeProject={activeProject}
+            isProjectsOverview={section === 'projects'}
+            isGlobalSection={isGlobalSection}
+            recentProjectIds={recentProjectIds}
+            onSelectProject={handleSelectProject}
+            onToggleFavorite={handleToggleFavorite}
+            onOpenAllProjects={() => navigate('projects')}
+            onNewProject={() => { setMobileMenuOpen(false); setProjErr(''); setShowNewProj(true) }}
+          />
+
+          {isGlobalSection && (
+            <>
+              <span className="topbar-sep topbar-global-crumb" aria-hidden="true">/</span>
+              <span className="topbar-crumb topbar-global-crumb">{SECTION_TITLES[section]}</span>
+            </>
+          )}
         </div>
 
-        <div className="switcher-box">
-          <div className="switcher-label">
-            <span>Project</span>
-            <button
-              className="btn-ghost"
-              data-testid="new-project-btn"
-              style={{ border: 'none', padding: '2px 4px', borderRadius: 4, fontSize: 11.5, display: 'inline-flex', alignItems: 'center', gap: 3 }}
-              onClick={() => { setProjErr(''); setShowNewProj(true) }}
-            >
-              <Plus size={12} /> New
-            </button>
-          </div>
-          <div className="switcher-row">
-            {projects.length > 0 ? (
-              <select
-                className="select-clean"
-                aria-label="Select project"
-                value={activeProject?.id || ''}
-                onChange={(e) => handleSelectProject(e.target.value)}
-              >
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>{p.name}</option>
-                ))}
-              </select>
-            ) : (
-              <button className="btn" style={{ width: '100%', justifyContent: 'flex-start' }} onClick={() => setShowNewProj(true)}>
-                <Plus size={14} /> Create project
-              </button>
-            )}
-          </div>
+        <div className="topbar-right">
+          <a
+            data-testid="nav-projects"
+            href={buildPath('projects')}
+            className={`topbar-nav-link ${section === 'projects' ? 'active' : ''}`}
+            onClick={(e) => navigate('projects', e)}
+          >
+            <LayoutGrid size={14} />
+            <span>Projects</span>
+            {projects.length > 0 && <span className="tab-count">{projects.length}</span>}
+          </a>
+          <button
+            type="button"
+            className="btn btn-sm btn-primary"
+            data-testid="new-project-btn"
+            onClick={() => { setMobileMenuOpen(false); setProjErr(''); setShowNewProj(true) }}
+          >
+            <Plus size={13} /> <span className="topbar-new-label">New project</span>
+          </button>
         </div>
+      </header>
+
+      <div className="shell">
+        {mobileMenuOpen && (
+          <div
+            className="sidebar-backdrop"
+            aria-hidden="true"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+        )}
+
+        <aside id="primary-sidebar" className={`sidebar ${mobileMenuOpen ? 'mobile-open' : ''}`}>
 
         {activeProject && (
           <nav className="nav" aria-label="Primary navigation">
@@ -472,9 +574,18 @@ export default function App() {
 
       <main className="main">
         <div className="container">
-          {section === 'profile' ? (
+          {section === 'projects' ? (
+            <ProjectsView
+              projects={projects}
+              activeProjectId={activeProject?.id || ''}
+              onSelectProject={handleSelectProject}
+              onToggleFavorite={handleToggleFavorite}
+              onNewProject={() => { setMobileMenuOpen(false); setProjErr(''); setShowNewProj(true) }}
+            />
+          ) : section === 'profile' ? (
             <ProfileView
               canManageSSO={isOrgAdmin}
+              projects={projects}
               initialNotice={profileNotice}
               initialError={profileError}
               onProfileUpdated={(updatedName) => setUserName(updatedName)}
@@ -548,6 +659,7 @@ export default function App() {
           )}
         </div>
       </main>
+      </div>
 
       {showNewProj && (
         <div className="dialog-overlay" onClick={() => setShowNewProj(false)}>

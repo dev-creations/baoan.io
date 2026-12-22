@@ -165,6 +165,24 @@ export const baoanSessionsGuardContract = "/api/v1/auth/sessions";
 export const baoanSessionRevokeGuardContract = "/api/v1/auth/sessions/[sessionId]";
 
 /**
+ * @http GET /api/v1/auth/mcp-tokens within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanMcpTokensGuardContract = "/api/v1/auth/mcp-tokens";
+
+/**
+ * @http DELETE /api/v1/auth/mcp-tokens/[tokenId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanMcpTokenRevokeGuardContract = "/api/v1/auth/mcp-tokens/[tokenId]";
+
+/**
+ * @http POST /mcp within 2s
+ *   unauthenticated_blocked: status 401, body { "jsonrpc": "2.0", "id": 1, "method": "initialize" }, fields { error }
+ */
+export const baoanMcpEndpointGuardContract = "/mcp";
+
+/**
  * @http GET /api/v1/auth/sso/[provider]/link within 2s
  *   unauthenticated_blocked: status 401, fields { error }
  */
@@ -257,6 +275,12 @@ export const baoanProjectsGuardContract = "/api/v1/projects";
  *   unauthenticated_blocked: status 401, fields { error }
  */
 export const baoanProjectItemGuardContract = "/api/v1/projects/[projectId]";
+
+/**
+ * @http PUT /api/v1/projects/[projectId]/favorite within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanProjectFavoriteGuardContract = "/api/v1/projects/[projectId]/favorite";
 
 /**
  * @http POST /api/v1/projects/[projectId]/environments within 2s
@@ -711,6 +735,36 @@ export const baoanRadarScanStory = "baoan-radar-scan";
 export const baoanAccessAuditStory = "baoan-access-audit";
 
 /**
+ * @story Admin searches projects in the topbar switcher, pins a favorite server-side, and verifies it persists on the Projects overview
+ * @feature Navigation
+ * @as admin
+ * @target /
+ * @step goto "/"
+ * @step expect visible "new-project-btn"
+ * @step click "new-project-btn"
+ * @step fill "project-name-input" = "Auon Nav {{run_id}}"
+ * @step click "project-create-submit"
+ * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
+ * @step expect visible "project-switcher-trigger"
+ * @step click "project-switcher-trigger"
+ * @step expect visible "project-switcher-panel"
+ * @step fill "project-switcher-search" = "Auon Nav {{run_id}}"
+ * @step expect text "Auon Nav {{run_id}}"
+ * @step click "switcher-fav-auon-nav-{{run_id}}"
+ * @step expect api PUT /api/v1/projects/{{projectId}}/favorite -> 200
+ * @step click "switcher-all-projects-btn"
+ * @step expect visible "projects-heading"
+ * @step click "projects-tab-favorites"
+ * @step expect text "Auon Nav {{run_id}}"
+ * @step goto "/projects"
+ * @step expect visible "projects-heading"
+ * @step click "projects-tab-favorites"
+ * @step expect text "Auon Nav {{run_id}}"
+ * @cleanup api DELETE /api/v1/projects/{{projectId}} -> 200
+ */
+export const baoanProjectSwitcherAndFavoritesStory = "baoan-project-switcher-favorites";
+
+/**
  * @story Admin manages Team tabs (Users, SSO Providers, Email & Alerts) and opens Profile
  * @feature Team & Profile
  * @as admin
@@ -728,5 +782,14 @@ export const baoanAccessAuditStory = "baoan-access-audit";
  * @step click "nav-profile"
  * @step expect visible "profile-heading"
  * @step expect text "Two-factor authentication"
+ * @step expect visible "mcp-section-title"
+ * @step click "mcp-new-token-btn"
+ * @step fill "mcp-token-name-input" = "Auon MCP {{run_id}}"
+ * @step click "mcp-scope-secrets:write"
+ * @step fill "mcp-allowed-hosts-input" = "api.github.com"
+ * @step click "mcp-token-create-submit"
+ * @step expect api POST /api/v1/auth/mcp-tokens -> 201 save mcpTokenId = response.token_meta.id
+ * @step expect visible "mcp-token-created-banner"
+ * @cleanup api DELETE /api/v1/auth/mcp-tokens/{{mcpTokenId}} -> 200
  */
 export const baoanTeamAndProfileStory = "baoan-team-and-profile";

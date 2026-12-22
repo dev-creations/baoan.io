@@ -437,6 +437,9 @@ func (s *Service) ResolvePrincipal(r *http.Request) (*Principal, error) {
 	authz := strings.TrimSpace(r.Header.Get("Authorization"))
 	if strings.HasPrefix(authz, "Bearer ") {
 		rawToken := strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
+		if strings.HasPrefix(rawToken, "bn_mcp_") {
+			return nil, errors.New("MCP tokens are only valid on the /mcp endpoint")
+		}
 		if strings.HasPrefix(rawToken, "bn_sess_") {
 			return s.lookupSession(r.Context(), rawToken, ip)
 		}

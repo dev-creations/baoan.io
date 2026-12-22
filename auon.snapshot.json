@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "hash": "6f680eca90cbe8952a4d05ec9c8c325c06277ea466274ea62a57b4a26f3b904a",
+  "hash": "001bf2efaefe10102a70acebc231c2a71c7264eb7e21f1f8d83527534eb132e2",
   "types": {
     "AgentAuditEvent": {
       "kind": {
@@ -198,9 +198,29 @@
             "optional": false
           },
           {
+            "name": "ttl_minutes",
+            "ty": "number",
+            "optional": true
+          },
+          {
+            "name": "sliding_window",
+            "ty": "boolean",
+            "optional": true
+          },
+          {
             "name": "expires_at",
             "ty": "string",
             "optional": false
+          },
+          {
+            "name": "max_expires_at",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "last_used_at",
+            "ty": "string",
+            "optional": true
           },
           {
             "name": "revoked_at",
@@ -550,6 +570,83 @@
         ]
       }
     },
+    "MCPToken": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "user_id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "token_prefix",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "scopes",
+            "ty": "string[]",
+            "optional": false
+          },
+          {
+            "name": "project_ids",
+            "ty": "string[]",
+            "optional": false
+          },
+          {
+            "name": "allowed_hosts",
+            "ty": "string[]",
+            "optional": false
+          },
+          {
+            "name": "ttl_days",
+            "ty": "number",
+            "optional": true
+          },
+          {
+            "name": "sliding_window",
+            "ty": "boolean",
+            "optional": true
+          },
+          {
+            "name": "expires_at",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "max_expires_at",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "revoked_at",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "last_used_at",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
     "OverviewStats": {
       "kind": {
         "tag": "interface",
@@ -694,10 +791,25 @@
             "optional": false
           },
           {
+            "name": "is_favorite",
+            "ty": "boolean",
+            "optional": true
+          },
+          {
             "name": "created_at",
             "ty": "string",
             "optional": false
           }
+        ]
+      }
+    },
+    "ProjectFilterMode": {
+      "kind": {
+        "tag": "string_union",
+        "values": [
+          "all",
+          "favorites",
+          "alerts"
         ]
       }
     },
@@ -738,6 +850,64 @@
           {
             "name": "created_at",
             "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "ProjectSortBy": {
+      "kind": {
+        "tag": "string_union",
+        "values": [
+          "favorites",
+          "name",
+          "secrets",
+          "findings"
+        ]
+      }
+    },
+    "ProjectSummary": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "slug",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "description",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "is_favorite",
+            "ty": "boolean",
+            "optional": true
+          },
+          {
+            "name": "secret_count",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "sync_count",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "open_finding_count",
+            "ty": "number",
             "optional": false
           }
         ]
@@ -1314,6 +1484,7 @@
       "kind": {
         "tag": "string_union",
         "values": [
+          "projects",
           "vault",
           "syncs",
           "agent",
@@ -1374,6 +1545,38 @@
           {
             "name": "created_at",
             "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "SwitcherProjectGroups": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "isSearching",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "matches",
+            "ty": "T[]",
+            "optional": false
+          },
+          {
+            "name": "favorites",
+            "ty": "T[]",
+            "optional": false
+          },
+          {
+            "name": "recent",
+            "ty": "T[]",
+            "optional": false
+          },
+          {
+            "name": "others",
+            "ty": "T[]",
             "optional": false
           }
         ]
@@ -1856,6 +2059,13 @@
     }
   },
   "states": {
+    "MCPZeroSecretRead": {
+      "fields": {},
+      "invariants": [
+        "always: channel == \"mcp\" && token_has_allowed_hosts == true => target_host_within_allowlist == true",
+        "always: channel == \"mcp\" => secret_plaintext_returned == false"
+      ]
+    },
     "PasswordResetLifecycle": {
       "fields": {},
       "invariants": [
@@ -1885,6 +2095,14 @@
     "DELETE /api/v1/auth/identities/[provider]": {
       "method": "DELETE",
       "path": "/api/v1/auth/identities/[provider]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/auth/mcp-tokens/[tokenId]": {
+      "method": "DELETE",
+      "path": "/api/v1/auth/mcp-tokens/[tokenId]",
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
@@ -2016,6 +2234,14 @@
       "within_ms": 2000,
       "cases": {
         "unknown_token_not_found": 404
+      }
+    },
+    "GET /api/v1/auth/mcp-tokens": {
+      "method": "GET",
+      "path": "/api/v1/auth/mcp-tokens",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
       }
     },
     "GET /api/v1/auth/me": {
@@ -2490,6 +2716,22 @@
         "unauthenticated_blocked": 401
       }
     },
+    "POST /mcp": {
+      "method": "POST",
+      "path": "/mcp",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "PUT /api/v1/projects/[projectId]/favorite": {
+      "method": "PUT",
+      "path": "/api/v1/projects/[projectId]/favorite",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
     "PUT /api/v1/sso/providers/[provider]": {
       "method": "PUT",
       "path": "/api/v1/sso/providers/[provider]",
@@ -2537,8 +2779,8 @@
       "target_kind": "page",
       "target": "/",
       "env_overrides": {},
-      "step_count": 13,
-      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/team\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-tab-users\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"team-tab-sso\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Google\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"team-tab-email\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"SMTP\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-global-settings\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"global-settings-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Default project environments\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-profile\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"profile-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Two-factor authentication\",\"negated\":false}}]"
+      "step_count": 21,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/team\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-tab-users\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"team-tab-sso\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Google\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"team-tab-email\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"SMTP\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-global-settings\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"global-settings-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Default project environments\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-profile\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"profile-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Two-factor authentication\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"mcp-section-title\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"mcp-new-token-btn\"},{\"kind\":\"fill\",\"target\":\"mcp-token-name-input\",\"value\":\"Auon MCP {{run_id}}\"},{\"kind\":\"click\",\"target\":\"mcp-scope-secrets:write\"},{\"kind\":\"fill\",\"target\":\"mcp-allowed-hosts-input\",\"value\":\"api.github.com\"},{\"kind\":\"click\",\"target\":\"mcp-token-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/auth/mcp-tokens\",\"status\":201,\"save_var\":\"mcpTokenId\",\"save_path\":\"token_meta.id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"mcp-token-created-banner\",\"expected\":true}}]"
     },
     "story_admin_opens_the_syncs_workflow_launches_the_destination_wizard_and_inspects_saved_connections": {
       "title": "Admin opens the Syncs workflow, launches the destination wizard, and inspects saved connections",
@@ -2555,6 +2797,14 @@
       "env_overrides": {},
       "step_count": 15,
       "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Radar {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-radar\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"radar-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"radar-tab-scanner\"},{\"kind\":\"fill\",\"target\":\"radar-scan-content\",\"value\":\"AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\"},{\"kind\":\"click\",\"target\":\"radar-scan-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/radar/scan\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Scan complete\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"radar-tab-rules\"},{\"kind\":\"click\",\"target\":\"radar-tab-sources\"}]"
+    },
+    "story_admin_searches_projects_in_the_topbar_switcher_pins_a_favorite_server_side_and_verifies_it_persists_on_the_projects_overview": {
+      "title": "Admin searches projects in the topbar switcher, pins a favorite server-side, and verifies it persists on the Projects overview",
+      "target_kind": "page",
+      "target": "/",
+      "env_overrides": {},
+      "step_count": 21,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Nav {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"project-switcher-trigger\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"project-switcher-trigger\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"project-switcher-panel\",\"expected\":true}},{\"kind\":\"fill\",\"target\":\"project-switcher-search\",\"value\":\"Auon Nav {{run_id}}\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Auon Nav {{run_id}}\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"switcher-fav-auon-nav-{{run_id}}\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"PUT\",\"path\":\"/api/v1/projects/{{projectId}}/favorite\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"click\",\"target\":\"switcher-all-projects-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"projects-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"projects-tab-favorites\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Auon Nav {{run_id}}\",\"negated\":false}},{\"kind\":\"navigate\",\"route\":\"/projects\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"projects-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"projects-tab-favorites\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Auon Nav {{run_id}}\",\"negated\":false}}]"
     },
     "story_guest_opens_forgot_password_flow_and_navigates_back_to_sign_in": {
       "title": "Guest opens forgot-password flow and navigates back to sign in",
@@ -2589,10 +2839,13 @@
     "buildPath::build_project_radar": "([\"radar\", \"core-api\"]) => \"/projects/core-api/secret-scanning\"",
     "buildPath::build_project_secrets": "([\"vault\", \"core-api\"]) => \"/projects/core-api/secrets\"",
     "buildPath::build_project_settings": "([\"settings\", \"core-api\"]) => \"/projects/core-api/settings\"",
+    "buildPath::build_projects_index": "([\"projects\"]) => \"/projects\"",
     "buildPath::build_team": "([\"team\"]) => \"/team\"",
     "extractAuditEnv::copy_envs": "([{\"source_env\":\"development\",\"target_env\":\"staging\"}]) => \"development → staging\"",
     "extractAuditEnv::direct_env": "([{\"env\":\"production\"}]) => \"production\"",
     "extractAuditEnv::no_env": "([{\"name\":\"CI Token\"}]) => \"\"",
+    "filterProjects::filter_alerts_only": "([[{\"id\":\"1\",\"slug\":\"a\",\"name\":\"Alpha\",\"description\":\"\",\"is_favorite\":true,\"secret_count\":1,\"sync_count\":0,\"open_finding_count\":0},{\"id\":\"2\",\"slug\":\"b\",\"name\":\"Beta\",\"description\":\"\",\"is_favorite\":false,\"secret_count\":2,\"sync_count\":0,\"open_finding_count\":1}], \"\", \"alerts\"]) => [{\"id\":\"2\",\"slug\":\"b\",\"name\":\"Beta\",\"description\":\"\",\"is_favorite\":false,\"secret_count\":2,\"sync_count\":0,\"open_finding_count\":1}]",
+    "filterProjects::filter_favorites_only": "([[{\"id\":\"1\",\"slug\":\"a\",\"name\":\"Alpha\",\"description\":\"\",\"is_favorite\":true,\"secret_count\":1,\"sync_count\":0,\"open_finding_count\":0},{\"id\":\"2\",\"slug\":\"b\",\"name\":\"Beta\",\"description\":\"\",\"is_favorite\":false,\"secret_count\":2,\"sync_count\":0,\"open_finding_count\":1}], \"\", \"favorites\"]) => [{\"id\":\"1\",\"slug\":\"a\",\"name\":\"Alpha\",\"description\":\"\",\"is_favorite\":true,\"secret_count\":1,\"sync_count\":0,\"open_finding_count\":0}]",
     "formatAuditAction::secret_api_read": "([\"secret.read\", {\"reason\":\"api\"}]) => \"Secret read\"",
     "formatAuditAction::secret_copied": "([\"secret.read\", {\"reason\":\"copy\"}]) => \"Secret copied\"",
     "formatAuditAction::secret_edit_opened": "([\"secret.read\", {\"reason\":\"edit\"}]) => \"Secret opened to edit\"",
@@ -2635,11 +2888,16 @@
     "parseLocation::project_audit_route": "([\"/projects/core-api/audit\"]) => {\"projectSlug\":\"core-api\",\"section\":\"audit\"}",
     "parseLocation::project_radar_route": "([\"/projects/core-api/secret-scanning\"]) => {\"projectSlug\":\"core-api\",\"section\":\"radar\"}",
     "parseLocation::project_settings_route": "([\"/projects/core-api/settings\"]) => {\"projectSlug\":\"core-api\",\"section\":\"settings\"}",
+    "parseLocation::projects_index_route": "([\"/projects\"]) => {\"projectSlug\":null,\"section\":\"projects\"}",
     "parseLocation::reset_password_route": "([\"/reset-password/bn_rst_xyz\"]) => {\"projectSlug\":null,\"section\":\"vault\",\"resetToken\":\"bn_rst_xyz\"}",
     "parseLocation::root_route": "([\"/\"]) => {\"projectSlug\":null,\"section\":\"vault\"}",
     "parseLocation::team_connections_route": "([\"/team/connections\"]) => {\"projectSlug\":null,\"section\":\"team\",\"teamTab\":\"connections\"}",
     "parseLocation::team_email_route": "([\"/team/email\"]) => {\"projectSlug\":null,\"section\":\"team\",\"teamTab\":\"email\"}",
     "parseLocation::team_sso_route": "([\"/team/sso\"]) => {\"projectSlug\":null,\"section\":\"team\",\"teamTab\":\"sso\"}",
+    "pushRecentProjectId::cap_at_max": "([[\"p1\",\"p2\",\"p3\"], \"p4\", 3]) => [\"p4\",\"p1\",\"p2\"]",
+    "pushRecentProjectId::ignore_empty_id": "([[\"p1\"], \"\", 5]) => [\"p1\"]",
+    "pushRecentProjectId::move_existing_to_front": "([[\"p1\",\"p2\",\"p3\"], \"p2\", 5]) => [\"p2\",\"p1\",\"p3\"]",
+    "pushRecentProjectId::prepend_new_id": "([[\"p1\",\"p2\"], \"p3\", 5]) => [\"p3\",\"p1\",\"p2\"]",
     "resolveDismissAction::clean_closes_immediately": "([false, false]) => \"close\"",
     "resolveDismissAction::dirty_requires_confirm": "([true, false]) => \"confirm\"",
     "resolveDismissAction::saving_blocks_clean_dismiss": "([false, true]) => \"block\"",

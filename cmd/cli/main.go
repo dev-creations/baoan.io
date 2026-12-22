@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -43,6 +44,7 @@ func main() {
 		cmdSync(),
 		cmdScan(),
 		cmdAgent(),
+		cmdMCP(),
 	)
 
 	if err := root.Execute(); err != nil {
@@ -487,4 +489,98 @@ func cmdAgent() *cobra.Command {
 
 	agentCmd.AddCommand(execCmd)
 	return agentCmd
+}
+
+func cmdMCP() *cobra.Command {
+	var mcpToken string
+	c := &cobra.Command{
+		Use:   "mcp",
+		Short: "Run a local MCP stdio bridge forwarding JSON-RPC 2.0 requests to Baoan's zero-secret-read /mcp endpoint",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			tok := strings.TrimSpace(mcpToken)
+			if tok == "" {
+				tok = strings.TrimSpace(os.Getenv("BAOAN_MCP_TOKEN"))
+			}
+			if tok == "" {
+				tok = strings.TrimSpace(flagToken)
+			}
+			if tok == "" {
+				return fmt.Errorf("MCP token is required (--token bn_mcp_... or BAOAN_MCP_TOKEN)")
+			}
+			endpoint := strings.TrimRight(flagURL, "/") + "/mcp"
+			client := &http.Client{Timeout: 60 * time.Second}
+
+			scanner := bufio.NewScanner(os.Stdin)
+			scanner.Buffer(make([]byte, 64*1024), 10*1024*1024)
+			out := bufio.NewWriter(os.Stdout)
+
+			for scanner.Scan() {
+				line := strings.TrimSpace(scanner.Text())
+				if line == "" {
+					continue
+				}
+				req, err := http.NewRequestWithContext(cmd.Context(), http.MethodPost, endpoint, strings.NewReader(line))
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "baoan mcp: request build error: %v\n", err)
+					continue
+				}
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json, text/event-stream")
+				req.Header.Set("Authorization", "Bearer "+tok)
+
+				resp, err := client.Do(req)
+				if err != nil {
+					fmt.Fprintf(os.Stderr, "baoan mcp: upstream error: %v\n", err)
+					writeStdioError(out, line, -32000, "Baoan MCP upstream error: "+err.Error())
+					continue
+				}
+				body, _ := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+				resp.Body.Close()
+
+				if resp.StatusCode == http.StatusAccepted || resp.StatusCode == http.StatusNoContent {
+					continue
+				}
+				if resp.StatusCode >= 300 {
+					msg := strings.TrimSpace(string(body))
+					if msg == "" {
+						msg = fmt.Sprintf("HTTP %d", resp.StatusCode)
+					}
+					writeStdioError(out, line, -32001, fmt.Sprintf("Baoan MCP HTTP %d: %s", resp.StatusCode, msg))
+					continue
+				}
+				trimmed := strings.TrimSpace(string(body))
+				if trimmed == "" {
+					continue
+				}
+				_, _ = out.WriteString(trimmed + "\n")
+				_ = out.Flush()
+			}
+			return scanner.Err()
+		},
+	}
+	c.Flags().StringVar(&mcpToken, "mcp-token", "", "Baoan MCP token (bn_mcp_..., falls back to BAOAN_MCP_TOKEN / --token)")
+	return c
+}
+
+func writeStdioError(out *bufio.Writer, rawReq string, code int, msg string) {
+	var envelope struct {
+		ID json.RawMessage `json:"id"`
+	}
+	_ = json.Unmarshal([]byte(rawReq), &envelope)
+	if len(strings.TrimSpace(string(envelope.ID))) == 0 {
+		return // notification: never emit JSON-RPC error frame
+	}
+	resp := map[string]any{
+		"jsonrpc": "2.0",
+		"id":      envelope.ID,
+		"error": map[string]any{
+			"code":    code,
+			"message": msg,
+		},
+	}
+	if b, err := json.Marshal(resp); err == nil {
+		_, _ = out.Write(b)
+		_, _ = out.WriteString("\n")
+		_ = out.Flush()
+	}
 }

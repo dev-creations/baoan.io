@@ -100,6 +100,8 @@ const AUDIT_ACTION_LABELS: Record<string, string> = {
   'secret.copy': 'Secrets copied',
   'token.create': 'Service token created',
   'token.revoke': 'Service token revoked',
+  'mcp.token.create': 'MCP token created',
+  'mcp.token.revoke': 'MCP token revoked',
   'project.create': 'Project created',
   'project.update': 'Project updated',
   'project.delete': 'Project deleted',

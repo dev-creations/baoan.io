@@ -148,6 +148,10 @@ func (s *Service) DeleteBundle(ctx context.Context, projectID, bundleID string) 
 }
 
 func (s *Service) CreateSession(ctx context.Context, projectID, bundleID, label string, ttlMinutes int, createdBy string) (*store.AgentSession, string, error) {
+	return s.CreateSessionWithOptions(ctx, projectID, bundleID, label, ttlMinutes, 0, true, createdBy)
+}
+
+func (s *Service) CreateSessionWithOptions(ctx context.Context, projectID, bundleID, label string, ttlMinutes, maxTTLMinutes int, slidingWindow bool, createdBy string) (*store.AgentSession, string, error) {
 	var exists bool
 	if err := s.store.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_bundles WHERE id = $1 AND project_id = $2)`, bundleID, projectID).Scan(&exists); err != nil {
 		return nil, "", err
@@ -161,27 +165,57 @@ func (s *Service) CreateSession(ctx context.Context, projectID, bundleID, label 
 	if ttlMinutes <= 0 {
 		ttlMinutes = 60
 	}
+	const maxAllowedMinutes = 30 * 24 * 60 // 30 days hard ceiling
+	if ttlMinutes > maxAllowedMinutes {
+		return nil, "", errors.New("ttl_minutes must be between 1 and 43200")
+	}
 	plain, prefix, hash, err := crypto.GeneratePrefixedToken("bn_ag_")
 	if err != nil {
 		return nil, "", err
 	}
-	exp := time.Now().UTC().Add(time.Duration(ttlMinutes) * time.Minute)
+	now := time.Now().UTC()
+	exp := now.Add(time.Duration(ttlMinutes) * time.Minute)
+	var maxExp time.Time
+	if slidingWindow {
+		if maxTTLMinutes <= 0 {
+			maxTTLMinutes = ttlMinutes * 4
+			if maxTTLMinutes < 24*60 {
+				maxTTLMinutes = 24 * 60
+			}
+			if maxTTLMinutes > maxAllowedMinutes {
+				maxTTLMinutes = maxAllowedMinutes
+			}
+		} else {
+			if maxTTLMinutes < ttlMinutes {
+				maxTTLMinutes = ttlMinutes
+			}
+			if maxTTLMinutes > maxAllowedMinutes {
+				return nil, "", errors.New("max_ttl_minutes must not exceed 43200 (30 days)")
+			}
+		}
+		maxExp = now.Add(time.Duration(maxTTLMinutes) * time.Minute)
+	} else {
+		maxExp = exp
+	}
 	sess := &store.AgentSession{
-		ID:          uuid.NewString(),
-		BundleID:    bundleID,
-		Label:       strings.TrimSpace(label),
-		TokenPrefix: prefix,
-		ExpiresAt:   exp,
+		ID:            uuid.NewString(),
+		BundleID:      bundleID,
+		Label:         strings.TrimSpace(label),
+		TokenPrefix:   prefix,
+		TTLMinutes:    ttlMinutes,
+		SlidingWindow: slidingWindow,
+		ExpiresAt:     exp,
+		MaxExpiresAt:  &maxExp,
 	}
 	var creator *string
 	if createdBy != "" {
 		creator = &createdBy
 	}
 	err = s.store.Pool.QueryRow(ctx, `
-		INSERT INTO agent_sessions(id, bundle_id, label, token_prefix, token_hash, expires_at, created_by)
-		VALUES($1,$2,$3,$4,$5,$6,$7)
+		INSERT INTO agent_sessions(id, bundle_id, label, token_prefix, token_hash, ttl_minutes, sliding_window, expires_at, max_expires_at, created_by)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
 		RETURNING created_at
-	`, sess.ID, sess.BundleID, sess.Label, sess.TokenPrefix, hash, sess.ExpiresAt, creator).Scan(&sess.CreatedAt)
+	`, sess.ID, sess.BundleID, sess.Label, sess.TokenPrefix, hash, sess.TTLMinutes, sess.SlidingWindow, sess.ExpiresAt, sess.MaxExpiresAt, creator).Scan(&sess.CreatedAt)
 	if err != nil {
 		return nil, "", err
 	}
@@ -190,7 +224,8 @@ func (s *Service) CreateSession(ctx context.Context, projectID, bundleID, label 
 
 func (s *Service) ListSessions(ctx context.Context, projectID string) ([]store.AgentSession, error) {
 	rows, err := s.store.Pool.Query(ctx, `
-		SELECT s.id, s.bundle_id, b.name, s.label, s.token_prefix, s.expires_at, s.revoked_at, s.created_at
+		SELECT s.id, s.bundle_id, b.name, s.label, s.token_prefix, s.ttl_minutes, s.sliding_window,
+		       s.expires_at, s.max_expires_at, s.last_used_at, s.revoked_at, s.created_at
 		FROM agent_sessions s
 		JOIN agent_bundles b ON b.id = s.bundle_id
 		WHERE b.project_id = $1
@@ -204,7 +239,11 @@ func (s *Service) ListSessions(ctx context.Context, projectID string) ([]store.A
 	out := []store.AgentSession{}
 	for rows.Next() {
 		var sess store.AgentSession
-		if err := rows.Scan(&sess.ID, &sess.BundleID, &sess.BundleName, &sess.Label, &sess.TokenPrefix, &sess.ExpiresAt, &sess.RevokedAt, &sess.CreatedAt); err != nil {
+		if err := rows.Scan(
+			&sess.ID, &sess.BundleID, &sess.BundleName, &sess.Label, &sess.TokenPrefix,
+			&sess.TTLMinutes, &sess.SlidingWindow, &sess.ExpiresAt, &sess.MaxExpiresAt,
+			&sess.LastUsedAt, &sess.RevokedAt, &sess.CreatedAt,
+		); err != nil {
 			return nil, err
 		}
 		out = append(out, sess)
@@ -245,13 +284,16 @@ func (s *Service) ResolveAgentToken(ctx context.Context, rawToken string) (*Reso
 	var b store.AgentBundle
 	var rulesB, mcpB []byte
 	err := s.store.Pool.QueryRow(ctx, `
-		SELECT s.id, s.bundle_id, s.label, s.token_prefix, s.expires_at,
+		SELECT s.id, s.bundle_id, s.label, s.token_prefix, s.ttl_minutes, s.sliding_window, s.expires_at, s.max_expires_at, s.last_used_at,
 		       b.id, b.project_id, b.environment_id, b.folder_path, b.name, b.default_action, b.rules, b.mcp_policy
 		FROM agent_sessions s
 		JOIN agent_bundles b ON b.id = s.bundle_id
-		WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND s.expires_at > NOW()
+		WHERE s.token_hash = $1
+		  AND s.revoked_at IS NULL
+		  AND s.expires_at > NOW()
+		  AND (s.max_expires_at IS NULL OR s.max_expires_at > NOW())
 	`, hash).Scan(
-		&sess.ID, &sess.BundleID, &sess.Label, &sess.TokenPrefix, &sess.ExpiresAt,
+		&sess.ID, &sess.BundleID, &sess.Label, &sess.TokenPrefix, &sess.TTLMinutes, &sess.SlidingWindow, &sess.ExpiresAt, &sess.MaxExpiresAt, &sess.LastUsedAt,
 		&b.ID, &b.ProjectID, &b.EnvironmentID, &b.FolderPath, &b.Name, &b.DefaultAction, &rulesB, &mcpB,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -262,6 +304,25 @@ func (s *Service) ResolveAgentToken(ctx context.Context, rawToken string) (*Reso
 	}
 	_ = json.Unmarshal(rulesB, &b.Rules)
 	_ = json.Unmarshal(mcpB, &b.MCPPolicy)
+
+	now := time.Now().UTC()
+	if sess.SlidingWindow && sess.TTLMinutes > 0 {
+		if nextExp, changed := store.ComputeSlidingExpiry(now, sess.ExpiresAt, sess.MaxExpiresAt, time.Duration(sess.TTLMinutes)*time.Minute, 30*time.Second); changed {
+			_, _ = s.store.Pool.Exec(ctx, `
+				UPDATE agent_sessions
+				SET expires_at = GREATEST(expires_at, $2), last_used_at = NOW()
+				WHERE id = $1 AND revoked_at IS NULL
+			`, sess.ID, nextExp)
+			sess.ExpiresAt = nextExp
+			sess.LastUsedAt = &now
+		} else if sess.LastUsedAt == nil || now.Sub(*sess.LastUsedAt) >= time.Minute {
+			_, _ = s.store.Pool.Exec(ctx, `UPDATE agent_sessions SET last_used_at = NOW() WHERE id = $1`, sess.ID)
+			sess.LastUsedAt = &now
+		}
+	} else if sess.LastUsedAt == nil || now.Sub(*sess.LastUsedAt) >= time.Minute {
+		_, _ = s.store.Pool.Exec(ctx, `UPDATE agent_sessions SET last_used_at = NOW() WHERE id = $1`, sess.ID)
+		sess.LastUsedAt = &now
+	}
 
 	secretsMap, err := s.vault.GetSecretsMap(ctx, b.ProjectID, b.EnvironmentID, b.FolderPath)
 	if err != nil {

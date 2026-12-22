@@ -49,6 +49,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
   const [sessionForBundle, setSessionForBundle] = useState<AgentBundle | null>(null)
   const [sessLabel, setSessLabel] = useState('')
   const [sessTTL, setSessTTL] = useState(60)
+  const [sessSliding, setSessSliding] = useState(true)
   const [sessErr, setSessErr] = useState('')
 
   // Optional Proxy Test Drawer
@@ -172,6 +173,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
         bundle_id: sessionForBundle.id,
         label: sessLabel.trim() || `${sessionForBundle.name}-session`,
         ttl_minutes: sessTTL,
+        sliding_window: sessSliding,
       })
       setMinted({ token: res.session_token, proxyURL: res.proxy_url, label: res.session.label })
       setTestToken(res.session_token)
@@ -328,6 +330,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
                                   setSessionForBundle(b)
                                   setSessLabel('')
                                   setSessTTL(60)
+                                  setSessSliding(true)
                                 }}
                               >
                                 <KeyRound size={12} /> Create session
@@ -386,7 +389,7 @@ export function AgentVaultView({ project, proxyPort }: Props) {
                     <button
                       className="btn btn-primary"
                       style={{ marginTop: 6 }}
-                      onClick={() => { setSessErr(''); setSessionForBundle(bundles[0]); setSessLabel(''); setSessTTL(60) }}
+                      onClick={() => { setSessErr(''); setSessionForBundle(bundles[0]); setSessLabel(''); setSessTTL(60); setSessSliding(true) }}
                     >
                       <KeyRound size={14} /> Create session
                     </button>
@@ -400,13 +403,37 @@ export function AgentVaultView({ project, proxyPort }: Props) {
                 </thead>
                 <tbody>
                   {sessions.map((s) => {
-                    const expired = new Date(s.expires_at).getTime() < Date.now()
+                    const expired =
+                      new Date(s.expires_at).getTime() < Date.now() ||
+                      (!!s.max_expires_at && new Date(s.max_expires_at).getTime() < Date.now())
                     return (
                       <tr key={s.id}>
                         <td style={{ fontWeight: 500 }}>{s.label}</td>
                         <td>{s.bundle_name}</td>
                         <td className="mono hint">{s.token_prefix}…</td>
-                        <td className="hint">{new Date(s.expires_at).toLocaleString()}</td>
+                        <td className="hint">
+                          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                            <span>{new Date(s.expires_at).toLocaleString()}</span>
+                            {s.sliding_window && (
+                              <span
+                                className="tag ok"
+                                style={{ fontSize: 10 }}
+                                title={
+                                  s.max_expires_at
+                                    ? `Auto-extends on activity until ${new Date(s.max_expires_at).toLocaleString()}`
+                                    : 'Auto-extends on activity'
+                                }
+                              >
+                                Sliding
+                              </span>
+                            )}
+                          </div>
+                          {s.sliding_window && s.max_expires_at && (
+                            <div style={{ fontSize: 11, marginTop: 2 }}>
+                              Hard cap {new Date(s.max_expires_at).toLocaleString()}
+                            </div>
+                          )}
+                        </td>
                         <td>
                           <span className={`status-dot ${s.revoked_at ? 'err' : expired ? '' : 'ok'}`}>
                             {s.revoked_at ? 'Revoked' : expired ? 'Expired' : 'Active'}
@@ -651,6 +678,20 @@ export function AgentVaultView({ project, proxyPort }: Props) {
                     <input className="input mono" type="number" min={1} max={1440} value={sessTTL} onChange={(e) => setSessTTL(Number(e.target.value))} />
                   </div>
                 </div>
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    data-testid="agent-session-sliding-checkbox"
+                    checked={sessSliding}
+                    onChange={(e) => setSessSliding(e.target.checked)}
+                  />
+                  <span>
+                    Auto-extend on activity{' '}
+                    <span className="hint">
+                      (sliding window, hard cap {Math.round(Math.min(Math.max(Math.max(1, sessTTL || 60) * 4, 1440), 43200) / 60)}h)
+                    </span>
+                  </span>
+                </label>
               </div>
               <div className="drawer-foot">
                 <button type="button" className="btn" onClick={() => setSessionForBundle(null)}>Cancel</button>
