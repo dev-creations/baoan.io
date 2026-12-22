@@ -1,5 +1,5 @@
 /**
- * Auon v1.2 verification contracts for Baoan (Go HTTP API + Embedded React SPA).
+ * Yanluo v1.2 verification contracts for Baoan (Go HTTP API + Embedded React SPA).
  *
  * Covers:
  * - Public health, auth status, Agent Vault Root CA, logout, SSO/webhook/reset guards (@http)
@@ -574,7 +574,7 @@ export const baoanForgotPasswordDeepLinkStory = "baoan-forgot-password-permalink
  * @step goto "/"
  * @step expect visible "new-project-btn"
  * @step click "new-project-btn"
- * @step fill "project-name-input" = "Auon Vault {{run_id}}"
+ * @step fill "project-name-input" = "Yanluo Vault {{run_id}}"
  * @step fill "project-desc-input" = "Automated Vault E2E flow"
  * @step click "project-create-submit"
  * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
@@ -618,7 +618,7 @@ export const baoanSecretsCrudStory = "baoan-secrets-crud";
  * @step goto "/"
  * @step expect visible "new-project-btn"
  * @step click "new-project-btn"
- * @step fill "project-name-input" = "Auon Import {{run_id}}"
+ * @step fill "project-name-input" = "Yanluo Import {{run_id}}"
  * @step click "project-create-submit"
  * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
  * @step expect visible "vault-import-btn"
@@ -640,7 +640,7 @@ export const baoanVaultImportStory = "baoan-vault-import";
  * @step goto "/"
  * @step expect visible "new-project-btn"
  * @step click "new-project-btn"
- * @step fill "project-name-input" = "Auon Syncs {{run_id}}"
+ * @step fill "project-name-input" = "Yanluo Syncs {{run_id}}"
  * @step click "project-create-submit"
  * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
  * @step click "nav-syncs"
@@ -676,7 +676,7 @@ export const baoanSyncsWorkflowStory = "baoan-syncs-workflow";
  * @step goto "/"
  * @step expect visible "new-project-btn"
  * @step click "new-project-btn"
- * @step fill "project-name-input" = "Auon Agent {{run_id}}"
+ * @step fill "project-name-input" = "Yanluo Agent {{run_id}}"
  * @step click "project-create-submit"
  * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
  * @step click "nav-agent"
@@ -698,7 +698,7 @@ export const baoanAgentVaultWorkflowStory = "baoan-agent-vault-workflow";
  * @step goto "/"
  * @step expect visible "new-project-btn"
  * @step click "new-project-btn"
- * @step fill "project-name-input" = "Auon Radar {{run_id}}"
+ * @step fill "project-name-input" = "Yanluo Radar {{run_id}}"
  * @step click "project-create-submit"
  * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
  * @step click "nav-radar"
@@ -722,7 +722,7 @@ export const baoanRadarScanStory = "baoan-radar-scan";
  * @step goto "/"
  * @step expect visible "new-project-btn"
  * @step click "new-project-btn"
- * @step fill "project-name-input" = "Auon Access {{run_id}}"
+ * @step fill "project-name-input" = "Yanluo Access {{run_id}}"
  * @step click "project-create-submit"
  * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
  * @step click "nav-access"
@@ -754,24 +754,24 @@ export const baoanAccessAuditStory = "baoan-access-audit";
  * @step goto "/"
  * @step expect visible "new-project-btn"
  * @step click "new-project-btn"
- * @step fill "project-name-input" = "Auon Nav {{run_id}}"
+ * @step fill "project-name-input" = "Yanluo Nav {{run_id}}"
  * @step click "project-create-submit"
  * @step expect api POST /api/v1/projects -> 201 save projectId = response.id
  * @step expect visible "project-switcher-trigger"
  * @step click "project-switcher-trigger"
  * @step expect visible "project-switcher-panel"
- * @step fill "project-switcher-search" = "Auon Nav {{run_id}}"
- * @step expect text "Auon Nav {{run_id}}"
- * @step click "switcher-fav-auon-nav-{{run_id}}"
+ * @step fill "project-switcher-search" = "Yanluo Nav {{run_id}}"
+ * @step expect text "Yanluo Nav {{run_id}}"
+ * @step click "switcher-fav-yanluo-nav-{{run_id}}"
  * @step expect api PUT /api/v1/projects/{{projectId}}/favorite -> 200
  * @step click "switcher-all-projects-btn"
  * @step expect visible "projects-heading"
  * @step click "projects-tab-favorites"
- * @step expect text "Auon Nav {{run_id}}"
+ * @step expect text "Yanluo Nav {{run_id}}"
  * @step goto "/projects"
  * @step expect visible "projects-heading"
  * @step click "projects-tab-favorites"
- * @step expect text "Auon Nav {{run_id}}"
+ * @step expect text "Yanluo Nav {{run_id}}"
  * @cleanup api DELETE /api/v1/projects/{{projectId}} -> 200
  */
 export const baoanProjectSwitcherAndFavoritesStory = "baoan-project-switcher-favorites";
@@ -798,7 +798,7 @@ export const baoanProjectSwitcherAndFavoritesStory = "baoan-project-switcher-fav
  * @step expect text "Two-factor authentication"
  * @step expect visible "mcp-section-title"
  * @step click "mcp-new-token-btn"
- * @step fill "mcp-token-name-input" = "Auon MCP {{run_id}}"
+ * @step fill "mcp-token-name-input" = "Yanluo MCP {{run_id}}"
  * @step click "mcp-scope-secrets:write"
  * @step fill "mcp-allowed-hosts-input" = "api.github.com"
  * @step click "mcp-token-create-submit"

@@ -1,27 +1,29 @@
 {
   "schema_version": 2,
   "storage": {
-    "dir": ".auon",
+    "dir": ".yanluo",
     "auto_gitignore": true,
-    "logs_enabled": true,
-    "logs_dir": null
+    "logs_enabled": true
   },
   "plugins": {
     "runtime": {
       "adapter": "go-http",
       "modules": {
-        "go.http_routes": true,
         "go.auth_mux": true,
-        "go.web_spa": true,
-        "go.native_comments": true
+        "go.http_routes": true,
+        "go.native_comments": true,
+        "go.web_spa": true
       }
     },
     "engines": [
       {
-        "id": "auon-core",
-        "name": "Auon Core",
-        "kind": "auon-core",
-        "enabled": true
+        "id": "yanluo-core",
+        "name": "Yanluo Core",
+        "kind": "yanluo-core",
+        "enabled": true,
+        "mode": null,
+        "base_url": null,
+        "description": null
       },
       {
         "id": "http-api",
@@ -29,7 +31,8 @@
         "kind": "http-api",
         "enabled": true,
         "mode": "live_http",
-        "base_url": "http://localhost:8080"
+        "base_url": "http://localhost:8081",
+        "description": null
       },
       {
         "id": "browser-e2e",
@@ -37,20 +40,24 @@
         "kind": "browser",
         "enabled": true,
         "mode": "headless",
-        "browsers": ["chromium"],
-        "base_url": "http://localhost:8080",
+        "browsers": [
+          "chromium"
+        ],
+        "base_url": "http://localhost:8081",
         "scope": "all_pages",
         "include_stories": true,
-        "concurrency": 2
+        "concurrency": 2,
+        "description": null
       }
     ],
     "auth": {
-      "plugin": "better-auth",
+      "plugin": "cookie-login",
       "enabled": true,
-      "base_url": "http://localhost:8080",
+      "base_url": "http://localhost:8081",
       "sign_in_path": "/api/v1/auth/login",
       "session_path": "/api/v1/auth/me",
-      "sign_out_path": "/api/v1/auth/logout"
+      "sign_out_path": "/api/v1/auth/logout",
+      "header_name": null
     }
   },
   "accounts": [
@@ -59,6 +66,9 @@
       "label": "Guest (Anonymous)",
       "role": "guest",
       "auth": "none",
+      "email_env": null,
+      "password_env": null,
+      "token_env": null,
       "enabled": true
     },
     {
@@ -68,6 +78,7 @@
       "auth": "env",
       "email_env": "BAOAN_ADMIN_EMAIL",
       "password_env": "BAOAN_ADMIN_PASSWORD",
+      "token_env": null,
       "enabled": true
     }
   ]

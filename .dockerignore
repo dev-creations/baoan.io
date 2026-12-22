@@ -1,7 +1,7 @@
 .git
 .gitignore
 .github
-.auon
+.yanluo
 .vscode
 .idea
 .DS_Store
@@ -21,7 +21,7 @@ dist/
 Dockerfile
 .dockerignore
 docker-compose.yml
-auon.config.json
+yanluo.config.json
 release-please-config.json
 .release-please-manifest.json
 web/node_modules
