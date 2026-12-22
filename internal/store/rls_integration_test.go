@@ -2,7 +2,12 @@ package store_test
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
+	"fmt"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +19,7 @@ import (
 	"github.com/dev-creations/baoan.io/internal/vault"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // TestPostgresRLSDirectSQLIsolationAndPenetration bypasses Go's HTTP/RBAC layer completely and
@@ -81,7 +87,7 @@ func TestPostgresRLSDirectSQLIsolationAndPenetration(t *testing.T) {
 			t.Fatalf("CRITICAL: unprivileged role %q could SET ROLE baoan!", roleName)
 		}
 
-		// All 28 application tables must have ENABLE + FORCE ROW LEVEL SECURITY.
+		// All 28 application tables must have ENABLE ROW LEVEL SECURITY, and app role must not own them.
 		var rlsTableCount int
 		if err := st.Pool.QueryRow(ctx, `
 			SELECT COUNT(*)
@@ -91,12 +97,20 @@ func TestPostgresRLSDirectSQLIsolationAndPenetration(t *testing.T) {
 			  AND c.relkind = 'r'
 			  AND c.relname NOT IN ('_baoan_rls_config', 'schema_migrations')
 			  AND c.relrowsecurity = TRUE
-			  AND c.relforcerowsecurity = TRUE
 		`).Scan(&rlsTableCount); err != nil {
 			t.Fatalf("inspect pg_class RLS flags: %v", err)
 		}
 		if rlsTableCount != 28 {
-			t.Fatalf("expected all 28 application tables to have ENABLE+FORCE RLS, got %d", rlsTableCount)
+			t.Fatalf("expected all 28 application tables to have ENABLE RLS, got %d", rlsTableCount)
+		}
+		var ownsTables bool
+		if err := appPool.QueryRow(ctx, `
+			SELECT COALESCE(pg_has_role(current_user, c.relowner, 'MEMBER'), FALSE)
+			FROM pg_class c
+			JOIN pg_namespace n ON n.oid = c.relnamespace
+			WHERE n.nspname = current_schema() AND c.relname = 'projects'
+		`).Scan(&ownsTables); err != nil || ownsTables {
+			t.Fatalf("app role %q must NOT be a member of the table owner role (owns=%v, err=%v)", roleName, ownsTables, err)
 		}
 	})
 
@@ -500,4 +514,223 @@ func TestPostgresRLSDirectSQLIsolationAndPenetration(t *testing.T) {
 			}
 		})
 	})
+
+	// 8. Role Self-Escalation & Admin-to-Owner Privilege Escalation Blocked in PostgreSQL!
+	t.Run("RoleEscalationBlockedInPostgres", func(t *testing.T) {
+		orgAdminUser, err := authSvc.CreateUser(ctx, "orgadmin@rls.test", "Org Admin", "OrgAdmin123!", "admin", nil)
+		if err != nil {
+			t.Fatalf("CreateUser orgAdmin: %v", err)
+		}
+
+		// Member can update own display name...
+		withActor(t, store.RLSActor{ActorType: "user", UserID: editorUser.ID, UserRole: "member"}, func(tx pgx.Tx) {
+			tag, err := tx.Exec(ctx, `UPDATE users SET name = 'Legit Rename' WHERE id = $1`, editorUser.ID)
+			if err != nil || tag.RowsAffected() != 1 {
+				t.Fatalf("member should be able to rename self, got (%d, %v)", tag.RowsAffected(), err)
+			}
+			// ...but CANNOT escalate own role to owner/admin in raw SQL!
+			if _, err := tx.Exec(ctx, `UPDATE users SET role = 'owner' WHERE id = $1`, editorUser.ID); err == nil {
+				t.Fatalf("CRITICAL: member escalated own role to 'owner' via raw SQL!")
+			}
+		})
+
+		// Org Admin (non-owner) cannot self-promote to owner, delete orgOwner, invite owners, or assign/remove project owners!
+		withActor(t, store.RLSActor{ActorType: "user", UserID: orgAdminUser.ID, UserRole: "admin"}, func(tx pgx.Tx) {
+			if _, err := tx.Exec(ctx, `UPDATE users SET role = 'owner' WHERE id = $1`, orgAdminUser.ID); err == nil {
+				t.Fatalf("CRITICAL: org admin escalated self to 'owner' via raw SQL!")
+			}
+		})
+		withActor(t, store.RLSActor{ActorType: "user", UserID: orgAdminUser.ID, UserRole: "admin"}, func(tx pgx.Tx) {
+			tag, err := tx.Exec(ctx, `DELETE FROM users WHERE id = $1`, orgOwner.ID)
+			if err != nil || tag.RowsAffected() != 0 {
+				t.Fatalf("CRITICAL: org admin deleted org owner (rows=%d, err=%v)", tag.RowsAffected(), err)
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO user_invites(id, email, name, role, token_hash, expires_at)
+				VALUES($1, 'evil@rls.test', 'Evil', 'owner', 'hash123', NOW() + INTERVAL '1 hour')
+			`, uuid.NewString()); err == nil {
+				t.Fatalf("CRITICAL: org admin created an 'owner' invite via raw SQL!")
+			}
+		})
+		withActor(t, store.RLSActor{ActorType: "user", UserID: orgAdminUser.ID, UserRole: "admin"}, func(tx pgx.Tx) {
+			tag, err := tx.Exec(ctx, `DELETE FROM project_members WHERE project_id = $1 AND user_id = $2`, projA.ID, projOwnerUser.ID)
+			if err != nil || tag.RowsAffected() != 0 {
+				t.Fatalf("CRITICAL: non-owner org admin removed project owner (rows=%d, err=%v)", tag.RowsAffected(), err)
+			}
+			if _, err := tx.Exec(ctx, `
+				INSERT INTO project_members(project_id, user_id, role)
+				VALUES($1, $2, 'owner')
+			`, projA.ID, orgAdminUser.ID); err == nil {
+				t.Fatalf("CRITICAL: non-owner org admin granted themselves project 'owner' via raw SQL!")
+			}
+		})
+	})
+
+	// 9. Legacy secret value_hash backfill restores accurate MCP drift fingerprints.
+	t.Run("BackfillLegacySecretValueHashes", func(t *testing.T) {
+		origHash := secAProd.ValueHash
+		if _, err := st.Pool.Exec(ctx, `UPDATE secrets SET value_hash = '' WHERE id = $1`, secAProd.ID); err != nil {
+			t.Fatalf("clear value_hash: %v", err)
+		}
+		filled, err := vaultSvc.BackfillSecretValueHashes(ctx)
+		if err != nil {
+			t.Fatalf("BackfillSecretValueHashes failed: %v", err)
+		}
+		if filled != 1 {
+			t.Fatalf("expected 1 backfilled secret, got %d", filled)
+		}
+		var restored string
+		if err := st.Pool.QueryRow(ctx, `SELECT value_hash FROM secrets WHERE id = $1`, secAProd.ID).Scan(&restored); err != nil {
+			t.Fatalf("read restored value_hash: %v", err)
+		}
+		if restored != origHash {
+			t.Fatalf("expected restored value_hash %q, got %q", origHash, restored)
+		}
+	})
+}
+
+// TestPostgresRLSNonSuperuserManagedPostgresCompatibility simulates a managed PostgreSQL
+// provider (such as AWS RDS, Cloud SQL, or Neon) where neither the primary migration/owner role
+// nor the explicit BAOAN_APP_DATABASE_URL role is a SUPERUSER or holds CREATEROLE/BYPASSRLS.
+func TestPostgresRLSNonSuperuserManagedPostgresCompatibility(t *testing.T) {
+	baseURL := strings.TrimSpace(os.Getenv("BAOAN_TEST_DATABASE_URL"))
+	if baseURL == "" {
+		t.Skip("BAOAN_TEST_DATABASE_URL not set; skipping managed Postgres RLS compatibility test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	var randBytes [5]byte
+	if _, err := rand.Read(randBytes[:]); err != nil {
+		t.Fatalf("rand: %v", err)
+	}
+	suffix := hex.EncodeToString(randBytes[:])
+	schema := "baoan_mgr_" + suffix
+	ownerRole := "baoan_owner_" + suffix
+	appRole := "baoan_rlsapp_" + suffix
+	pw := "MgrTestPass_" + suffix
+
+	adminPool, err := pgxpool.New(ctx, baseURL)
+	if err != nil {
+		t.Fatalf("connect admin postgres: %v", err)
+	}
+	var currentDB string
+	if err := adminPool.QueryRow(ctx, `SELECT current_database()`).Scan(&currentDB); err != nil {
+		adminPool.Close()
+		t.Fatalf("current_database: %v", err)
+	}
+
+	cleanup := func() {
+		cctx, ccancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer ccancel()
+		_, _ = adminPool.Exec(cctx, fmt.Sprintf(`DROP SCHEMA IF EXISTS %s CASCADE`, schema))
+		for _, r := range []string{appRole, ownerRole} {
+			_, _ = adminPool.Exec(cctx, fmt.Sprintf(`REVOKE ALL ON DATABASE %s FROM %s`, pgx.Identifier{currentDB}.Sanitize(), pgx.Identifier{r}.Sanitize()))
+			_, _ = adminPool.Exec(cctx, fmt.Sprintf(`DROP OWNED BY %s`, pgx.Identifier{r}.Sanitize()))
+			_, _ = adminPool.Exec(cctx, fmt.Sprintf(`DROP ROLE IF EXISTS %s`, pgx.Identifier{r}.Sanitize()))
+		}
+		adminPool.Close()
+	}
+	t.Cleanup(cleanup)
+
+	// Provision two strictly non-superuser, non-createrole, non-bypassrls roles (owner + unprivileged app).
+	for _, stmt := range []string{
+		fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '%s'`, ownerRole, pw),
+		fmt.Sprintf(`CREATE ROLE %s LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '%s'`, appRole, pw),
+		fmt.Sprintf(`GRANT CONNECT ON DATABASE %s TO %s, %s`, pgx.Identifier{currentDB}.Sanitize(), ownerRole, appRole),
+		fmt.Sprintf(`CREATE SCHEMA %s AUTHORIZATION %s`, schema, ownerRole),
+	} {
+		if _, err := adminPool.Exec(ctx, stmt); err != nil {
+			t.Fatalf("setup managed postgres fixture (%s): %v", stmt, err)
+		}
+	}
+
+	buildURL := func(role string) string {
+		u, err := url.Parse(baseURL)
+		if err != nil {
+			t.Fatalf("parse url: %v", err)
+		}
+		u.User = url.UserPassword(role, pw)
+		q := u.Query()
+		q.Set("search_path", schema)
+		u.RawQuery = q.Encode()
+		return u.String()
+	}
+	ownerURL := buildURL(ownerRole)
+	appURL := buildURL(appRole)
+
+	// First run migrations as non-superuser owner (without app URL yet so tables exist to grant).
+	bootStore, err := store.NewWithOptions(ctx, ownerURL, "")
+	if err != nil {
+		t.Fatalf("managed non-superuser boot failed: %v", err)
+	}
+	if bootStore.RLSEnabled() {
+		bootStore.Close()
+		t.Fatalf("expected RLSEnabled=false when non-superuser lacks CREATEROLE and BAOAN_APP_DATABASE_URL is unset")
+	}
+	// Grant least-privilege DML on schema objects to appRole (as DBA would on RDS/Cloud SQL).
+	for _, stmt := range []string{
+		fmt.Sprintf(`GRANT USAGE ON SCHEMA %s TO %s`, schema, appRole),
+		fmt.Sprintf(`GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA %s TO %s`, schema, appRole),
+		fmt.Sprintf(`REVOKE ALL ON TABLE %s._baoan_rls_config, %s.schema_migrations FROM %s`, schema, schema, appRole),
+		fmt.Sprintf(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA %s TO %s`, schema, appRole),
+		fmt.Sprintf(`GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA %s TO %s`, schema, appRole),
+	} {
+		if _, err := bootStore.Pool.Exec(ctx, stmt); err != nil {
+			bootStore.Close()
+			t.Fatalf("grant app role (%s): %v", stmt, err)
+		}
+	}
+	bootStore.Close()
+
+	// Now connect with BOTH non-superuser ownerURL AND explicit BAOAN_APP_DATABASE_URL!
+	st, err := store.NewWithOptions(ctx, ownerURL, appURL)
+	if err != nil {
+		t.Fatalf("store.NewWithOptions on managed non-superuser Postgres failed: %v", err)
+	}
+	t.Cleanup(st.Close)
+
+	if !st.RLSEnabled() || st.RLSRoleName() != appRole {
+		t.Fatalf("expected RLSEnabled=true with role %q, got (%v, %q)", appRole, st.RLSEnabled(), st.RLSRoleName())
+	}
+
+	// Verify pre-auth login, setup, project creation, and background job queue all work cleanly on non-superuser owner pool!
+	masterKey, _ := crypto.GenerateKey()
+	cipher, _ := crypto.NewCipher(masterKey)
+	authSvc := auth.NewService(st, &config.Config{MasterKey: masterKey})
+	vaultSvc := vault.NewService(st, cipher)
+
+	needsSetup, err := authSvc.NeedsSetup(ctx)
+	if err != nil || !needsSetup {
+		t.Fatalf("NeedsSetup on non-superuser owner failed: (%v, %v)", needsSetup, err)
+	}
+	ownerUser, err := authSvc.SetupInitialAdmin(ctx, "rds-owner@example.com", "RDS Owner", "RDSPass123!")
+	if err != nil {
+		t.Fatalf("SetupInitialAdmin on non-superuser owner failed: %v", err)
+	}
+	if _, err := authSvc.AuthenticatePassword(ctx, "rds-owner@example.com", "RDSPass123!"); err != nil {
+		t.Fatalf("AuthenticatePassword on non-superuser owner failed: %v", err)
+	}
+	ownerCtx := store.WithRLSActor(ctx, store.RLSActor{ActorType: "user", UserID: ownerUser.ID, UserRole: "owner"})
+	proj, err := vaultSvc.CreateProject(ownerCtx, "RDS Project", "rds-project", "", ownerUser.ID)
+	if err != nil {
+		t.Fatalf("CreateProject via RLS appRole on managed Postgres failed: %v", err)
+	}
+	if err := st.EnqueueJob(ownerCtx, "sync.run", map[string]string{"sync_id": "rds-1"}); err != nil {
+		t.Fatalf("EnqueueJob via RLS appRole failed: %v", err)
+	}
+	claimed, err := st.ClaimNextJob(ctx)
+	if err != nil || claimed == nil {
+		t.Fatalf("ClaimNextJob on non-superuser owner failed: (%v, %v)", claimed, err)
+	}
+
+	// Verify unprivileged appRole strictly enforces RLS (anonymous sees 0 projects; authenticated owner sees 1).
+	var anonCount int
+	if err := st.AppPool().QueryRow(ctx, `SELECT COUNT(*) FROM projects`).Scan(&anonCount); err != nil || anonCount != 0 {
+		t.Fatalf("CRITICAL: managed Postgres appRole saw %d projects without baoan.ctx (err=%v)", anonCount, err)
+	}
+	var ownerCount int
+	if err := st.DB(ownerCtx).QueryRow(ownerCtx, `SELECT COUNT(*) FROM projects WHERE id = $1`, proj.ID).Scan(&ownerCount); err != nil || ownerCount != 1 {
+		t.Fatalf("authenticated owner expected 1 project via appRole, got (%d, %v)", ownerCount, err)
+	}
 }
