@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/dev-creations/baoan.io/compare/v0.9.1...v0.10.0) (2026-12-22)
+
+
+### Features
+
+* add gitlab ci sync, secret read auditing, project nav split, and global default environments ([c18c2ae](https://github.com/dev-creations/baoan.io/commit/c18c2aeca1fcea1bf069d5b24767409f30ca614d))
+
 ## [0.9.1](https://github.com/dev-creations/baoan.io/compare/v0.9.0...v0.9.1) (2026-12-21)
 
 
