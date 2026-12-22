@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react'
-import { Plus, Trash2, X } from 'lucide-react'
+import React, { useEffect, useMemo, useState } from 'react'
+import { Plus, Trash2 } from 'lucide-react'
 import { api, CoolifyEnvTarget, Environment } from '../api'
+import { hasUnsavedChanges, snapshotFormState } from '../utils/dirty'
+import { Drawer } from './Drawer'
 
 interface Props {
   projectId: string
@@ -75,16 +77,30 @@ export function EnvironmentSettingsDrawer({ projectId, environment, canEdit, onC
     }
   }
 
-  return (
-    <div className="overlay" onClick={onClose}>
-      <div className="drawer" onClick={(e) => e.stopPropagation()}>
-        <div className="drawer-head">
-          <div className="drawer-title">Environment settings — {environment.name}</div>
-          <button type="button" className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={onClose}>
-            <X size={16} />
-          </button>
-        </div>
+  const initialTargets = useMemo<CoolifyEnvTarget[]>(
+    () =>
+      (environment.coolify_targets || []).map((t) => ({
+        label: t.label || '',
+        resource_type: t.resource_type === 'service' ? 'service' : 'application',
+        resource_uuid: t.resource_uuid || '',
+        is_preview: !!t.is_preview,
+      })),
+    [environment],
+  )
+  const initialSnap = useMemo(
+    () => snapshotFormState({ name: environment.name, targets: initialTargets }),
+    [environment.name, initialTargets],
+  )
+  const isDirty = canEdit && hasUnsavedChanges(initialSnap, { name, targets })
 
+  return (
+    <Drawer
+      title={`Environment settings — ${environment.name}`}
+      dirty={isDirty}
+      saving={saving}
+      onClose={onClose}
+    >
+      {({ requestClose }) => (
         <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleSubmit}>
           <div className="drawer-body form-stack">
             {err && <div className="alert err" style={{ marginBottom: 0 }}>{err}</div>}
@@ -216,7 +232,7 @@ export function EnvironmentSettingsDrawer({ projectId, environment, canEdit, onC
           </div>
 
           <div className="drawer-foot">
-            <button type="button" className="btn" onClick={onClose}>
+            <button type="button" className="btn" onClick={requestClose}>
               {canEdit ? 'Cancel' : 'Close'}
             </button>
             {canEdit && (
@@ -226,7 +242,7 @@ export function EnvironmentSettingsDrawer({ projectId, environment, canEdit, onC
             )}
           </div>
         </form>
-      </div>
-    </div>
+      )}
+    </Drawer>
   )
 }

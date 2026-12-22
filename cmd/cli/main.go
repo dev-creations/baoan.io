@@ -90,7 +90,7 @@ func apiReq(method, path string, body any) ([]byte, int, error) {
 }
 
 func cmdPull() *cobra.Command {
-	var project, env, folder, format, outFile string
+	var project, env, folder, format, scope, outFile string
 	c := &cobra.Command{
 		Use:   "pull",
 		Short: "Export secrets from Baoan in dotenv, json, or yaml format",
@@ -99,6 +99,9 @@ func cmdPull() *cobra.Command {
 			q.Set("env", env)
 			q.Set("folder", folder)
 			q.Set("format", format)
+			if scope != "" && scope != "all" {
+				q.Set("scope", scope)
+			}
 			b, _, err := apiReq(http.MethodGet, fmt.Sprintf("/api/v1/projects/%s/secrets/export?%s", url.PathEscape(project), q.Encode()), nil)
 			if err != nil {
 				return err
@@ -118,13 +121,14 @@ func cmdPull() *cobra.Command {
 	c.Flags().StringVarP(&env, "env", "e", "development", "Environment slug")
 	c.Flags().StringVar(&folder, "folder", "*", "Folder path")
 	c.Flags().StringVarP(&format, "format", "f", "dotenv", "Export format (dotenv|json|yaml)")
+	c.Flags().StringVar(&scope, "scope", "all", "Secret scope filter (all|runtime|build)")
 	c.Flags().StringVarP(&outFile, "out", "o", "", "Optional output file path")
 	_ = c.MarkFlagRequired("project")
 	return c
 }
 
 func cmdPush() *cobra.Command {
-	var project, env, folder, file, format string
+	var project, env, folder, file, format, scope string
 	c := &cobra.Command{
 		Use:   "push",
 		Short: "Bulk import secrets from a .env, JSON, or Infisical export file",
@@ -133,12 +137,16 @@ func cmdPush() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			b, _, err := apiReq(http.MethodPost, fmt.Sprintf("/api/v1/projects/%s/secrets/import", url.PathEscape(project)), map[string]any{
+			payload := map[string]any{
 				"env":         env,
 				"folder_path": folder,
 				"format":      format,
 				"content":     string(raw),
-			})
+			}
+			if scope != "" {
+				payload["usage_scope"] = scope
+			}
+			b, _, err := apiReq(http.MethodPost, fmt.Sprintf("/api/v1/projects/%s/secrets/import", url.PathEscape(project)), payload)
 			if err != nil {
 				return err
 			}
@@ -151,12 +159,13 @@ func cmdPush() *cobra.Command {
 	c.Flags().StringVar(&folder, "folder", "/", "Folder path")
 	c.Flags().StringVarP(&file, "file", "f", ".env", "Path to .env or JSON file")
 	c.Flags().StringVar(&format, "format", "auto", "Format (auto|dotenv|json|infisical)")
+	c.Flags().StringVar(&scope, "scope", "", "Optional usage scope for imported secrets (runtime|build|both)")
 	_ = c.MarkFlagRequired("project")
 	return c
 }
 
 func cmdRun() *cobra.Command {
-	var project, env, folder string
+	var project, env, folder, scope string
 	c := &cobra.Command{
 		Use:   "run -- <command> [args...]",
 		Short: "Inject decrypted secrets into a child process without writing .env files to disk",
@@ -166,6 +175,9 @@ func cmdRun() *cobra.Command {
 			q.Set("env", env)
 			q.Set("folder", folder)
 			q.Set("format", "json")
+			if scope != "" && scope != "all" {
+				q.Set("scope", scope)
+			}
 			b, _, err := apiReq(http.MethodGet, fmt.Sprintf("/api/v1/projects/%s/secrets/export?%s", url.PathEscape(project), q.Encode()), nil)
 			if err != nil {
 				return err
@@ -189,6 +201,7 @@ func cmdRun() *cobra.Command {
 	c.Flags().StringVarP(&project, "project", "p", "", "Project slug or ID (required)")
 	c.Flags().StringVarP(&env, "env", "e", "development", "Environment slug")
 	c.Flags().StringVar(&folder, "folder", "*", "Folder path")
+	c.Flags().StringVar(&scope, "scope", "all", "Secret scope filter (all|runtime|build)")
 	_ = c.MarkFlagRequired("project")
 	return c
 }

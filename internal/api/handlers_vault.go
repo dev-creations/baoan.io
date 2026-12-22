@@ -299,17 +299,39 @@ func (s *Server) handleListSecrets(w http.ResponseWriter, r *http.Request) {
 		folder = "*"
 	}
 	includeValues := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("include_values"))) != "false"
+	scopeFilter := ""
+	if rawScope := strings.TrimSpace(r.URL.Query().Get("scope")); rawScope != "" {
+		normScope, err := vault.NormalizeSyncSecretScope(rawScope)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		scopeFilter = normScope
+	}
 	secrets, err := s.vault.ListSecretsWithValues(r.Context(), proj.ID, env.ID, folder, includeValues)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if scopeFilter != "" && scopeFilter != vault.SyncScopeAll {
+		filtered := make([]store.Secret, 0, len(secrets))
+		for _, sec := range secrets {
+			if vault.MatchesSyncSecretScope(sec.UsageScope, scopeFilter) {
+				filtered = append(filtered, sec)
+			}
+		}
+		secrets = filtered
+	}
 	if includeValues && len(secrets) > 0 {
-		s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.read.bulk", "environment", env.ID, &proj.ID, map[string]any{
+		meta := map[string]any{
 			"env":    env.Slug,
 			"folder": folder,
 			"count":  len(secrets),
-		}, p.IPAddress)
+		}
+		if scopeFilter != "" && scopeFilter != vault.SyncScopeAll {
+			meta["scope"] = scopeFilter
+		}
+		s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.read.bulk", "environment", env.ID, &proj.ID, meta, p.IPAddress)
 	}
 	writeJSON(w, http.StatusOK, secrets)
 }
@@ -351,6 +373,7 @@ func (s *Server) handleUpsertSecret(w http.ResponseWriter, r *http.Request) {
 		Key         string `json:"key"`
 		Value       string `json:"value"`
 		Description string `json:"description"`
+		UsageScope  string `json:"usage_scope"`
 		Comment     string `json:"comment"`
 	}
 	if err := decodeJSON(w, r, &req); err != nil {
@@ -361,16 +384,17 @@ func (s *Server) handleUpsertSecret(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	sec, err := s.vault.UpsertSecret(r.Context(), proj.ID, env.ID, req.FolderPath, req.Key, req.Value, req.Description, req.Comment, p.ActorLabel())
+	sec, err := s.vault.UpsertSecretWithScope(r.Context(), proj.ID, env.ID, req.FolderPath, req.Key, req.Value, req.Description, req.UsageScope, req.Comment, p.ActorLabel())
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.upsert", "secret", sec.ID, &proj.ID, map[string]any{
-		"env":     env.Slug,
-		"folder":  sec.FolderPath,
-		"key":     sec.Key,
-		"version": sec.CurrentVersion,
+		"env":         env.Slug,
+		"folder":      sec.FolderPath,
+		"key":         sec.Key,
+		"usage_scope": sec.UsageScope,
+		"version":     sec.CurrentVersion,
 	}, p.IPAddress)
 	writeJSON(w, http.StatusOK, sec)
 }
@@ -468,10 +492,20 @@ func (s *Server) handleImportSecrets(w http.ResponseWriter, r *http.Request) {
 		FolderPath string `json:"folder_path"`
 		Format     string `json:"format"` // auto | dotenv | json | infisical
 		Content    string `json:"content"`
+		UsageScope string `json:"usage_scope"` // optional: runtime | build | both
 	}
 	if err := decodeJSONLimit(w, r, &req, largeMaxBodyBytes); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
+	}
+	usageScope := ""
+	if strings.TrimSpace(req.UsageScope) != "" {
+		norm, err := vault.NormalizeSecretUsageScope(req.UsageScope)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		usageScope = norm
 	}
 	env, ok := s.resolveEnvAccess(r.Context(), w, proj.ID, p, req.Env, "development")
 	if !ok {
@@ -484,13 +518,17 @@ func (s *Server) handleImportSecrets(w http.ResponseWriter, r *http.Request) {
 	}
 	imported := 0
 	for k, v := range parsed {
-		if _, err := s.vault.UpsertSecret(r.Context(), proj.ID, env.ID, req.FolderPath, k, v, "", "Bulk import", p.ActorLabel()); err != nil {
+		if _, err := s.vault.UpsertSecretWithScope(r.Context(), proj.ID, env.ID, req.FolderPath, k, v, "", usageScope, "Bulk import", p.ActorLabel()); err != nil {
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
 		imported++
 	}
-	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.import", "environment", env.ID, &proj.ID, map[string]any{"count": imported, "env": env.Slug}, p.IPAddress)
+	meta := map[string]any{"count": imported, "env": env.Slug}
+	if usageScope != "" {
+		meta["usage_scope"] = usageScope
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.import", "environment", env.ID, &proj.ID, meta, p.IPAddress)
 	writeJSON(w, http.StatusOK, map[string]int{"imported": imported})
 }
 
@@ -509,17 +547,39 @@ func (s *Server) handleExportSecrets(w http.ResponseWriter, r *http.Request) {
 		folder = "*"
 	}
 	format := r.URL.Query().Get("format")
+	scopeFilter := ""
+	if rawScope := strings.TrimSpace(r.URL.Query().Get("scope")); rawScope != "" {
+		normScope, err := vault.NormalizeSyncSecretScope(rawScope)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		scopeFilter = normScope
+	}
 	secrets, err := s.vault.ListSecrets(r.Context(), proj.ID, env.ID, folder)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
+	}
+	if scopeFilter != "" && scopeFilter != vault.SyncScopeAll {
+		filtered := make([]store.Secret, 0, len(secrets))
+		for _, sec := range secrets {
+			if vault.MatchesSyncSecretScope(sec.UsageScope, scopeFilter) {
+				filtered = append(filtered, sec)
+			}
+		}
+		secrets = filtered
 	}
 	out, contentType, err := vault.FormatExport(secrets, format)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.export", "environment", env.ID, &proj.ID, map[string]any{"env": env.Slug, "format": format, "count": len(secrets)}, p.IPAddress)
+	exportMeta := map[string]any{"env": env.Slug, "format": format, "count": len(secrets)}
+	if scopeFilter != "" && scopeFilter != vault.SyncScopeAll {
+		exportMeta["scope"] = scopeFilter
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.export", "environment", env.ID, &proj.ID, exportMeta, p.IPAddress)
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(out))

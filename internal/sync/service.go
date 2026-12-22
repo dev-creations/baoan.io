@@ -312,9 +312,13 @@ func validateSyncScope(provider, envID string, targetCfg map[string]any) error {
 
 // CreateSync creates an unlimited secret sync configuration (zero paywall caps).
 // Pass an empty envID for an all-environments ("*") Coolify sync using per-environment targets.
-func (s *Service) CreateSync(ctx context.Context, projectID, envID, folderPath, connectionID, name string, targetCfg map[string]any, autoSync, deleteRemoved bool) (*store.SecretSync, error) {
+func (s *Service) CreateSync(ctx context.Context, projectID, envID, folderPath, connectionID, name, secretScope string, targetCfg map[string]any, autoSync, deleteRemoved bool) (*store.SecretSync, error) {
 	if strings.TrimSpace(name) == "" {
 		return nil, errors.New("sync name is required")
+	}
+	normSecretScope, err := vault.NormalizeSyncSecretScope(secretScope)
+	if err != nil {
+		return nil, err
 	}
 	provider, connScope, err := s.lookupAccessibleConnection(ctx, projectID, connectionID)
 	if err != nil {
@@ -349,6 +353,7 @@ func (s *Service) CreateSync(ctx context.Context, projectID, envID, folderPath, 
 		Provider:        provider,
 		Name:            strings.TrimSpace(name),
 		TargetConfig:    targetCfg,
+		SecretScope:     normSecretScope,
 		AutoSync:        autoSync,
 		DeleteRemoved:   deleteRemoved,
 		Enabled:         true,
@@ -358,10 +363,10 @@ func (s *Service) CreateSync(ctx context.Context, projectID, envID, folderPath, 
 		sy.EnvironmentSlug = "*"
 	}
 	err = s.store.Pool.QueryRow(ctx, `
-		INSERT INTO secret_syncs(id, project_id, environment_id, folder_path, connection_id, name, target_config, auto_sync, delete_removed, enabled)
-		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+		INSERT INTO secret_syncs(id, project_id, environment_id, folder_path, connection_id, name, target_config, secret_scope, auto_sync, delete_removed, enabled)
+		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
 		RETURNING created_at, updated_at
-	`, sy.ID, sy.ProjectID, nullableID(envID), sy.FolderPath, sy.ConnectionID, sy.Name, targetJSON, sy.AutoSync, sy.DeleteRemoved, sy.Enabled).Scan(&sy.CreatedAt, &sy.UpdatedAt)
+	`, sy.ID, sy.ProjectID, nullableID(envID), sy.FolderPath, sy.ConnectionID, sy.Name, targetJSON, sy.SecretScope, sy.AutoSync, sy.DeleteRemoved, sy.Enabled).Scan(&sy.CreatedAt, &sy.UpdatedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +378,7 @@ func (s *Service) ListSyncs(ctx context.Context, projectID string) ([]store.Secr
 		SELECT sy.id, sy.project_id, COALESCE(sy.environment_id::text, ''), COALESCE(e.slug, '*'), sy.folder_path,
 		       sy.connection_id, sc.name,
 		       CASE WHEN sc.project_id IS NULL THEN 'organization' ELSE 'project' END,
-		       sc.provider, sy.name, sy.target_config,
+		       sc.provider, sy.name, sy.target_config, sy.secret_scope,
 		       sy.auto_sync, sy.delete_removed, sy.enabled, sy.last_synced_at, sy.last_status, sy.last_error,
 		       sy.created_at, sy.updated_at
 		FROM secret_syncs sy
@@ -393,7 +398,7 @@ func (s *Service) ListSyncs(ctx context.Context, projectID string) ([]store.Secr
 		var targetB []byte
 		if err := rows.Scan(
 			&sy.ID, &sy.ProjectID, &sy.EnvironmentID, &sy.EnvironmentSlug, &sy.FolderPath,
-			&sy.ConnectionID, &sy.ConnectionName, &sy.ConnectionScope, &sy.Provider, &sy.Name, &targetB,
+			&sy.ConnectionID, &sy.ConnectionName, &sy.ConnectionScope, &sy.Provider, &sy.Name, &targetB, &sy.SecretScope,
 			&sy.AutoSync, &sy.DeleteRemoved, &sy.Enabled, &sy.LastSyncedAt, &sy.LastStatus, &sy.LastError,
 			&sy.CreatedAt, &sy.UpdatedAt,
 		); err != nil {
@@ -405,9 +410,17 @@ func (s *Service) ListSyncs(ctx context.Context, projectID string) ([]store.Secr
 	return out, nil
 }
 
-func (s *Service) UpdateSync(ctx context.Context, projectID, syncID, envID, folderPath, connectionID, name string, targetCfg map[string]any, autoSync, deleteRemoved, enabled bool) (*store.SecretSync, error) {
+func (s *Service) UpdateSync(ctx context.Context, projectID, syncID, envID, folderPath, connectionID, name, secretScope string, targetCfg map[string]any, autoSync, deleteRemoved, enabled bool) (*store.SecretSync, error) {
 	if strings.TrimSpace(name) == "" {
 		return nil, errors.New("sync name is required")
+	}
+	explicitSecretScope := ""
+	if strings.TrimSpace(secretScope) != "" {
+		norm, err := vault.NormalizeSyncSecretScope(secretScope)
+		if err != nil {
+			return nil, err
+		}
+		explicitSecretScope = norm
 	}
 	provider, connScope, err := s.lookupAccessibleConnection(ctx, projectID, connectionID)
 	if err != nil {
@@ -436,12 +449,13 @@ func (s *Service) UpdateSync(ctx context.Context, projectID, syncID, envID, fold
 	err = s.store.Pool.QueryRow(ctx, `
 		UPDATE secret_syncs
 		SET environment_id = $3, folder_path = $4, connection_id = $5, name = $6,
-		    target_config = $7, auto_sync = $8, delete_removed = $9, enabled = $10, updated_at = NOW()
+		    target_config = $7, secret_scope = CASE WHEN $8 <> '' THEN $8 ELSE secret_scope END,
+		    auto_sync = $9, delete_removed = $10, enabled = $11, updated_at = NOW()
 		WHERE id = $1 AND project_id = $2
-		RETURNING id, project_id, COALESCE(environment_id::text, ''), folder_path, connection_id, name,
+		RETURNING id, project_id, COALESCE(environment_id::text, ''), folder_path, connection_id, name, secret_scope,
 		          auto_sync, delete_removed, enabled, last_synced_at, last_status, last_error, created_at, updated_at
-	`, syncID, projectID, nullableID(envID), folderPath, connectionID, strings.TrimSpace(name), targetJSON, autoSync, deleteRemoved, enabled).Scan(
-		&sy.ID, &sy.ProjectID, &sy.EnvironmentID, &sy.FolderPath, &sy.ConnectionID, &sy.Name,
+	`, syncID, projectID, nullableID(envID), folderPath, connectionID, strings.TrimSpace(name), targetJSON, explicitSecretScope, autoSync, deleteRemoved, enabled).Scan(
+		&sy.ID, &sy.ProjectID, &sy.EnvironmentID, &sy.FolderPath, &sy.ConnectionID, &sy.Name, &sy.SecretScope,
 		&sy.AutoSync, &sy.DeleteRemoved, &sy.Enabled, &sy.LastSyncedAt, &sy.LastStatus, &sy.LastError, &sy.CreatedAt, &sy.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -528,7 +542,7 @@ func (s *Service) loadSyncAndConnection(ctx context.Context, projectID, syncID s
 	if projectID != "" {
 		query = `
 			SELECT sy.id, sy.project_id, COALESCE(sy.environment_id::text, ''), COALESCE(e.slug, '*'), sy.folder_path, sy.connection_id,
-			       sy.name, sy.target_config, sy.auto_sync, sy.delete_removed, sy.enabled, sy.last_status,
+			       sy.name, sy.target_config, sy.secret_scope, sy.auto_sync, sy.delete_removed, sy.enabled, sy.last_status,
 			       sc.provider, COALESCE(sc.project_id::text, ''), sc.encrypted_config, sc.config_nonce
 			FROM secret_syncs sy
 			LEFT JOIN environments e ON e.id = sy.environment_id
@@ -539,7 +553,7 @@ func (s *Service) loadSyncAndConnection(ctx context.Context, projectID, syncID s
 	} else {
 		query = `
 			SELECT sy.id, sy.project_id, COALESCE(sy.environment_id::text, ''), COALESCE(e.slug, '*'), sy.folder_path, sy.connection_id,
-			       sy.name, sy.target_config, sy.auto_sync, sy.delete_removed, sy.enabled, sy.last_status,
+			       sy.name, sy.target_config, sy.secret_scope, sy.auto_sync, sy.delete_removed, sy.enabled, sy.last_status,
 			       sc.provider, COALESCE(sc.project_id::text, ''), sc.encrypted_config, sc.config_nonce
 			FROM secret_syncs sy
 			LEFT JOIN environments e ON e.id = sy.environment_id
@@ -550,7 +564,7 @@ func (s *Service) loadSyncAndConnection(ctx context.Context, projectID, syncID s
 	}
 	err := s.store.Pool.QueryRow(ctx, query, args...).Scan(
 		&sy.ID, &sy.ProjectID, &sy.EnvironmentID, &sy.EnvironmentSlug, &sy.FolderPath, &sy.ConnectionID,
-		&sy.Name, &targetB, &sy.AutoSync, &sy.DeleteRemoved, &sy.Enabled, &sy.LastStatus,
+		&sy.Name, &targetB, &sy.SecretScope, &sy.AutoSync, &sy.DeleteRemoved, &sy.Enabled, &sy.LastStatus,
 		&providerID, &connProjectID, &encCfg, &nonce,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -706,7 +720,7 @@ func (s *Service) DiffSync(ctx context.Context, projectID, syncID string) (Secre
 	for _, step := range steps {
 		source, ok := secretsCache[step.EnvID]
 		if !ok {
-			source, err = s.vault.GetSecretsMap(ctx, sy.ProjectID, step.EnvID, sy.FolderPath)
+			source, err = s.vault.GetSecretsMapByScope(ctx, sy.ProjectID, step.EnvID, sy.FolderPath, sy.SecretScope)
 			if err != nil {
 				return SecretDiff{}, false, err
 			}
@@ -796,7 +810,7 @@ func (s *Service) runSync(ctx context.Context, projectID, syncID, trigger, onlyE
 	for _, step := range steps {
 		source, ok := secretsCache[step.EnvID]
 		if !ok {
-			source, err = s.vault.GetSecretsMap(ctx, sy.ProjectID, step.EnvID, sy.FolderPath)
+			source, err = s.vault.GetSecretsMapByScope(ctx, sy.ProjectID, step.EnvID, sy.FolderPath, sy.SecretScope)
 			if err != nil {
 				msg := err.Error()
 				if multi {
