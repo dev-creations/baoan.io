@@ -6,6 +6,7 @@ import { formatRole } from '../utils/format'
 import { SSOProvidersPanel } from './team/SSOProvidersPanel'
 import { SMTPAlertsPanel } from './team/SMTPAlertsPanel'
 import { OrgConnectionsPanel } from './team/OrgConnectionsPanel'
+import { ActionMenu } from '../components/ActionMenu'
 
 interface Props {
   currentUserId: string
@@ -208,9 +209,9 @@ export function TeamView({ currentUserId, currentUserEmail = '', currentUserRole
           </p>
         </div>
         {tab === 'users' && (
-          <div className="row">
+          <div className="page-actions">
             <button
-              className="btn"
+              className="btn desktop-only-action"
               onClick={() => {
                 setCreateErr('')
                 setRole('member')
@@ -221,7 +222,7 @@ export function TeamView({ currentUserId, currentUserEmail = '', currentUserRole
               <Plus size={14} /> Create manually
             </button>
             <button
-              className="btn btn-primary"
+              className="btn btn-primary page-action-primary"
               onClick={() => {
                 setInvErr('')
                 setInvRole('member')
@@ -231,6 +232,28 @@ export function TeamView({ currentUserId, currentUserEmail = '', currentUserRole
             >
               <Link2 size={14} /> Invite user
             </button>
+            <ActionMenu
+              className="mobile-only-action"
+              ariaLabel="More team actions"
+              groups={[
+                {
+                  label: 'Users',
+                  items: [
+                    {
+                      id: 'create-manual',
+                      label: 'Create user manually',
+                      icon: <Plus size={14} />,
+                      onClick: () => {
+                        setCreateErr('')
+                        setRole('member')
+                        setSendWelcomeEmail(smtpActive)
+                        setShowCreate(true)
+                      },
+                    },
+                  ],
+                },
+              ]}
+            />
           </div>
         )}
       </div>

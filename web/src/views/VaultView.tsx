@@ -5,6 +5,7 @@ import { formatSecretUsageScope, hasProjectRole } from '../utils/format'
 import { hasUnsavedChanges, snapshotFormState } from '../utils/dirty'
 import { Drawer } from '../components/Drawer'
 import { EnvironmentSettingsDrawer } from '../components/EnvironmentSettingsDrawer'
+import { ActionMenu, ActionMenuGroup } from '../components/ActionMenu'
 
 interface Props {
   project: Project
@@ -381,6 +382,63 @@ export function VaultView({ project, onRefreshProjects }: Props) {
     })
   })()
 
+  const exportHref = `/api/v1/projects/${project.id}/secrets/export?env=${encodeURIComponent(envSlug)}&format=dotenv`
+  const exportFilename = `${project.slug}-${envSlug}.env`
+  const hasMultipleEnvs = (project.environments?.length || 0) >= 2
+
+  const mobileActionGroups: ActionMenuGroup[] = [
+    {
+      label: 'Secrets',
+      items: [
+        ...(canEdit
+          ? [
+              {
+                id: 'import',
+                label: 'Import secrets',
+                icon: <Upload size={14} />,
+                onClick: openImportDrawer,
+              },
+            ]
+          : []),
+        {
+          id: 'export',
+          label: 'Export .env',
+          icon: <Download size={14} />,
+          href: exportHref,
+          download: exportFilename,
+        },
+        ...(hasMultipleEnvs
+          ? [
+              {
+                id: 'compare',
+                label: 'Compare environments',
+                icon: <GitCompare size={14} />,
+                onClick: openCompare,
+              },
+            ]
+          : []),
+      ],
+    },
+    ...(canEdit
+      ? [
+          {
+            label: 'Environments',
+            items: [
+              {
+                id: 'add-env',
+                label: 'New environment',
+                icon: <Plus size={14} />,
+                onClick: () => {
+                  setEnvErr('')
+                  setShowAddEnv(true)
+                },
+              },
+            ],
+          },
+        ]
+      : []),
+  ]
+
   return (
     <div>
       <div className="page-head">
@@ -388,28 +446,44 @@ export function VaultView({ project, onRefreshProjects }: Props) {
           <h1 className="page-title" data-testid="vault-heading">Secrets</h1>
           <p className="page-desc">Manage environment variables and credentials for {project.name}.</p>
         </div>
-        <div className="row">
-          {(project.environments?.length || 0) >= 2 && (
-            <button data-testid="vault-compare-btn" className="btn" onClick={openCompare}>
+        <div className={`page-actions ${!canEdit ? 'page-actions-secondary-only' : ''}`}>
+          {hasMultipleEnvs && (
+            <button
+              data-testid="vault-compare-btn"
+              className={`btn ${canEdit ? 'desktop-only-action' : ''}`}
+              onClick={openCompare}
+            >
               <GitCompare size={14} /> Compare envs
             </button>
           )}
           {canEdit && (
-            <button data-testid="vault-import-btn" className="btn" onClick={openImportDrawer}>
+            <button
+              data-testid="vault-import-btn"
+              className="btn desktop-only-action"
+              onClick={openImportDrawer}
+            >
               <Upload size={14} /> Import
             </button>
           )}
           <a
-            className="btn"
-            href={`/api/v1/projects/${project.id}/secrets/export?env=${encodeURIComponent(envSlug)}&format=dotenv`}
-            download={`${project.slug}-${envSlug}.env`}
+            className={`btn ${canEdit ? 'desktop-only-action' : ''}`}
+            href={exportHref}
+            download={exportFilename}
           >
             <Download size={14} /> Export
           </a>
           {canEdit && (
-            <button data-testid="vault-add-secret-btn" className="btn btn-primary" onClick={openNew}>
-              <Plus size={14} /> Add secret
-            </button>
+            <>
+              <button data-testid="vault-add-secret-btn" className="btn btn-primary page-action-primary" onClick={openNew}>
+                <Plus size={14} /> Add secret
+              </button>
+              <ActionMenu
+                className="mobile-only-action"
+                ariaLabel="More secret actions"
+                triggerTestId="vault-more-actions-btn"
+                groups={mobileActionGroups}
+              />
+            </>
           )}
         </div>
       </div>
@@ -417,16 +491,21 @@ export function VaultView({ project, onRefreshProjects }: Props) {
       {error && <div className="alert err">{error}</div>}
       {notice && <div className="alert ok">{notice}</div>}
 
-      <div className="toolbar">
-        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-          <div className="seg-tabs" style={{ marginBottom: 0 }}>
+      <div className="toolbar vault-toolbar">
+        <div className="toolbar-env-row">
+          <div className="seg-tabs env-tabs" style={{ marginBottom: 0 }}>
             {(project.environments || []).map((e) => (
               <button key={e.id} className={`seg-tab ${envSlug === e.slug ? 'active' : ''}`} onClick={() => setEnvSlug(e.slug)}>
                 {e.name}
               </button>
             ))}
             {canEdit && (
-              <button className="seg-tab" title="Add environment" onClick={() => { setEnvErr(''); setShowAddEnv(true) }}>
+              <button
+                className="seg-tab desktop-only-action"
+                title="Add environment"
+                aria-label="Add environment"
+                onClick={() => { setEnvErr(''); setShowAddEnv(true) }}
+              >
                 <Plus size={13} />
               </button>
             )}
@@ -434,11 +513,13 @@ export function VaultView({ project, onRefreshProjects }: Props) {
           {canAdmin && activeEnv && (
             <button
               data-testid="vault-env-settings-btn"
-              className="btn btn-sm"
+              className="btn btn-sm env-settings-btn"
               title={`Configure ${activeEnv.name} (Coolify targets & name)`}
+              aria-label={`Environment settings for ${activeEnv.name}`}
               onClick={() => setSettingsEnv(activeEnv)}
             >
-              <Settings size={13} /> Env settings
+              <Settings size={14} />
+              <span className="env-settings-label">Env settings</span>
               {(activeEnv.coolify_targets?.length || 0) > 0 && (
                 <span className="tab-count">{activeEnv.coolify_targets!.length}</span>
               )}
@@ -446,12 +527,20 @@ export function VaultView({ project, onRefreshProjects }: Props) {
           )}
         </div>
 
-        <div className="row" style={{ gap: 8 }}>
+        <div className="toolbar-filter-row">
+          <div className="search-wrap">
+            <Search size={14} className="search-icon" />
+            <input
+              className="input search-input"
+              placeholder="Search secrets…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
           <select
             data-testid="vault-scope-filter"
             aria-label="Filter by secret scope"
-            className="select-clean"
-            style={{ width: 'auto', minWidth: 140, height: 34, fontSize: 12.5 }}
+            className="select-clean toolbar-select"
             value={scopeFilter}
             onChange={(e) => setScopeFilter(e.target.value as 'all' | SecretUsageScope)}
           >
@@ -460,16 +549,6 @@ export function VaultView({ project, onRefreshProjects }: Props) {
             <option value="build">Build</option>
             <option value="both">Build &amp; Runtime</option>
           </select>
-          <div className="search-wrap">
-            <Search size={14} className="search-icon" />
-            <input
-              className="input"
-              style={{ paddingLeft: 32, height: 34 }}
-              placeholder="Search secrets…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
         </div>
       </div>
 
@@ -491,7 +570,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                     : 'No secrets have been added to this environment yet.'}
               </p>
               {!search && scopeFilter === 'all' && canEdit && (
-                <div className="row" style={{ marginTop: 6 }}>
+                <div className="row" style={{ marginTop: 6, justifyContent: 'center' }}>
                   <button className="btn" onClick={openImportDrawer}>Import file</button>
                   <button className="btn btn-primary" onClick={openNew}><Plus size={14} /> Add secret</button>
                 </div>
@@ -542,7 +621,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                         <span className="tag mono">v{s.current_version}</span>
                       </td>
                       <td>
-                        <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
+                        <div className="table-actions">
                           <button
                             data-testid="secret-reveal-btn"
                             className="btn btn-ghost btn-icon-sm"

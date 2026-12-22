@@ -226,6 +226,8 @@ export default function App() {
 
   useEffect(() => {
     if (!mobileMenuOpen) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !e.defaultPrevented) setMobileMenuOpen(false)
     }
@@ -236,6 +238,7 @@ export default function App() {
     window.addEventListener('keydown', onKeyDown)
     mq.addEventListener('change', onMediaChange)
     return () => {
+      document.body.style.overflow = prevOverflow
       window.removeEventListener('keydown', onKeyDown)
       mq.removeEventListener('change', onMediaChange)
     }
@@ -366,7 +369,7 @@ export default function App() {
             <span className="topbar-brand-name">Baoan</span>
           </a>
 
-          <span className="topbar-sep" aria-hidden="true">/</span>
+          <span className="topbar-sep topbar-brand-sep" aria-hidden="true">/</span>
 
           <ProjectSwitcher
             projects={projects}
@@ -401,7 +404,7 @@ export default function App() {
           </a>
           <button
             type="button"
-            className="btn btn-sm btn-primary"
+            className="btn btn-sm btn-primary topbar-new-btn"
             data-testid="new-project-btn"
             onClick={() => { setMobileMenuOpen(false); setProjErr(''); setShowNewProj(true) }}
           >
@@ -420,6 +423,25 @@ export default function App() {
         )}
 
         <aside id="primary-sidebar" className={`sidebar ${mobileMenuOpen ? 'mobile-open' : ''}`}>
+        <div className="mobile-sidebar-projects">
+          <a
+            data-testid="mobile-nav-projects"
+            href={buildPath('projects')}
+            className={`nav-btn ${section === 'projects' ? 'active' : ''}`}
+            onClick={(e) => navigate('projects', e)}
+          >
+            <span className="nav-btn-left"><LayoutGrid size={15} /> All projects</span>
+            {projects.length > 0 && <span className="nav-meta">{projects.length}</span>}
+          </a>
+          <button
+            type="button"
+            data-testid="mobile-new-project-btn"
+            className="nav-btn"
+            onClick={() => { setMobileMenuOpen(false); setProjErr(''); setShowNewProj(true) }}
+          >
+            <span className="nav-btn-left"><FolderPlus size={15} /> New project</span>
+          </button>
+        </div>
 
         {activeProject && (
           <nav className="nav" aria-label="Primary navigation">

@@ -43,9 +43,11 @@ export function ProjectsView({
               : `${projects.length} project${projects.length === 1 ? '' : 's'}${favoritesCount > 0 ? ` · ${favoritesCount} pinned` : ''}${alertsCount > 0 ? ` · ${alertsCount} with open alerts` : ''}`}
           </p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={onNewProject}>
-          <Plus size={14} /> New project
-        </button>
+        <div className="page-actions">
+          <button type="button" className="btn btn-primary page-action-primary" onClick={onNewProject}>
+            <Plus size={14} /> New project
+          </button>
+        </div>
       </div>
 
       {projects.length === 0 ? (
@@ -91,12 +93,21 @@ export function ProjectsView({
               </button>
             </div>
 
-            <div className="row" style={{ gap: 8 }}>
+            <div className="toolbar-filter-row">
+              <div className="search-wrap">
+                <Search size={14} className="search-icon" />
+                <input
+                  data-testid="projects-search-input"
+                  className="input search-input"
+                  placeholder="Search projects…"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                />
+              </div>
               <select
                 data-testid="projects-sort-select"
                 aria-label="Sort projects"
-                className="select-clean"
-                style={{ width: 'auto', minWidth: 155, height: 34, fontSize: 12.5 }}
+                className="select-clean toolbar-select"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as ProjectSortBy)}
               >
@@ -105,17 +116,6 @@ export function ProjectsView({
                 <option value="secrets">Most secrets</option>
                 <option value="findings">Open findings</option>
               </select>
-              <div className="search-wrap">
-                <Search size={14} className="search-icon" />
-                <input
-                  data-testid="projects-search-input"
-                  className="input"
-                  style={{ paddingLeft: 32, height: 34 }}
-                  placeholder="Search projects…"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                />
-              </div>
             </div>
           </div>
 

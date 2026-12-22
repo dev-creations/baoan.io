@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Bot, Check, Copy, Download, KeyRound, Pencil, Play, Plus, RefreshCw, Shield, Trash2, X } from 'lucide-react'
 import { AgentAuditEvent, AgentBundle, AgentSession, api, Project, SecretItem } from '../api'
 import { hasProjectRole } from '../utils/format'
+import { ActionMenu } from '../components/ActionMenu'
 
 interface Props {
   project: Project
@@ -214,19 +215,57 @@ export function AgentVaultView({ project, proxyPort }: Props) {
             Inject credentials on the wire for AI agents and automated workloads without exposing raw secrets.
           </p>
         </div>
-        <div className="row">
-          <a className="btn" href="/api/v1/agent/ca.crt" download="baoan-agent-ca.crt">
+        <div className={`page-actions ${!canAdmin ? 'page-actions-secondary-only' : ''}`}>
+          <a
+            className={`btn ${canAdmin ? 'desktop-only-action' : ''}`}
+            href="/api/v1/agent/ca.crt"
+            download="baoan-agent-ca.crt"
+          >
             <Download size={14} /> Proxy CA
           </a>
           {canEdit && (
-            <button data-testid="agent-test-proxy-btn" className="btn" onClick={() => setShowTest(true)}>
+            <button
+              data-testid="agent-test-proxy-btn"
+              className={`btn ${canAdmin ? 'desktop-only-action' : ''}`}
+              onClick={() => setShowTest(true)}
+            >
               <Play size={14} /> Test proxy
             </button>
           )}
           {canAdmin && (
-            <button data-testid="agent-new-policy-btn" className="btn btn-primary" onClick={openPolicyDrawer}>
-              <Plus size={14} /> New policy
-            </button>
+            <>
+              <button data-testid="agent-new-policy-btn" className="btn btn-primary page-action-primary" onClick={openPolicyDrawer}>
+                <Plus size={14} /> New policy
+              </button>
+              <ActionMenu
+                className="mobile-only-action"
+                ariaLabel="More Agent Vault actions"
+                groups={[
+                  {
+                    label: 'Proxy tools',
+                    items: [
+                      ...(canEdit
+                        ? [
+                            {
+                              id: 'test-proxy',
+                              label: 'Test proxy',
+                              icon: <Play size={14} />,
+                              onClick: () => setShowTest(true),
+                            },
+                          ]
+                        : []),
+                      {
+                        id: 'proxy-ca',
+                        label: 'Download Proxy CA',
+                        icon: <Download size={14} />,
+                        href: '/api/v1/agent/ca.crt',
+                        download: 'baoan-agent-ca.crt',
+                      },
+                    ],
+                  },
+                ]}
+              />
+            </>
           )}
         </div>
       </div>
