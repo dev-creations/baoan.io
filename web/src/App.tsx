@@ -11,7 +11,6 @@ import {
   RefreshCw,
   ScrollText,
   Settings,
-  Shield,
   ShieldCheck,
   SlidersHorizontal,
   Users,
@@ -30,6 +29,7 @@ import { ProjectSettingsView } from './views/ProjectSettingsView'
 import { GlobalSettingsView } from './views/GlobalSettingsView'
 import { TeamView } from './views/TeamView'
 import { ProfileView } from './views/ProfileView'
+import { BaoanLogo } from './components/BaoanLogo'
 import { ProjectSwitcher } from './components/ProjectSwitcher'
 import { buildPath, parseLocation, Section, SECTION_TITLES, TeamTab } from './router'
 import { getInitials } from './utils/format'
@@ -372,7 +372,7 @@ export default function App() {
             title="All projects"
             onClick={(e) => navigate('projects', e)}
           >
-            <div className="brand-icon"><Shield size={15} /></div>
+            <div className="brand-icon"><BaoanLogo size={18} /></div>
             <span className="topbar-brand-name">Baoan</span>
           </a>
 
