@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/dev-creations/baoan.io/compare/v0.15.0...v0.16.0) (2026-12-22)
+
+
+### Features
+
+* **ui:** add Sentinel Gate brand logo, favicons, and web manifest ([8ce372f](https://github.com/dev-creations/baoan.io/commit/8ce372f4bc4d137106bfc50ddcd547a7ae3081b1))
+
 ## [0.15.0](https://github.com/dev-creations/baoan.io/compare/v0.14.0...v0.15.0) (2026-12-22)
 
 
