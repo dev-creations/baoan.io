@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "hash": "31f99f290642630ff5895e5ecf6b18ce371664674682b99e921b1a8081878dc8",
+  "hash": "8423097c094019c7a4fd46880abd5841fdceabc98ad3089955f254122eb503b9",
   "types": {
     "ActionMenuGroup": {
       "kind": {
@@ -885,6 +885,11 @@
             "name": "sync_count",
             "ty": "number",
             "optional": false
+          },
+          {
+            "name": "sync_providers",
+            "ty": "string[]",
+            "optional": true
           },
           {
             "name": "open_finding_count",
@@ -3092,6 +3097,11 @@
     "parseLocation::team_connections_route": "([\"/team/connections\"]) => {\"projectSlug\":null,\"section\":\"team\",\"teamTab\":\"connections\"}",
     "parseLocation::team_email_route": "([\"/team/email\"]) => {\"projectSlug\":null,\"section\":\"team\",\"teamTab\":\"email\"}",
     "parseLocation::team_sso_route": "([\"/team/sso\"]) => {\"projectSlug\":null,\"section\":\"team\",\"teamTab\":\"sso\"}",
+    "projectHasSyncProvider::case_insensitive_match": "([{\"sync_providers\":[\"Coolify\"]}, \"coolify\"]) => true",
+    "projectHasSyncProvider::false_when_empty": "([{\"sync_providers\":[]}, \"coolify\"]) => false",
+    "projectHasSyncProvider::false_when_missing": "([{\"sync_providers\":[\"gitlab_ci\"]}, \"coolify\"]) => false",
+    "projectHasSyncProvider::false_when_null": "([null, \"coolify\"]) => false",
+    "projectHasSyncProvider::matches_configured_provider": "([{\"sync_providers\":[\"coolify\",\"gitlab_ci\"]}, \"coolify\"]) => true",
     "pushRecentProjectId::cap_at_max": "([[\"p1\",\"p2\",\"p3\"], \"p4\", 3]) => [\"p4\",\"p1\",\"p2\"]",
     "pushRecentProjectId::ignore_empty_id": "([[\"p1\"], \"\", 5]) => [\"p1\"]",
     "pushRecentProjectId::move_existing_to_front": "([[\"p1\",\"p2\",\"p3\"], \"p2\", 5]) => [\"p2\",\"p1\",\"p3\"]",

@@ -49,10 +49,11 @@ type Project struct {
 	CreatedAt    time.Time     `json:"created_at"`
 	UpdatedAt    time.Time     `json:"updated_at"`
 	Environments []Environment `json:"environments,omitempty"`
-	SecretCount  int           `json:"secret_count,omitempty"`
-	SyncCount    int           `json:"sync_count,omitempty"`
-	FindingCount int           `json:"open_finding_count,omitempty"`
-	IsFavorite   bool          `json:"is_favorite"`
+	SecretCount   int           `json:"secret_count,omitempty"`
+	SyncCount     int           `json:"sync_count,omitempty"`
+	SyncProviders []string      `json:"sync_providers,omitempty"`
+	FindingCount  int           `json:"open_finding_count,omitempty"`
+	IsFavorite    bool          `json:"is_favorite"`
 }
 
 type UserIdentity struct {

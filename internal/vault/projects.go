@@ -305,13 +305,44 @@ func (s *Service) ListProjects(ctx context.Context, userID, globalRole string) (
 		if err != nil {
 			return nil, err
 		}
+		providersByProj, err := s.listSyncProvidersByProjects(ctx, projectIDs)
+		if err != nil {
+			return nil, err
+		}
 		for i := range projects {
 			if envs, ok := envsByProj[projects[i].ID]; ok {
 				projects[i].Environments = envs
 			}
+			if provs, ok := providersByProj[projects[i].ID]; ok {
+				projects[i].SyncProviders = provs
+			}
 		}
 	}
 	return projects, nil
+}
+
+func (s *Service) listSyncProvidersByProjects(ctx context.Context, projectIDs []string) (map[string][]string, error) {
+	rows, err := s.store.Pool.Query(ctx, `
+		SELECT DISTINCT sy.project_id, sc.provider
+		FROM secret_syncs sy
+		JOIN sync_connections sc ON sc.id = sy.connection_id
+		WHERE sy.project_id = ANY($1::uuid[])
+		ORDER BY sy.project_id ASC, sc.provider ASC
+	`, projectIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make(map[string][]string, len(projectIDs))
+	for rows.Next() {
+		var projID, prov string
+		if err := rows.Scan(&projID, &prov); err != nil {
+			return nil, err
+		}
+		out[projID] = append(out[projID], prov)
+	}
+	return out, rows.Err()
 }
 
 func (s *Service) listEnvironmentsByProjects(ctx context.Context, projectIDs []string) (map[string][]store.Environment, error) {
@@ -387,6 +418,9 @@ func (s *Service) ListProjectsForToken(ctx context.Context, projectID string) ([
 		return nil, err
 	}
 	p.Environments = envs
+	if provs, err := s.listSyncProvidersByProjects(ctx, []string{p.ID}); err == nil {
+		p.SyncProviders = provs[p.ID]
+	}
 	return []store.Project{p}, nil
 }
 
@@ -409,6 +443,9 @@ func (s *Service) GetProject(ctx context.Context, idOrSlug string) (*store.Proje
 		return nil, err
 	}
 	p.Environments = envs
+	if provs, err := s.listSyncProvidersByProjects(ctx, []string{p.ID}); err == nil {
+		p.SyncProviders = provs[p.ID]
+	}
 	return &p, nil
 }
 

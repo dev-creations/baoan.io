@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Check, Copy, Download, Eye, EyeOff, GitCompare, History, KeyRound, Pencil, Plus, RotateCcw, Search, Settings, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { api, Environment, Project, SecretItem, SecretUsageScope, SecretVersion } from '../api'
 import { formatSecretUsageScope, hasProjectRole } from '../utils/format'
+import { projectHasSyncProvider } from '../utils/projects'
 import { hasUnsavedChanges, snapshotFormState } from '../utils/dirty'
 import { Drawer } from '../components/Drawer'
 import { EnvironmentSettingsDrawer } from '../components/EnvironmentSettingsDrawer'
@@ -36,6 +37,7 @@ function generateSecretValue(mode: 'hex' | 'base64url' | 'password' | 'token'): 
 export function VaultView({ project, onRefreshProjects }: Props) {
   const canEdit = hasProjectRole(project.project_role, 'editor')
   const canAdmin = hasProjectRole(project.project_role, 'admin')
+  const hasCoolifySync = projectHasSyncProvider(project, 'coolify')
 
   const [envSlug, setEnvSlug] = useState(project.environments?.[0]?.slug || 'development')
   const [secrets, setSecrets] = useState<SecretItem[]>([])
@@ -514,13 +516,13 @@ export function VaultView({ project, onRefreshProjects }: Props) {
             <button
               data-testid="vault-env-settings-btn"
               className="btn btn-sm env-settings-btn"
-              title={`Configure ${activeEnv.name} (Coolify targets & name)`}
+              title={hasCoolifySync ? `Configure ${activeEnv.name} (Coolify targets & name)` : `Configure ${activeEnv.name}`}
               aria-label={`Environment settings for ${activeEnv.name}`}
               onClick={() => setSettingsEnv(activeEnv)}
             >
               <Settings size={14} />
               <span className="env-settings-label">Env settings</span>
-              {(activeEnv.coolify_targets?.length || 0) > 0 && (
+              {hasCoolifySync && (activeEnv.coolify_targets?.length || 0) > 0 && (
                 <span className="tab-count">{activeEnv.coolify_targets!.length}</span>
               )}
             </button>
@@ -942,6 +944,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
           projectId={project.id}
           environment={settingsEnv}
           canEdit={canAdmin}
+          showCoolifyTargets={hasCoolifySync}
           onClose={() => setSettingsEnv(null)}
           onSaved={(updated) => {
             setSettingsEnv(null)

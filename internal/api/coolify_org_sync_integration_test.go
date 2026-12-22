@@ -518,4 +518,45 @@ func TestCoolifyOrgConnectionMultiEnvSyncAndRotation(t *testing.T) {
 	if _, err := rotatedSync.RunSyncForProject(context.Background(), alpha.ID, allEnvSync.ID, "manual"); err != nil {
 		t.Fatalf("running org-connection Coolify sync after master-key rotation failed: %v", err)
 	}
+
+	// 12. Project sync_providers accurately advertises "coolify" only for projects with an active Coolify sync.
+	code, raw = doJSON(t, ownerClient, http.MethodGet, ts.URL+"/api/v1/projects", nil)
+	if code != http.StatusOK {
+		t.Fatalf("list projects expected 200, got %d: %s", code, raw)
+	}
+	var listedProjs []store.Project
+	_ = json.Unmarshal(raw, &listedProjs)
+	hasProv := func(p store.Project, want string) bool {
+		for _, pr := range p.SyncProviders {
+			if pr == want {
+				return true
+			}
+		}
+		return false
+	}
+	for _, p := range listedProjs {
+		if p.ID == alpha.ID && !hasProv(p, "coolify") {
+			t.Fatalf("expected alpha project sync_providers to include 'coolify', got %v", p.SyncProviders)
+		}
+		if p.ID == beta.ID && hasProv(p, "coolify") {
+			t.Fatalf("expected beta project (no syncs) sync_providers NOT to include 'coolify', got %v", p.SyncProviders)
+		}
+	}
+	// Deleting Alpha's Coolify syncs removes 'coolify' from alpha.sync_providers.
+	for _, sid := range []string{allEnvSync.ID, legacySync.ID} {
+		if c, b := doJSON(t, ownerClient, http.MethodDelete, ts.URL+"/api/v1/projects/"+alpha.ID+"/syncs/"+sid, nil); c != http.StatusOK {
+			t.Fatalf("delete sync %s expected 200, got %d: %s", sid, c, b)
+		}
+	}
+	code, raw = doJSON(t, ownerClient, http.MethodGet, ts.URL+"/api/v1/projects", nil)
+	if code != http.StatusOK {
+		t.Fatalf("list projects after sync delete expected 200, got %d", code)
+	}
+	var listedAfter []store.Project
+	_ = json.Unmarshal(raw, &listedAfter)
+	for _, p := range listedAfter {
+		if p.ID == alpha.ID && hasProv(p, "coolify") {
+			t.Fatalf("expected alpha sync_providers to drop 'coolify' once syncs are deleted, got %v", p.SyncProviders)
+		}
+	}
 }

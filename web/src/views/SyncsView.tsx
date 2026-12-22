@@ -1211,6 +1211,7 @@ export function SyncsView({ project, isOrgAdmin = false, onRefreshOverview }: Pr
           projectId={project.id}
           environment={configEnv}
           canEdit={canAdmin}
+          showCoolifyTargets={true}
           onClose={() => setConfigEnv(null)}
           onSaved={(updated) => {
             setConfigEnv(null)
