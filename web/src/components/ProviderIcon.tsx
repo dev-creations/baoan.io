@@ -17,6 +17,14 @@ export function ProviderIcon({ provider, size = 16 }: Props) {
           />
         </svg>
       )
+    case 'entra':
+    case 'azure':
+    case 'microsoft':
+      return (
+        <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="currentColor" d="M3 3h8.5v8.5H3V3Zm9.5 0H21v8.5h-8.5V3ZM3 12.5h8.5V21H3v-8.5Zm9.5 0H21V21h-8.5v-8.5Z" />
+        </svg>
+      )
     case 'github':
       return (
         <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">

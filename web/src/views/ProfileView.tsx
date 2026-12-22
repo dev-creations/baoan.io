@@ -17,6 +17,7 @@ interface Props {
 
 const PROVIDER_LABELS: Record<string, string> = {
   google: 'Google',
+  entra: 'Microsoft Entra ID',
   github: 'GitHub',
   gitlab: 'GitLab',
   oidc: 'OIDC SSO',
@@ -359,7 +360,7 @@ export function ProfileView({
                 <div className="empty-icon"><Link2 size={18} /></div>
                 <div className="empty-title">No SSO providers enabled</div>
                 <p className="empty-desc">
-                  Google, GitHub, GitLab, and custom OIDC sign-in can be enabled for this workspace by an organization owner or admin.
+                  Google, Microsoft Entra ID, GitHub, GitLab, and custom OIDC sign-in can be enabled for this workspace by an organization owner or admin.
                 </p>
                 {canManageSSO && onOpenSSOConfig && (
                   <button type="button" className="btn" style={{ marginTop: 4 }} onClick={onOpenSSOConfig}>
