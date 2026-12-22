@@ -158,6 +158,9 @@ export interface ProjectMember {
   created_at: string
 }
 
+export type SecretUsageScope = 'runtime' | 'build' | 'both'
+export type SyncSecretScope = 'all' | 'runtime' | 'build'
+
 export interface SecretItem {
   id: string
   project_id: string
@@ -167,6 +170,7 @@ export interface SecretItem {
   value?: string
   value_hash?: string
   description: string
+  usage_scope: SecretUsageScope
   current_version: number
   updated_at: string
 }
@@ -221,6 +225,7 @@ export interface SecretSync {
   connection_scope?: 'organization' | 'project'
   provider: string
   target_config: Record<string, unknown>
+  secret_scope?: SyncSecretScope
   auto_sync: boolean
   delete_removed: boolean
   enabled: boolean
@@ -536,7 +541,10 @@ export const api = {
     ),
   getSecret: (projectId: string, secretId: string, reason: 'reveal' | 'copy' | 'edit' = 'reveal') =>
     req<SecretItem>(`/api/v1/projects/${projectId}/secrets/${secretId}?reason=${encodeURIComponent(reason)}`),
-  upsertSecret: (projectId: string, body: { env: string; folder_path: string; key: string; value: string; description?: string; comment?: string }) =>
+  upsertSecret: (
+    projectId: string,
+    body: { env: string; folder_path: string; key: string; value: string; description?: string; usage_scope?: SecretUsageScope; comment?: string },
+  ) =>
     req<SecretItem>(`/api/v1/projects/${projectId}/secrets`, { method: 'POST', body: JSON.stringify(body) }),
   deleteSecret: (projectId: string, secretId: string) =>
     req(`/api/v1/projects/${projectId}/secrets/${secretId}`, { method: 'DELETE' }),
@@ -544,7 +552,10 @@ export const api = {
     req<SecretVersion[]>(`/api/v1/projects/${projectId}/secrets/${secretId}/versions`),
   rollbackSecret: (projectId: string, secretId: string, version: number) =>
     req<SecretItem>(`/api/v1/projects/${projectId}/secrets/${secretId}/rollback`, { method: 'POST', body: JSON.stringify({ version }) }),
-  importSecrets: (projectId: string, body: { env: string; folder_path: string; format: string; content: string }) =>
+  importSecrets: (
+    projectId: string,
+    body: { env: string; folder_path: string; format: string; content: string; usage_scope?: SecretUsageScope },
+  ) =>
     req<{ imported: number }>(`/api/v1/projects/${projectId}/secrets/import`, { method: 'POST', body: JSON.stringify(body) }),
   copySecrets: (projectId: string, body: { source_env: string; target_env: string; folder_path?: string; keys?: string[]; overwrite?: boolean }) =>
     req<{ copied: number; skipped: number }>(`/api/v1/projects/${projectId}/secrets/copy`, { method: 'POST', body: JSON.stringify(body) }),

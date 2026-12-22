@@ -242,3 +242,41 @@ export function formatAuditDetails(
   }
   return resourceType
 }
+
+/**
+ * Formats a secret's build/runtime usage scope for UI display.
+ *
+ * @case runtime_scope: ("runtime") => "Runtime"
+ * @case build_scope: ("build") => "Build"
+ * @case both_scope: ("both") => "Build & Runtime"
+ * @case empty_scope_fallback: ("") => "Runtime"
+ */
+export function formatSecretUsageScope(scope?: string | null): string {
+  switch ((scope || '').trim().toLowerCase()) {
+    case 'build':
+      return 'Build'
+    case 'both':
+      return 'Build & Runtime'
+    default:
+      return 'Runtime'
+  }
+}
+
+/**
+ * Formats a sync's secret scope filter for UI display.
+ *
+ * @case all_secrets: ("all") => "All secrets"
+ * @case runtime_only: ("runtime") => "Runtime only"
+ * @case build_only: ("build") => "Build only"
+ * @case empty_sync_scope: ("") => "All secrets"
+ */
+export function formatSyncSecretScope(scope?: string | null): string {
+  switch ((scope || '').trim().toLowerCase()) {
+    case 'runtime':
+      return 'Runtime only'
+    case 'build':
+      return 'Build only'
+    default:
+      return 'All secrets'
+  }
+}

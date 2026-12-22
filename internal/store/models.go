@@ -141,6 +141,7 @@ type Secret struct {
 	Value          string    `json:"value,omitempty"`
 	ValueHash      string    `json:"value_hash,omitempty"`
 	Description    string    `json:"description"`
+	UsageScope     string    `json:"usage_scope"` // runtime | build | both
 	CurrentVersion int       `json:"current_version"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
@@ -209,6 +210,7 @@ type SecretSync struct {
 	Provider        string         `json:"provider,omitempty"`
 	Name            string         `json:"name"`
 	TargetConfig    map[string]any `json:"target_config"`
+	SecretScope     string         `json:"secret_scope"` // all | runtime | build
 	AutoSync        bool           `json:"auto_sync"`
 	DeleteRemoved   bool           `json:"delete_removed"`
 	Enabled         bool           `json:"enabled"`

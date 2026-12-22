@@ -207,6 +207,7 @@ func (s *Server) handleCreateSync(w http.ResponseWriter, r *http.Request) {
 		FolderPath    string         `json:"folder_path"`
 		ConnectionID  string         `json:"connection_id"`
 		TargetConfig  map[string]any `json:"target_config"`
+		SecretScope   string         `json:"secret_scope"`
 		AutoSync      bool           `json:"auto_sync"`
 		DeleteRemoved bool           `json:"delete_removed"`
 	}
@@ -229,7 +230,7 @@ func (s *Server) handleCreateSync(w http.ResponseWriter, r *http.Request) {
 		envID = env.ID
 		envSlug = env.Slug
 	}
-	sy, err := s.sync.CreateSync(r.Context(), proj.ID, envID, req.FolderPath, req.ConnectionID, req.Name, req.TargetConfig, req.AutoSync, req.DeleteRemoved)
+	sy, err := s.sync.CreateSync(r.Context(), proj.ID, envID, req.FolderPath, req.ConnectionID, req.Name, req.SecretScope, req.TargetConfig, req.AutoSync, req.DeleteRemoved)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -237,7 +238,7 @@ func (s *Server) handleCreateSync(w http.ResponseWriter, r *http.Request) {
 	if sy.EnvironmentSlug == "" {
 		sy.EnvironmentSlug = envSlug
 	}
-	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "sync.create", "secret_sync", sy.ID, &proj.ID, map[string]any{"name": sy.Name, "env": envSlug}, p.IPAddress)
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "sync.create", "secret_sync", sy.ID, &proj.ID, map[string]any{"name": sy.Name, "env": envSlug, "secret_scope": sy.SecretScope}, p.IPAddress)
 	writeJSON(w, http.StatusCreated, sy)
 }
 
@@ -253,6 +254,7 @@ func (s *Server) handleUpdateSync(w http.ResponseWriter, r *http.Request) {
 		FolderPath    string         `json:"folder_path"`
 		ConnectionID  string         `json:"connection_id"`
 		TargetConfig  map[string]any `json:"target_config"`
+		SecretScope   string         `json:"secret_scope"`
 		AutoSync      bool           `json:"auto_sync"`
 		DeleteRemoved bool           `json:"delete_removed"`
 		Enabled       *bool          `json:"enabled"`
@@ -280,7 +282,7 @@ func (s *Server) handleUpdateSync(w http.ResponseWriter, r *http.Request) {
 	if req.Enabled != nil {
 		enabled = *req.Enabled
 	}
-	sy, err := s.sync.UpdateSync(r.Context(), proj.ID, r.PathValue("syncId"), envID, req.FolderPath, req.ConnectionID, req.Name, req.TargetConfig, req.AutoSync, req.DeleteRemoved, enabled)
+	sy, err := s.sync.UpdateSync(r.Context(), proj.ID, r.PathValue("syncId"), envID, req.FolderPath, req.ConnectionID, req.Name, req.SecretScope, req.TargetConfig, req.AutoSync, req.DeleteRemoved, enabled)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
@@ -288,7 +290,7 @@ func (s *Server) handleUpdateSync(w http.ResponseWriter, r *http.Request) {
 	if sy.EnvironmentSlug == "" {
 		sy.EnvironmentSlug = envSlug
 	}
-	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "sync.update", "secret_sync", sy.ID, &proj.ID, map[string]any{"name": sy.Name, "env": envSlug, "enabled": sy.Enabled}, p.IPAddress)
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "sync.update", "secret_sync", sy.ID, &proj.ID, map[string]any{"name": sy.Name, "env": envSlug, "secret_scope": sy.SecretScope, "enabled": sy.Enabled}, p.IPAddress)
 	writeJSON(w, http.StatusOK, sy)
 }
 

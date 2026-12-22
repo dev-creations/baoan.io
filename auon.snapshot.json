@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "hash": "3f2ad1bd774f283b6c5466b390e6c76fae66b22756e57d64963a85f5d0a60d66",
+  "hash": "6f680eca90cbe8952a4d05ec9c8c325c06277ea466274ea62a57b4a26f3b904a",
   "types": {
     "AgentAuditEvent": {
       "kind": {
@@ -338,6 +338,58 @@
         ]
       }
     },
+    "DiscardConfirmDialogProps": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "open",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "title",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "message",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "confirmLabel",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "cancelLabel",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "onCancel",
+            "ty": "() => void",
+            "optional": false
+          },
+          {
+            "name": "onConfirm",
+            "ty": "() => void",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "DismissDecision": {
+      "kind": {
+        "tag": "string_union",
+        "values": [
+          "block",
+          "confirm",
+          "close"
+        ]
+      }
+    },
     "DraftRule": {
       "kind": {
         "tag": "interface",
@@ -365,6 +417,58 @@
           {
             "name": "header_name",
             "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "DrawerProps": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "title",
+            "ty": "React.ReactNode",
+            "optional": false
+          },
+          {
+            "name": "leading",
+            "ty": "React.ReactNode",
+            "optional": true
+          },
+          {
+            "name": "dirty",
+            "ty": "boolean",
+            "optional": true
+          },
+          {
+            "name": "saving",
+            "ty": "boolean",
+            "optional": true
+          },
+          {
+            "name": "confirmTitle",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "confirmMessage",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "backdropTestId",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "onClose",
+            "ty": "() => void",
+            "optional": false
+          },
+          {
+            "name": "children",
+            "ty": "React.ReactNode | ((helpers: { requestClose: () => void }) => React.ReactNode)",
             "optional": false
           }
         ]
@@ -1050,6 +1154,11 @@
             "optional": false
           },
           {
+            "name": "usage_scope",
+            "ty": "SecretUsageScope",
+            "optional": false
+          },
+          {
             "name": "current_version",
             "ty": "number",
             "optional": false
@@ -1117,6 +1226,11 @@
             "optional": false
           },
           {
+            "name": "secret_scope",
+            "ty": "SyncSecretScope",
+            "optional": true
+          },
+          {
             "name": "auto_sync",
             "ty": "boolean",
             "optional": false
@@ -1146,6 +1260,16 @@
             "ty": "string",
             "optional": false
           }
+        ]
+      }
+    },
+    "SecretUsageScope": {
+      "kind": {
+        "tag": "string_union",
+        "values": [
+          "runtime",
+          "build",
+          "both"
         ]
       }
     },
@@ -1433,6 +1557,16 @@
         ]
       }
     },
+    "SyncSecretScope": {
+      "kind": {
+        "tag": "string_union",
+        "values": [
+          "all",
+          "runtime",
+          "build"
+        ]
+      }
+    },
     "TOTPSetupResponse": {
       "kind": {
         "tag": "interface",
@@ -1463,6 +1597,55 @@
           "connections",
           "sso",
           "email"
+        ]
+      }
+    },
+    "UnsavedGuardState": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "confirmOpen",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "requestClose",
+            "ty": "() => void",
+            "optional": false
+          },
+          {
+            "name": "cancelDiscard",
+            "ty": "() => void",
+            "optional": false
+          },
+          {
+            "name": "confirmDiscard",
+            "ty": "() => void",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "UseUnsavedGuardOptions": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "dirty",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "saving",
+            "ty": "boolean",
+            "optional": true
+          },
+          {
+            "name": "onClose",
+            "ty": "() => void",
+            "optional": false
+          }
         ]
       }
     },
@@ -2338,8 +2521,8 @@
       "target_kind": "page",
       "target": "/",
       "env_overrides": {},
-      "step_count": 26,
-      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Vault {{run_id}}\"},{\"kind\":\"fill\",\"target\":\"project-desc-input\",\"value\":\"Automated Vault E2E flow\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"vault-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"vault-add-secret-btn\"},{\"kind\":\"fill\",\"target\":\"secret-key-input\",\"value\":\"API_KEY_{{run_id}}\"},{\"kind\":\"click\",\"target\":\"secret-gen-hex-btn\"},{\"kind\":\"click\",\"target\":\"secret-save-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/secrets\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"API_KEY_{{run_id}}\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"secret-reveal-btn\"},{\"kind\":\"click\",\"target\":\"vault-compare-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Compare environments\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"vault-compare-close-btn\"},{\"kind\":\"click\",\"target\":\"nav-audit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-search-input\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-env-filter\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Secret revealed\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"API_KEY_{{run_id}}\",\"negated\":false}},{\"kind\":\"select\",\"target\":\"audit-action-filter\",\"value\":\"secret.read\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Secret revealed\",\"negated\":false}}]"
+      "step_count": 35,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Vault {{run_id}}\"},{\"kind\":\"fill\",\"target\":\"project-desc-input\",\"value\":\"Automated Vault E2E flow\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"vault-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"vault-add-secret-btn\"},{\"kind\":\"fill\",\"target\":\"secret-key-input\",\"value\":\"API_KEY_{{run_id}}\"},{\"kind\":\"click\",\"target\":\"secret-gen-hex-btn\"},{\"kind\":\"select\",\"target\":\"secret-usage-scope-select\",\"value\":\"build\"},{\"kind\":\"click\",\"target\":\"drawer-backdrop\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Discard unsaved changes?\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"unsaved-keep-editing-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"secret-save-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"secret-save-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/secrets\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"vault-scope-filter\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"API_KEY_{{run_id}}\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Build\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"secret-reveal-btn\"},{\"kind\":\"click\",\"target\":\"vault-compare-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Compare environments\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"vault-compare-close-btn\"},{\"kind\":\"click\",\"target\":\"nav-audit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-search-input\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-env-filter\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Secret revealed\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"API_KEY_{{run_id}}\",\"negated\":false}},{\"kind\":\"select\",\"target\":\"audit-action-filter\",\"value\":\"secret.read\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Secret revealed\",\"negated\":false}}]"
     },
     "story_admin_inspects_agent_vault_policies_sessions_activity_and_opens_the_new_policy_drawer": {
       "title": "Admin inspects Agent Vault policies, sessions, activity, and opens the new policy drawer",
@@ -2362,8 +2545,8 @@
       "target_kind": "page",
       "target": "/",
       "env_overrides": {},
-      "step_count": 14,
-      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Syncs {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-syncs\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"syncs-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"syncs-add-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"syncs-tab-connections\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Saved connections\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"syncs-add-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Destination\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"GitLab CI/CD\",\"negated\":false}}]"
+      "step_count": 27,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Syncs {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-syncs\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"syncs-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"syncs-add-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"syncs-tab-connections\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Saved connections\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"syncs-add-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Destination\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"GitLab CI/CD\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"sync-provider-gitlab_ci\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"sync-secret-scope-select\",\"expected\":true}},{\"kind\":\"select\",\"target\":\"sync-secret-scope-select\",\"value\":\"build\"},{\"kind\":\"click\",\"target\":\"drawer-backdrop\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Discard unsaved changes?\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"unsaved-keep-editing-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"sync-secret-scope-select\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"drawer-backdrop\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"unsaved-discard-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"sync-secret-scope-select\",\"expected\":false}}]"
     },
     "story_admin_scans_a_code_snippet_with_secret_scanning_and_verifies_finding_detection": {
       "title": "Admin scans a code snippet with Secret Scanning and verifies finding detection",
@@ -2425,6 +2608,14 @@
     "formatRole::admin_label": "([\"admin\"]) => \"Admin\"",
     "formatRole::empty_fallback": "([\"\"]) => \"Member\"",
     "formatRole::owner_label": "([\"owner\"]) => \"Owner\"",
+    "formatSecretUsageScope::both_scope": "([\"both\"]) => \"Build & Runtime\"",
+    "formatSecretUsageScope::build_scope": "([\"build\"]) => \"Build\"",
+    "formatSecretUsageScope::empty_scope_fallback": "([\"\"]) => \"Runtime\"",
+    "formatSecretUsageScope::runtime_scope": "([\"runtime\"]) => \"Runtime\"",
+    "formatSyncSecretScope::all_secrets": "([\"all\"]) => \"All secrets\"",
+    "formatSyncSecretScope::build_only": "([\"build\"]) => \"Build only\"",
+    "formatSyncSecretScope::empty_sync_scope": "([\"\"]) => \"All secrets\"",
+    "formatSyncSecretScope::runtime_only": "([\"runtime\"]) => \"Runtime only\"",
     "getInitials::email_fallback": "([\"\", \"ops@example.com\"]) => \"OP\"",
     "getInitials::single_word": "([\"Jordan\", \"jordan@example.com\"]) => \"JO\"",
     "getInitials::two_words": "([\"Alex Morgan\", \"alex@example.com\"]) => \"AM\"",
@@ -2433,6 +2624,9 @@
     "hasProjectRole::missing_role_denied": "([\"\", \"viewer\"]) => false",
     "hasProjectRole::owner_satisfies_admin": "([\"owner\", \"admin\"]) => true",
     "hasProjectRole::viewer_cannot_edit": "([\"viewer\", \"editor\"]) => false",
+    "hasUnsavedChanges::changed_nested": "([\"{\\\"cfg\\\":{\\\"token\\\":\\\"\\\"}}\", {\"cfg\":{\"token\":\"glpat-123\"}}]) => true",
+    "hasUnsavedChanges::changed_value": "([\"{\\\"a\\\":1,\\\"b\\\":\\\"x\\\"}\", {\"a\":1,\"b\":\"y\"}]) => true",
+    "hasUnsavedChanges::unchanged_object": "([\"{\\\"a\\\":1,\\\"b\\\":\\\"x\\\"}\", {\"b\":\"x\",\"a\":1}]) => false",
     "parseLocation::forgot_password_route": "([\"/forgot-password\"]) => {\"projectSlug\":null,\"section\":\"vault\",\"forgotPassword\":true}",
     "parseLocation::global_settings_route": "([\"/settings\"]) => {\"projectSlug\":null,\"section\":\"global-settings\"}",
     "parseLocation::invite_route": "([\"/invite/bn_inv_abc\"]) => {\"projectSlug\":null,\"section\":\"vault\",\"inviteToken\":\"bn_inv_abc\"}",
@@ -2446,11 +2640,17 @@
     "parseLocation::team_connections_route": "([\"/team/connections\"]) => {\"projectSlug\":null,\"section\":\"team\",\"teamTab\":\"connections\"}",
     "parseLocation::team_email_route": "([\"/team/email\"]) => {\"projectSlug\":null,\"section\":\"team\",\"teamTab\":\"email\"}",
     "parseLocation::team_sso_route": "([\"/team/sso\"]) => {\"projectSlug\":null,\"section\":\"team\",\"teamTab\":\"sso\"}",
+    "resolveDismissAction::clean_closes_immediately": "([false, false]) => \"close\"",
+    "resolveDismissAction::dirty_requires_confirm": "([true, false]) => \"confirm\"",
+    "resolveDismissAction::saving_blocks_clean_dismiss": "([false, true]) => \"block\"",
+    "resolveDismissAction::saving_blocks_dirty_dismiss": "([true, true]) => \"block\"",
     "roleRank::admin_rank": "([\"admin\"]) => 3",
     "roleRank::editor_rank": "([\"editor\"]) => 2",
     "roleRank::owner_rank": "([\"owner\"]) => 4",
     "roleRank::unknown_rank": "([\"guest\"]) => 0",
     "roleRank::viewer_rank": "([\"viewer\"]) => 1",
+    "snapshotFormState::key_order_independent": "([{\"b\":2,\"a\":1}]) => \"{\\\"a\\\":1,\\\"b\\\":2}\"",
+    "snapshotFormState::primitive_string": "([\"hello\"]) => \"\\\"hello\\\"\"",
     "summarizeUserAgent::chrome_windows": "([\"Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36\"]) => \"Chrome · Windows\"",
     "summarizeUserAgent::cli_client": "([\"curl/8.7.1\"]) => \"API / CLI client\"",
     "summarizeUserAgent::empty_ua": "([\"\"]) => \"Browser session\"",

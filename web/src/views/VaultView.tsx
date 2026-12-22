@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react'
 import { Check, Copy, Download, Eye, EyeOff, GitCompare, History, KeyRound, Pencil, Plus, RotateCcw, Search, Settings, Sparkles, Trash2, Upload, X } from 'lucide-react'
-import { api, Environment, Project, SecretItem, SecretVersion } from '../api'
-import { hasProjectRole } from '../utils/format'
+import { api, Environment, Project, SecretItem, SecretUsageScope, SecretVersion } from '../api'
+import { formatSecretUsageScope, hasProjectRole } from '../utils/format'
+import { hasUnsavedChanges, snapshotFormState } from '../utils/dirty'
+import { Drawer } from '../components/Drawer'
 import { EnvironmentSettingsDrawer } from '../components/EnvironmentSettingsDrawer'
 
 interface Props {
@@ -37,6 +39,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
   const [envSlug, setEnvSlug] = useState(project.environments?.[0]?.slug || 'development')
   const [secrets, setSecrets] = useState<SecretItem[]>([])
   const [search, setSearch] = useState('')
+  const [scopeFilter, setScopeFilter] = useState<'all' | SecretUsageScope>('all')
   const [revealedValues, setRevealedValues] = useState<Record<string, string>>({})
   const [busySecretId, setBusySecretId] = useState('')
   const [loading, setLoading] = useState(false)
@@ -50,15 +53,21 @@ export function VaultView({ project, onRefreshProjects }: Props) {
   const [keyName, setKeyName] = useState('')
   const [val, setVal] = useState('')
   const [folder, setFolder] = useState('/')
+  const [usageScope, setUsageScope] = useState<SecretUsageScope>('runtime')
   const [desc, setDesc] = useState('')
   const [comment, setComment] = useState('')
   const [editorErr, setEditorErr] = useState('')
+  const [savingSecret, setSavingSecret] = useState(false)
+  const [editorInitialSnap, setEditorInitialSnap] = useState('')
 
   // Import drawer
   const [showImport, setShowImport] = useState(false)
   const [importFormat, setImportFormat] = useState('auto')
+  const [importUsageScope, setImportUsageScope] = useState<SecretUsageScope>('runtime')
   const [importContent, setImportContent] = useState('')
   const [importErr, setImportErr] = useState('')
+  const [importing, setImporting] = useState(false)
+  const [importInitialSnap, setImportInitialSnap] = useState('')
 
   // Compare & copy drawer
   const [showCompare, setShowCompare] = useState(false)
@@ -160,10 +169,23 @@ export function VaultView({ project, onRefreshProjects }: Props) {
     setKeyName('')
     setVal('')
     setFolder('/')
+    setUsageScope('runtime')
     setDesc('')
     setComment('')
     setEditorErr('')
+    setEditorInitialSnap(
+      snapshotFormState({ keyName: '', val: '', folder: '/', usageScope: 'runtime', desc: '', comment: '' }),
+    )
     setShowEditor(true)
+  }
+
+  const openImportDrawer = () => {
+    setImportErr('')
+    setImportFormat('auto')
+    setImportUsageScope('runtime')
+    setImportContent('')
+    setImportInitialSnap(snapshotFormState({ format: 'auto', usageScope: 'runtime', content: '' }))
+    setShowImport(true)
   }
 
   const toggleReveal = async (s: SecretItem) => {
@@ -207,13 +229,26 @@ export function VaultView({ project, onRefreshProjects }: Props) {
     setBusySecretId(s.id)
     try {
       const full = await api.getSecret(project.id, s.id, 'edit')
+      const nextVal = full.value ?? ''
+      const nextScope: SecretUsageScope = full.usage_scope || s.usage_scope || 'runtime'
       setEditingKey(true)
       setKeyName(s.key)
-      setVal(full.value ?? '')
+      setVal(nextVal)
       setFolder(s.folder_path)
+      setUsageScope(nextScope)
       setDesc(s.description)
       setComment('')
       setEditorErr('')
+      setEditorInitialSnap(
+        snapshotFormState({
+          keyName: s.key,
+          val: nextVal,
+          folder: s.folder_path,
+          usageScope: nextScope,
+          desc: s.description,
+          comment: '',
+        }),
+      )
       setShowEditor(true)
     } catch (err) {
       setError((err as Error).message)
@@ -225,6 +260,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault()
     setEditorErr('')
+    setSavingSecret(true)
     try {
       await api.upsertSecret(project.id, {
         env: envSlug,
@@ -232,6 +268,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
         key: keyName,
         value: val,
         description: desc,
+        usage_scope: usageScope,
         comment,
       })
       setShowEditor(false)
@@ -239,6 +276,8 @@ export function VaultView({ project, onRefreshProjects }: Props) {
       onRefreshProjects()
     } catch (err) {
       setEditorErr((err as Error).message)
+    } finally {
+      setSavingSecret(false)
     }
   }
 
@@ -270,11 +309,13 @@ export function VaultView({ project, onRefreshProjects }: Props) {
   const handleImport = async (e: React.FormEvent) => {
     e.preventDefault()
     setImportErr('')
+    setImporting(true)
     try {
       await api.importSecrets(project.id, {
         env: envSlug,
         folder_path: '/',
         format: importFormat,
+        usage_scope: importUsageScope,
         content: importContent,
       })
       setShowImport(false)
@@ -283,6 +324,8 @@ export function VaultView({ project, onRefreshProjects }: Props) {
       onRefreshProjects()
     } catch (err) {
       setImportErr((err as Error).message)
+    } finally {
+      setImporting(false)
     }
   }
 
@@ -301,12 +344,28 @@ export function VaultView({ project, onRefreshProjects }: Props) {
   }
 
   const activeEnv = project.environments?.find((e) => e.slug === envSlug)
-  const filtered = secrets.filter(
-    (s) =>
-      s.key.toLowerCase().includes(search.toLowerCase()) ||
-      s.folder_path.toLowerCase().includes(search.toLowerCase()) ||
-      s.description.toLowerCase().includes(search.toLowerCase()),
-  )
+  const editorDirty =
+    showEditor &&
+    editorInitialSnap !== '' &&
+    hasUnsavedChanges(editorInitialSnap, { keyName, val, folder, usageScope, desc, comment })
+  const importDirty =
+    showImport &&
+    importInitialSnap !== '' &&
+    hasUnsavedChanges(importInitialSnap, { format: importFormat, usageScope: importUsageScope, content: importContent })
+  const filtered = secrets.filter((s) => {
+    const scope = s.usage_scope || 'runtime'
+    if (scopeFilter !== 'all' && scope !== scopeFilter) {
+      return false
+    }
+    const q = search.toLowerCase()
+    if (!q) return true
+    return (
+      s.key.toLowerCase().includes(q) ||
+      s.folder_path.toLowerCase().includes(q) ||
+      s.description.toLowerCase().includes(q) ||
+      formatSecretUsageScope(scope).toLowerCase().includes(q)
+    )
+  })
 
   const cmpRows = (() => {
     const dstByKey = new Map(cmpDstSecrets.map((d) => [d.key, d]))
@@ -336,7 +395,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
             </button>
           )}
           {canEdit && (
-            <button data-testid="vault-import-btn" className="btn" onClick={() => { setImportErr(''); setShowImport(true) }}>
+            <button data-testid="vault-import-btn" className="btn" onClick={openImportDrawer}>
               <Upload size={14} /> Import
             </button>
           )}
@@ -387,15 +446,30 @@ export function VaultView({ project, onRefreshProjects }: Props) {
           )}
         </div>
 
-        <div className="search-wrap">
-          <Search size={14} className="search-icon" />
-          <input
-            className="input"
-            style={{ paddingLeft: 32, height: 34 }}
-            placeholder="Search secrets…"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+        <div className="row" style={{ gap: 8 }}>
+          <select
+            data-testid="vault-scope-filter"
+            aria-label="Filter by secret scope"
+            className="select-clean"
+            style={{ width: 'auto', minWidth: 140, height: 34, fontSize: 12.5 }}
+            value={scopeFilter}
+            onChange={(e) => setScopeFilter(e.target.value as 'all' | SecretUsageScope)}
+          >
+            <option value="all">All scopes</option>
+            <option value="runtime">Runtime</option>
+            <option value="build">Build</option>
+            <option value="both">Build &amp; Runtime</option>
+          </select>
+          <div className="search-wrap">
+            <Search size={14} className="search-icon" />
+            <input
+              className="input"
+              style={{ paddingLeft: 32, height: 34 }}
+              placeholder="Search secrets…"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
         </div>
       </div>
 
@@ -407,18 +481,18 @@ export function VaultView({ project, onRefreshProjects }: Props) {
             <div className="empty">
               <div className="empty-icon"><KeyRound size={18} /></div>
               <div className="empty-title">
-                {search ? 'No matching secrets' : `No secrets in ${activeEnv?.name || envSlug}`}
+                {search || scopeFilter !== 'all' ? 'No matching secrets' : `No secrets in ${activeEnv?.name || envSlug}`}
               </div>
               <p className="empty-desc">
-                {search
-                  ? 'Try adjusting your search query.'
+                {search || scopeFilter !== 'all'
+                  ? 'Try adjusting your search query or scope filter.'
                   : canEdit
                     ? 'Add your first secret or import an existing .env or JSON file.'
                     : 'No secrets have been added to this environment yet.'}
               </p>
-              {!search && canEdit && (
+              {!search && scopeFilter === 'all' && canEdit && (
                 <div className="row" style={{ marginTop: 6 }}>
-                  <button className="btn" onClick={() => { setImportErr(''); setShowImport(true) }}>Import file</button>
+                  <button className="btn" onClick={openImportDrawer}>Import file</button>
                   <button className="btn btn-primary" onClick={openNew}><Plus size={14} /> Add secret</button>
                 </div>
               )}
@@ -429,6 +503,7 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                 <tr>
                   <th>Key</th>
                   <th>Value</th>
+                  <th>Scope</th>
                   <th>Version</th>
                   <th style={{ textAlign: 'right' }}>Actions</th>
                 </tr>
@@ -455,6 +530,13 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                             {isShown ? revealedValues[s.id] : '••••••••••••••••'}
                           </span>
                         </div>
+                      </td>
+                      <td>
+                        <span
+                          className={`tag ${s.usage_scope === 'build' ? 'warn' : s.usage_scope === 'both' ? 'ok' : ''}`}
+                        >
+                          {formatSecretUsageScope(s.usage_scope)}
+                        </span>
                       </td>
                       <td>
                         <span className="tag mono">v{s.current_version}</span>
@@ -505,12 +587,13 @@ export function VaultView({ project, onRefreshProjects }: Props) {
 
       {/* Add / Edit Secret Drawer */}
       {showEditor && (
-        <div className="overlay" onClick={() => setShowEditor(false)}>
-          <div className="drawer" onClick={(e) => e.stopPropagation()}>
-            <div className="drawer-head">
-              <div className="drawer-title">{editingKey ? `Edit ${keyName}` : `Add secret to ${activeEnv?.name || envSlug}`}</div>
-              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowEditor(false)}><X size={16} /></button>
-            </div>
+        <Drawer
+          title={editingKey ? `Edit ${keyName}` : `Add secret to ${activeEnv?.name || envSlug}`}
+          dirty={editorDirty}
+          saving={savingSecret}
+          onClose={() => setShowEditor(false)}
+        >
+          {({ requestClose }) => (
             <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleSave}>
               <div className="drawer-body form-stack">
                 {editorErr && <div className="alert err" style={{ marginBottom: 0 }}>{editorErr}</div>}
@@ -553,144 +636,174 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                 </div>
                 <div className="form-grid-2">
                   <div className="field">
+                    <label className="label">Scope</label>
+                    <select
+                      data-testid="secret-usage-scope-select"
+                      className="select-clean"
+                      value={usageScope}
+                      onChange={(e) => setUsageScope(e.target.value as SecretUsageScope)}
+                    >
+                      <option value="runtime">Runtime</option>
+                      <option value="build">Build</option>
+                      <option value="both">Build &amp; Runtime</option>
+                    </select>
+                  </div>
+                  <div className="field">
                     <label className="label">Folder <span className="hint">(optional)</span></label>
                     <input className="input mono" placeholder="/" value={folder} onChange={(e) => setFolder(e.target.value)} />
+                  </div>
+                </div>
+                <div className="hint" style={{ marginTop: -6 }}>
+                  Determines whether build-only or runtime-only syncs include this secret.
+                </div>
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="label">Description <span className="hint">(optional)</span></label>
+                    <input className="input" placeholder="What service uses this secret?" value={desc} onChange={(e) => setDesc(e.target.value)} />
                   </div>
                   <div className="field">
                     <label className="label">Change note <span className="hint">(optional)</span></label>
                     <input className="input" placeholder="e.g. Rotated key" value={comment} onChange={(e) => setComment(e.target.value)} />
                   </div>
                 </div>
-                <div className="field">
-                  <label className="label">Description <span className="hint">(optional)</span></label>
-                  <input className="input" placeholder="What service uses this secret?" value={desc} onChange={(e) => setDesc(e.target.value)} />
-                </div>
               </div>
               <div className="drawer-foot">
-                <button type="button" className="btn" onClick={() => setShowEditor(false)}>Cancel</button>
-                <button type="submit" data-testid="secret-save-btn" className="btn btn-primary">Save secret</button>
+                <button type="button" className="btn" onClick={requestClose}>Cancel</button>
+                <button type="submit" data-testid="secret-save-btn" className="btn btn-primary" disabled={savingSecret}>
+                  {savingSecret ? 'Saving…' : 'Save secret'}
+                </button>
               </div>
             </form>
-          </div>
-        </div>
+          )}
+        </Drawer>
       )}
 
       {/* Compare & Copy Environments Drawer */}
       {showCompare && (
-        <div className="overlay" onClick={() => setShowCompare(false)}>
-          <div className="drawer" onClick={(e) => e.stopPropagation()}>
-            <div className="drawer-head">
-              <div className="drawer-title">Compare environments</div>
-              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowCompare(false)}><X size={16} /></button>
-            </div>
-            <div className="drawer-body form-stack">
-              {cmpErr && <div className="alert err" style={{ marginBottom: 0 }}>{cmpErr}</div>}
-              <div className="form-grid-2">
-                <div className="field">
-                  <label className="label">Source environment</label>
-                  <select className="select-clean" value={cmpSource} onChange={(e) => setCmpSource(e.target.value)}>
-                    {(project.environments || []).map((e) => <option key={e.id} value={e.slug}>{e.name}</option>)}
-                  </select>
-                </div>
-                <div className="field">
-                  <label className="label">Target environment</label>
-                  <select className="select-clean" value={cmpTarget} onChange={(e) => setCmpTarget(e.target.value)}>
-                    {(project.environments || []).map((e) => <option key={e.id} value={e.slug}>{e.name}</option>)}
-                  </select>
-                </div>
+        <Drawer title="Compare environments" onClose={() => setShowCompare(false)}>
+          <div className="drawer-body form-stack">
+            {cmpErr && <div className="alert err" style={{ marginBottom: 0 }}>{cmpErr}</div>}
+            <div className="form-grid-2">
+              <div className="field">
+                <label className="label">Source environment</label>
+                <select className="select-clean" value={cmpSource} onChange={(e) => setCmpSource(e.target.value)}>
+                  {(project.environments || []).map((e) => <option key={e.id} value={e.slug}>{e.name}</option>)}
+                </select>
               </div>
+              <div className="field">
+                <label className="label">Target environment</label>
+                <select className="select-clean" value={cmpTarget} onChange={(e) => setCmpTarget(e.target.value)}>
+                  {(project.environments || []).map((e) => <option key={e.id} value={e.slug}>{e.name}</option>)}
+                </select>
+              </div>
+            </div>
 
-              {cmpSource === cmpTarget ? (
-                <div className="hint">Select two different environments to compare.</div>
-              ) : cmpLoading ? (
-                <div className="hint">Comparing secrets…</div>
-              ) : cmpRows.length === 0 ? (
-                <div className="hint">No secrets found in {cmpSource}.</div>
-              ) : (
-                <>
-                  {canEdit && (
-                    <label className="checkbox-row">
-                      <input type="checkbox" checked={cmpOverwrite} onChange={(e) => setCmpOverwrite(e.target.checked)} />
-                      Overwrite existing keys in {cmpTarget}
-                    </label>
-                  )}
-                  <div className="card">
-                    <table>
-                      <thead>
-                        <tr>
-                          {canEdit && <th style={{ width: 32 }}></th>}
-                          <th>Key</th>
-                          <th style={{ textAlign: 'right' }}>Status in {cmpTarget}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {cmpRows.map((row) => {
-                          const checked = cmpSelected.includes(row.key)
-                          return (
-                            <tr key={row.key}>
-                              {canEdit && (
-                                <td>
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={() =>
-                                      setCmpSelected((prev) =>
-                                        prev.includes(row.key) ? prev.filter((k) => k !== row.key) : [...prev, row.key],
-                                      )
-                                    }
-                                  />
-                                </td>
-                              )}
-                              <td className="mono" style={{ fontSize: 12.5 }}>{row.key}</td>
-                              <td style={{ textAlign: 'right' }}>
-                                <span className={`tag ${row.status === 'missing' ? 'err' : row.status === 'different' ? 'warn' : 'ok'}`}>
-                                  {row.status === 'missing' ? 'Missing' : row.status === 'different' ? 'Different value' : 'Matching'}
-                                </span>
+            {cmpSource === cmpTarget ? (
+              <div className="hint">Select two different environments to compare.</div>
+            ) : cmpLoading ? (
+              <div className="hint">Comparing secrets…</div>
+            ) : cmpRows.length === 0 ? (
+              <div className="hint">No secrets found in {cmpSource}.</div>
+            ) : (
+              <>
+                {canEdit && (
+                  <label className="checkbox-row">
+                    <input type="checkbox" checked={cmpOverwrite} onChange={(e) => setCmpOverwrite(e.target.checked)} />
+                    Overwrite existing keys in {cmpTarget}
+                  </label>
+                )}
+                <div className="card">
+                  <table>
+                    <thead>
+                      <tr>
+                        {canEdit && <th style={{ width: 32 }}></th>}
+                        <th>Key</th>
+                        <th style={{ textAlign: 'right' }}>Status in {cmpTarget}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cmpRows.map((row) => {
+                        const checked = cmpSelected.includes(row.key)
+                        return (
+                          <tr key={row.key}>
+                            {canEdit && (
+                              <td>
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setCmpSelected((prev) =>
+                                      prev.includes(row.key) ? prev.filter((k) => k !== row.key) : [...prev, row.key],
+                                    )
+                                  }
+                                />
                               </td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </>
-              )}
-            </div>
-            <div className="drawer-foot">
-              <button type="button" data-testid="vault-compare-close-btn" className="btn" onClick={() => setShowCompare(false)}>Close</button>
-              {canEdit && cmpSource !== cmpTarget && (
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  disabled={cmpBusy || cmpSelected.length === 0}
-                  onClick={handleCopySelected}
-                >
-                  {cmpBusy ? 'Copying…' : `Copy ${cmpSelected.length} selected to ${cmpTarget}`}
-                </button>
-              )}
-            </div>
+                            )}
+                            <td className="mono" style={{ fontSize: 12.5 }}>{row.key}</td>
+                            <td style={{ textAlign: 'right' }}>
+                              <span className={`tag ${row.status === 'missing' ? 'err' : row.status === 'different' ? 'warn' : 'ok'}`}>
+                                {row.status === 'missing' ? 'Missing' : row.status === 'different' ? 'Different value' : 'Matching'}
+                              </span>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </div>
-        </div>
+          <div className="drawer-foot">
+            <button type="button" data-testid="vault-compare-close-btn" className="btn" onClick={() => setShowCompare(false)}>Close</button>
+            {canEdit && cmpSource !== cmpTarget && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={cmpBusy || cmpSelected.length === 0}
+                onClick={handleCopySelected}
+              >
+                {cmpBusy ? 'Copying…' : `Copy ${cmpSelected.length} selected to ${cmpTarget}`}
+              </button>
+            )}
+          </div>
+        </Drawer>
       )}
 
       {/* Bulk Import Drawer */}
       {showImport && (
-        <div className="overlay" onClick={() => setShowImport(false)}>
-          <div className="drawer" onClick={(e) => e.stopPropagation()}>
-            <div className="drawer-head">
-              <div className="drawer-title">Import into {activeEnv?.name || envSlug}</div>
-              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setShowImport(false)}><X size={16} /></button>
-            </div>
+        <Drawer
+          title={`Import into ${activeEnv?.name || envSlug}`}
+          dirty={importDirty}
+          saving={importing}
+          onClose={() => setShowImport(false)}
+        >
+          {({ requestClose }) => (
             <form style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }} onSubmit={handleImport}>
               <div className="drawer-body form-stack">
                 {importErr && <div className="alert err" style={{ marginBottom: 0 }}>{importErr}</div>}
-                <div className="field">
-                  <label className="label">Format</label>
-                  <select className="select-clean" value={importFormat} onChange={(e) => setImportFormat(e.target.value)}>
-                    <option value="auto">Auto-detect (.env or JSON)</option>
-                    <option value="dotenv">.env (KEY=VALUE)</option>
-                    <option value="json">JSON object or export</option>
-                  </select>
+                <div className="form-grid-2">
+                  <div className="field">
+                    <label className="label">Format</label>
+                    <select className="select-clean" value={importFormat} onChange={(e) => setImportFormat(e.target.value)}>
+                      <option value="auto">Auto-detect (.env or JSON)</option>
+                      <option value="dotenv">.env (KEY=VALUE)</option>
+                      <option value="json">JSON object or export</option>
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="label">Scope</label>
+                    <select
+                      data-testid="vault-import-scope-select"
+                      className="select-clean"
+                      value={importUsageScope}
+                      onChange={(e) => setImportUsageScope(e.target.value as SecretUsageScope)}
+                    >
+                      <option value="runtime">Runtime (default)</option>
+                      <option value="build">Build</option>
+                      <option value="both">Build &amp; Runtime</option>
+                    </select>
+                  </div>
                 </div>
                 <div className="field">
                   <label className="label">Paste contents</label>
@@ -706,47 +819,43 @@ export function VaultView({ project, onRefreshProjects }: Props) {
                 </div>
               </div>
               <div className="drawer-foot">
-                <button type="button" className="btn" onClick={() => setShowImport(false)}>Cancel</button>
-                <button type="submit" data-testid="vault-import-submit" className="btn btn-primary">Import secrets</button>
+                <button type="button" className="btn" onClick={requestClose}>Cancel</button>
+                <button type="submit" data-testid="vault-import-submit" className="btn btn-primary" disabled={importing}>
+                  {importing ? 'Importing…' : 'Import secrets'}
+                </button>
               </div>
             </form>
-          </div>
-        </div>
+          )}
+        </Drawer>
       )}
 
       {/* Version History Drawer */}
       {versionSecret && (
-        <div className="overlay" onClick={() => setVersionSecret(null)}>
-          <div className="drawer" onClick={(e) => e.stopPropagation()}>
-            <div className="drawer-head">
-              <div className="drawer-title mono">{versionSecret.key}</div>
-              <button className="btn btn-ghost btn-icon-sm" aria-label="Close" onClick={() => setVersionSecret(null)}><X size={16} /></button>
-            </div>
-            <div className="drawer-body form-stack">
-              {versions.map((v) => (
-                <div key={v.id} className="rule-box">
-                  <div className="row-between">
-                    <div className="row">
-                      <span className={`tag mono ${v.version === versionSecret.current_version ? 'ok' : ''}`}>v{v.version}</span>
-                      <span className="hint">{new Date(v.created_at).toLocaleString()}</span>
-                    </div>
-                    {canEdit && v.version !== versionSecret.current_version && (
-                      <button className="btn btn-sm" onClick={() => handleRollback(v.version)}>
-                        <RotateCcw size={12} /> Restore
-                      </button>
-                    )}
+        <Drawer title={<span className="mono">{versionSecret.key}</span>} onClose={() => setVersionSecret(null)}>
+          <div className="drawer-body form-stack">
+            {versions.map((v) => (
+              <div key={v.id} className="rule-box">
+                <div className="row-between">
+                  <div className="row">
+                    <span className={`tag mono ${v.version === versionSecret.current_version ? 'ok' : ''}`}>v{v.version}</span>
+                    <span className="hint">{new Date(v.created_at).toLocaleString()}</span>
                   </div>
-                  <div className="code-box" style={{ padding: '8px 10px' }}>{v.value}</div>
-                  {(v.created_by || v.comment) && (
-                    <div className="hint">
-                      {v.created_by}{v.comment ? ` — ${v.comment}` : ''}
-                    </div>
+                  {canEdit && v.version !== versionSecret.current_version && (
+                    <button className="btn btn-sm" onClick={() => handleRollback(v.version)}>
+                      <RotateCcw size={12} /> Restore
+                    </button>
                   )}
                 </div>
-              ))}
-            </div>
+                <div className="code-box" style={{ padding: '8px 10px' }}>{v.value}</div>
+                {(v.created_by || v.comment) && (
+                  <div className="hint">
+                    {v.created_by}{v.comment ? ` — ${v.comment}` : ''}
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
-        </div>
+        </Drawer>
       )}
 
       {settingsEnv && (

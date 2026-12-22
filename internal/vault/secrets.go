@@ -26,13 +26,86 @@ func secretValueFingerprint(dek []byte, key string, plaintext []byte) string {
 	return hex.EncodeToString(mac.Sum(nil)[:8])
 }
 
-// UpsertSecret creates a secret or appends a new encrypted version, and triggers auto-sync jobs.
+const (
+	SecretUsageRuntime = "runtime"
+	SecretUsageBuild   = "build"
+	SecretUsageBoth    = "both"
+
+	SyncScopeAll     = "all"
+	SyncScopeRuntime = "runtime"
+	SyncScopeBuild   = "build"
+)
+
+// NormalizeSecretUsageScope validates a secret's build/runtime usage scope.
+// An empty input defaults to "runtime".
+func NormalizeSecretUsageScope(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", SecretUsageRuntime:
+		return SecretUsageRuntime, nil
+	case SecretUsageBuild:
+		return SecretUsageBuild, nil
+	case SecretUsageBoth:
+		return SecretUsageBoth, nil
+	default:
+		return "", fmt.Errorf("invalid usage_scope %q (expected runtime, build, or both)", raw)
+	}
+}
+
+// NormalizeSyncSecretScope validates a sync or export secret scope filter.
+// An empty input defaults to "all".
+func NormalizeSyncSecretScope(raw string) (string, error) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", SyncScopeAll:
+		return SyncScopeAll, nil
+	case SyncScopeRuntime:
+		return SyncScopeRuntime, nil
+	case SyncScopeBuild:
+		return SyncScopeBuild, nil
+	default:
+		return "", fmt.Errorf("invalid secret_scope %q (expected all, runtime, or build)", raw)
+	}
+}
+
+// MatchesSyncSecretScope reports whether a secret classified with usageScope
+// should be included in a sync or export filtered by syncScope.
+func MatchesSyncSecretScope(usageScope, syncScope string) bool {
+	u := strings.ToLower(strings.TrimSpace(usageScope))
+	if u == "" {
+		u = SecretUsageRuntime
+	}
+	switch strings.ToLower(strings.TrimSpace(syncScope)) {
+	case "", SyncScopeAll:
+		return true
+	case SyncScopeRuntime:
+		return u == SecretUsageRuntime || u == SecretUsageBoth
+	case SyncScopeBuild:
+		return u == SecretUsageBuild || u == SecretUsageBoth
+	default:
+		return false
+	}
+}
+
+// UpsertSecret creates a secret or appends a new encrypted version using the default/existing usage scope.
 func (s *Service) UpsertSecret(ctx context.Context, projectID, envID, folderPath, key, value, description, comment, actorLabel string) (*store.Secret, error) {
+	return s.UpsertSecretWithScope(ctx, projectID, envID, folderPath, key, value, description, "", comment, actorLabel)
+}
+
+// UpsertSecretWithScope creates a secret or appends a new encrypted version with an explicit build/runtime usage scope, and triggers auto-sync jobs.
+// When usageScope is empty, newly created secrets default to "runtime" while existing secrets keep their current usage_scope.
+func (s *Service) UpsertSecretWithScope(ctx context.Context, projectID, envID, folderPath, key, value, description, usageScope, comment, actorLabel string) (*store.Secret, error) {
 	key = strings.TrimSpace(key)
 	if key == "" {
 		return nil, errors.New("secret key is required")
 	}
 	folderPath = NormalizeFolder(folderPath)
+	explicitScope := ""
+	if strings.TrimSpace(usageScope) != "" {
+		norm, err := NormalizeSecretUsageScope(usageScope)
+		if err != nil {
+			return nil, err
+		}
+		explicitScope = norm
+	}
 
 	proj, err := s.GetProject(ctx, projectID)
 	if err != nil {
@@ -51,16 +124,20 @@ func (s *Service) UpsertSecret(ctx context.Context, projectID, envID, folderPath
 
 	var sec store.Secret
 	err = tx.QueryRow(ctx, `
-		SELECT id, project_id, environment_id, folder_path, key, description, current_version, created_at, updated_at
+		SELECT id, project_id, environment_id, folder_path, key, description, usage_scope, current_version, created_at, updated_at
 		FROM secrets
 		WHERE project_id = $1 AND environment_id = $2 AND folder_path = $3 AND key = $4
 		FOR UPDATE
 	`, proj.ID, envID, folderPath, key).Scan(
-		&sec.ID, &sec.ProjectID, &sec.EnvironmentID, &sec.FolderPath, &sec.Key, &sec.Description, &sec.CurrentVersion, &sec.CreatedAt, &sec.UpdatedAt,
+		&sec.ID, &sec.ProjectID, &sec.EnvironmentID, &sec.FolderPath, &sec.Key, &sec.Description, &sec.UsageScope, &sec.CurrentVersion, &sec.CreatedAt, &sec.UpdatedAt,
 	)
 
 	nextVersion := 1
 	if errors.Is(err, pgx.ErrNoRows) {
+		scope := explicitScope
+		if scope == "" {
+			scope = SecretUsageRuntime
+		}
 		sec = store.Secret{
 			ID:             uuid.NewString(),
 			ProjectID:      proj.ID,
@@ -68,13 +145,14 @@ func (s *Service) UpsertSecret(ctx context.Context, projectID, envID, folderPath
 			FolderPath:     folderPath,
 			Key:            key,
 			Description:    strings.TrimSpace(description),
+			UsageScope:     scope,
 			CurrentVersion: 1,
 		}
 		err = tx.QueryRow(ctx, `
-			INSERT INTO secrets(id, project_id, environment_id, folder_path, key, description, current_version)
-			VALUES($1,$2,$3,$4,$5,$6,$7)
+			INSERT INTO secrets(id, project_id, environment_id, folder_path, key, description, usage_scope, current_version)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8)
 			RETURNING created_at, updated_at
-		`, sec.ID, sec.ProjectID, sec.EnvironmentID, sec.FolderPath, sec.Key, sec.Description, sec.CurrentVersion).Scan(&sec.CreatedAt, &sec.UpdatedAt)
+		`, sec.ID, sec.ProjectID, sec.EnvironmentID, sec.FolderPath, sec.Key, sec.Description, sec.UsageScope, sec.CurrentVersion).Scan(&sec.CreatedAt, &sec.UpdatedAt)
 		if err != nil {
 			return nil, err
 		}
@@ -85,12 +163,17 @@ func (s *Service) UpsertSecret(ctx context.Context, projectID, envID, folderPath
 		if description != "" {
 			sec.Description = strings.TrimSpace(description)
 		}
+		if explicitScope != "" {
+			sec.UsageScope = explicitScope
+		} else if strings.TrimSpace(sec.UsageScope) == "" {
+			sec.UsageScope = SecretUsageRuntime
+		}
 		err = tx.QueryRow(ctx, `
 			UPDATE secrets
-			SET current_version = $2, description = $3, updated_at = NOW()
+			SET current_version = $2, description = $3, usage_scope = $4, updated_at = NOW()
 			WHERE id = $1
 			RETURNING updated_at
-		`, sec.ID, nextVersion, sec.Description).Scan(&sec.UpdatedAt)
+		`, sec.ID, nextVersion, sec.Description, sec.UsageScope).Scan(&sec.UpdatedAt)
 		if err != nil {
 			return nil, err
 		}
@@ -137,7 +220,7 @@ func (s *Service) ListSecretsWithValues(ctx context.Context, projectID, envID, f
 	}
 
 	query := `
-		SELECT s.id, s.project_id, s.environment_id, s.folder_path, s.key, s.description,
+		SELECT s.id, s.project_id, s.environment_id, s.folder_path, s.key, s.description, s.usage_scope,
 		       s.current_version, s.created_at, s.updated_at, sv.ciphertext, sv.nonce
 		FROM secrets s
 		JOIN secret_versions sv ON sv.secret_id = s.id AND sv.version = s.current_version
@@ -162,7 +245,7 @@ func (s *Service) ListSecretsWithValues(ctx context.Context, projectID, envID, f
 		var ct, nonce []byte
 		if err := rows.Scan(
 			&sec.ID, &sec.ProjectID, &sec.EnvironmentID, &sec.FolderPath, &sec.Key,
-			&sec.Description, &sec.CurrentVersion, &sec.CreatedAt, &sec.UpdatedAt, &ct, &nonce,
+			&sec.Description, &sec.UsageScope, &sec.CurrentVersion, &sec.CreatedAt, &sec.UpdatedAt, &ct, &nonce,
 		); err != nil {
 			return nil, err
 		}
@@ -194,7 +277,7 @@ func (s *Service) GetSecret(ctx context.Context, projectID, secretID string) (*s
 	var envSlug string
 	var ct, nonce []byte
 	err = s.store.Pool.QueryRow(ctx, `
-		SELECT s.id, s.project_id, s.environment_id, e.slug, s.folder_path, s.key, s.description,
+		SELECT s.id, s.project_id, s.environment_id, e.slug, s.folder_path, s.key, s.description, s.usage_scope,
 		       s.current_version, s.created_at, s.updated_at, sv.ciphertext, sv.nonce
 		FROM secrets s
 		JOIN environments e ON e.id = s.environment_id
@@ -202,7 +285,7 @@ func (s *Service) GetSecret(ctx context.Context, projectID, secretID string) (*s
 		WHERE s.id = $1 AND s.project_id = $2
 	`, secretID, proj.ID).Scan(
 		&sec.ID, &sec.ProjectID, &sec.EnvironmentID, &envSlug, &sec.FolderPath, &sec.Key,
-		&sec.Description, &sec.CurrentVersion, &sec.CreatedAt, &sec.UpdatedAt, &ct, &nonce,
+		&sec.Description, &sec.UsageScope, &sec.CurrentVersion, &sec.CreatedAt, &sec.UpdatedAt, &ct, &nonce,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, "", errors.New("secret not found")
@@ -233,15 +316,26 @@ func (s *Service) GetSecretMeta(ctx context.Context, projectID, secretID string)
 	return key, envSlug, err
 }
 
-// GetSecretsMap returns key->value for a given project, environment, and folder (used by Sync Engine & Agent Vault).
+// GetSecretsMap returns key->value for all secrets in a given project, environment, and folder (used by Agent Vault).
 func (s *Service) GetSecretsMap(ctx context.Context, projectID, envID, folderPath string) (map[string]string, error) {
+	return s.GetSecretsMapByScope(ctx, projectID, envID, folderPath, SyncScopeAll)
+}
+
+// GetSecretsMapByScope returns key->value filtered by a sync secret_scope ("all", "runtime", or "build").
+func (s *Service) GetSecretsMapByScope(ctx context.Context, projectID, envID, folderPath, syncScope string) (map[string]string, error) {
+	normScope, err := NormalizeSyncSecretScope(syncScope)
+	if err != nil {
+		return nil, err
+	}
 	list, err := s.ListSecrets(ctx, projectID, envID, folderPath)
 	if err != nil {
 		return nil, err
 	}
 	m := make(map[string]string, len(list))
 	for _, sec := range list {
-		m[sec.Key] = sec.Value
+		if MatchesSyncSecretScope(sec.UsageScope, normScope) {
+			m[sec.Key] = sec.Value
+		}
 	}
 	return m, nil
 }
@@ -336,11 +430,11 @@ func (s *Service) RollbackSecret(ctx context.Context, projectID, secretID string
 		return nil, fmt.Errorf("version %d not found", targetVersion)
 	}
 
-	var envID, folderPath, key, desc string
-	if err := s.store.Pool.QueryRow(ctx, `SELECT environment_id, folder_path, key, description FROM secrets WHERE id = $1 AND project_id = $2`, secretID, projectID).Scan(&envID, &folderPath, &key, &desc); err != nil {
+	var envID, folderPath, key, desc, usageScope string
+	if err := s.store.Pool.QueryRow(ctx, `SELECT environment_id, folder_path, key, description, usage_scope FROM secrets WHERE id = $1 AND project_id = $2`, secretID, projectID).Scan(&envID, &folderPath, &key, &desc, &usageScope); err != nil {
 		return nil, err
 	}
-	return s.UpsertSecret(ctx, projectID, envID, folderPath, key, targetVal, desc, fmt.Sprintf("Rollback to v%d", targetVersion), actorLabel)
+	return s.UpsertSecretWithScope(ctx, projectID, envID, folderPath, key, targetVal, desc, usageScope, fmt.Sprintf("Rollback to v%d", targetVersion), actorLabel)
 }
 
 // CopySecrets copies secrets from sourceEnvID into targetEnvID (optionally restricted to selected keys).
@@ -377,7 +471,7 @@ func (s *Service) CopySecrets(ctx context.Context, projectID, sourceEnvID, targe
 			skipped++
 			continue
 		}
-		if _, err := s.UpsertSecret(ctx, projectID, targetEnvID, sec.FolderPath, sec.Key, sec.Value, sec.Description, "Copied from another environment", actor); err != nil {
+		if _, err := s.UpsertSecretWithScope(ctx, projectID, targetEnvID, sec.FolderPath, sec.Key, sec.Value, sec.Description, sec.UsageScope, "Copied from another environment", actor); err != nil {
 			return copied, skipped, err
 		}
 		copied++

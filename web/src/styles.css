@@ -975,6 +975,10 @@ tbody tr:hover td {
   padding: 20px;
 }
 
+.confirm-overlay {
+  z-index: 200;
+}
+
 .dialog {
   width: 100%;
   max-width: 460px;
