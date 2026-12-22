@@ -44,7 +44,7 @@ BAOAN_MASTER_KEY (32 bytes)
 ### Organization Roles
 - **Owner:** Full organization control, including managing **Owner** and **Admin** accounts and **SSO Providers** in **Team**, reading global audit logs, and break-glass **Owner** privileges across all projects (ensuring projects can never become orphaned). The first account created during setup (or via initial SSO login) receives the **Owner** role. The last organization owner cannot be demoted or deleted.
 - **Admin:** Sees all projects with at least project **Admin** access (or **Owner** on projects they created or were explicitly granted ownership of), reads global audit logs, configures **SSO Providers**, and manages **Member** accounts in **Team**. Cannot assign or modify **Owner**/**Admin** organization roles and cannot delete projects unless explicitly a project owner.
-- **Member:** Accesses only projects they are explicitly assigned to under **Access & Audit → Members**.
+- **Member:** Accesses only projects they are explicitly assigned to under **Project → Access**.
 
 ### Project Roles
 | Capability | Viewer | Editor | Admin | Owner |

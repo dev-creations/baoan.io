@@ -201,6 +201,12 @@ export const baoanSmtpSettingsGuardContract = "/api/v1/settings/smtp";
 export const baoanSmtpTestGuardContract = "/api/v1/settings/smtp/test";
 
 /**
+ * @http GET /api/v1/settings/global within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanGlobalSettingsGuardContract = "/api/v1/settings/global";
+
+/**
  * @http GET /api/v1/overview within 2s
  *   unauthenticated_blocked: status 401, fields { error }
  */
@@ -335,6 +341,18 @@ export const baoanTokenItemGuardContract = "/api/v1/projects/[projectId]/tokens/
  *   unauthenticated_blocked: status 401, fields { error }
  */
 export const baoanSyncProvidersGuardContract = "/api/v1/sync/providers";
+
+/**
+ * @http GET /api/v1/sync/connections within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanOrgSyncConnectionsGuardContract = "/api/v1/sync/connections";
+
+/**
+ * @http DELETE /api/v1/sync/connections/[connId] within 2s
+ *   unauthenticated_blocked: status 401, fields { error }
+ */
+export const baoanOrgSyncConnectionItemGuardContract = "/api/v1/sync/connections/[connId]";
 
 /**
  * @http GET /api/v1/projects/[projectId]/sync/connections within 2s
@@ -513,7 +531,7 @@ export const baoanForgotPasswordStory = "baoan-forgot-password";
 export const baoanForgotPasswordDeepLinkStory = "baoan-forgot-password-permalink";
 
 /**
- * @story Admin creates a secret using the built-in generator and opens cross-env comparison
+ * @story Admin creates a secret using the built-in generator, reveals it, verifies audit trail, and opens cross-env comparison
  * @feature Vault
  * @as admin
  * @target /
@@ -531,8 +549,18 @@ export const baoanForgotPasswordDeepLinkStory = "baoan-forgot-password-permalink
  * @step click "secret-save-btn"
  * @step expect api POST /api/v1/projects/{{projectId}}/secrets -> 200
  * @step expect text "API_KEY_{{run_id}}"
+ * @step click "secret-reveal-btn"
  * @step click "vault-compare-btn"
  * @step expect text "Compare environments"
+ * @step click "vault-compare-close-btn"
+ * @step click "nav-audit"
+ * @step expect visible "audit-heading"
+ * @step expect visible "audit-search-input"
+ * @step expect visible "audit-env-filter"
+ * @step expect text "Secret revealed"
+ * @step expect text "API_KEY_{{run_id}}"
+ * @step select "audit-action-filter" = "secret.read"
+ * @step expect text "Secret revealed"
  * @cleanup api DELETE /api/v1/projects/{{projectId}} -> 200
  */
 export const baoanSecretsCrudStory = "baoan-secrets-crud";
@@ -577,6 +605,7 @@ export const baoanVaultImportStory = "baoan-vault-import";
  * @step expect text "Saved connections"
  * @step click "syncs-add-btn"
  * @step expect text "Destination"
+ * @step expect text "GitLab CI/CD"
  * @cleanup api DELETE /api/v1/projects/{{projectId}} -> 200
  */
 export const baoanSyncsWorkflowStory = "baoan-syncs-workflow";
@@ -628,8 +657,8 @@ export const baoanAgentVaultWorkflowStory = "baoan-agent-vault-workflow";
 export const baoanRadarScanStory = "baoan-radar-scan";
 
 /**
- * @story Admin creates a scoped service token and reviews Access & Audit tabs
- * @feature Access & Audit
+ * @story Admin creates a scoped service token under Access and navigates Project Audit and Settings
+ * @feature Project
  * @as admin
  * @target /
  * @step goto "/"
@@ -646,8 +675,15 @@ export const baoanRadarScanStory = "baoan-radar-scan";
  * @step click "token-create-submit"
  * @step expect api POST /api/v1/projects/{{projectId}}/tokens -> 201
  * @step expect text "Service token created"
- * @step click "access-tab-audit"
- * @step click "access-tab-settings"
+ * @step click "nav-audit"
+ * @step expect visible "audit-heading"
+ * @step click "nav-settings"
+ * @step expect visible "settings-heading"
+ * @step click "settings-add-env-btn"
+ * @step fill "settings-new-env-name" = "QA"
+ * @step click "settings-new-env-submit"
+ * @step expect api POST /api/v1/projects/{{projectId}}/environments -> 201
+ * @step expect text "QA"
  * @cleanup api DELETE /api/v1/projects/{{projectId}} -> 200
  */
 export const baoanAccessAuditStory = "baoan-access-audit";
@@ -664,6 +700,9 @@ export const baoanAccessAuditStory = "baoan-access-audit";
  * @step expect text "Google"
  * @step click "team-tab-email"
  * @step expect text "SMTP"
+ * @step click "nav-global-settings"
+ * @step expect visible "global-settings-heading"
+ * @step expect text "Default project environments"
  * @step click "nav-profile"
  * @step expect visible "profile-heading"
  * @step expect text "Two-factor authentication"

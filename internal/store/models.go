@@ -95,6 +95,16 @@ type SMTPSettings struct {
 	UpdatedAt            time.Time `json:"updated_at,omitempty"`
 }
 
+type DefaultEnvironmentSpec struct {
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+type GlobalSettings struct {
+	DefaultEnvironments []DefaultEnvironmentSpec `json:"default_environments"`
+	UpdatedAt           time.Time                `json:"updated_at,omitempty"`
+}
+
 type ProjectMember struct {
 	ProjectID  string    `json:"project_id"`
 	UserID     string    `json:"user_id"`
@@ -129,6 +139,7 @@ type Secret struct {
 	FolderPath     string    `json:"folder_path"`
 	Key            string    `json:"key"`
 	Value          string    `json:"value,omitempty"`
+	ValueHash      string    `json:"value_hash,omitempty"`
 	Description    string    `json:"description"`
 	CurrentVersion int       `json:"current_version"`
 	CreatedAt      time.Time `json:"created_at"`
@@ -169,7 +180,7 @@ type AuditLog struct {
 	ResourceID   string         `json:"resource_id"`
 	ProjectID    *string        `json:"project_id,omitempty"`
 	Metadata     map[string]any `json:"metadata"`
-	IPAddress    string         `json:"ip_address"`
+	IPAddress    string         `json:"-"`
 	CreatedAt    time.Time      `json:"created_at"`
 }
 

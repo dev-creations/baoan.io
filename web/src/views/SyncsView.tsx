@@ -499,7 +499,7 @@ export function SyncsView({ project, isOrgAdmin = false, onRefreshOverview }: Pr
                 <div className="empty-icon"><RefreshCw size={18} /></div>
                 <div className="empty-title">No syncs configured</div>
                 <p className="empty-desc">
-                  Connect Coolify, GitHub Actions, Cloudflare Workers, Vercel, Kubernetes, webhooks, or files to keep secrets in sync automatically.
+                  Connect Coolify, GitHub Actions, GitLab CI/CD, Cloudflare Workers, Vercel, Kubernetes, webhooks, or files to keep secrets in sync automatically.
                 </p>
                 {canAdmin && (
                   <button className="btn btn-primary" style={{ marginTop: 6 }} onClick={openWizard}>
@@ -540,7 +540,12 @@ export function SyncsView({ project, isOrgAdmin = false, onRefreshOverview }: Pr
                           <span>{providerLabel(sy.provider)}</span>
                           {sy.connection_scope === 'organization' && <span className="tag">Org</span>}
                         </div>
-                        <div className="hint">{sy.connection_name}</div>
+                        <div className="hint">
+                          {sy.connection_name}
+                          {typeof sy.target_config?.environment_scope === 'string' && sy.target_config.environment_scope && (
+                            <> · env: <span className="mono">{sy.target_config.environment_scope}</span></>
+                          )}
+                        </div>
                       </td>
                       <td>
                         <span className={`status-dot ${sy.last_status === 'success' ? 'ok' : sy.last_status === 'failed' ? 'err' : ''}`}>

@@ -8,18 +8,24 @@ import {
   Plus,
   Radar,
   RefreshCw,
+  ScrollText,
+  Settings,
   Shield,
+  ShieldCheck,
   SlidersHorizontal,
   Users,
   X,
 } from 'lucide-react'
-import { api, OverviewStats, Project, PublicSSOProvider } from './api'
+import { api, DefaultEnvironmentSpec, OverviewStats, Project, PublicSSOProvider } from './api'
 import { AuthScreen } from './views/AuthScreen'
 import { VaultView } from './views/VaultView'
 import { SyncsView } from './views/SyncsView'
 import { AgentVaultView } from './views/AgentVaultView'
 import { RadarView } from './views/RadarView'
-import { TokensAuditView } from './views/TokensAuditView'
+import { ProjectAccessView } from './views/ProjectAccessView'
+import { ProjectAuditView } from './views/ProjectAuditView'
+import { ProjectSettingsView } from './views/ProjectSettingsView'
+import { GlobalSettingsView } from './views/GlobalSettingsView'
 import { TeamView } from './views/TeamView'
 import { ProfileView } from './views/ProfileView'
 import { buildPath, parseLocation, Section, SECTION_TITLES, TeamTab } from './router'
@@ -55,6 +61,11 @@ export default function App() {
   const [section, setSection] = useState<Section>(initialRoute.section)
   const [overview, setOverview] = useState<OverviewStats | null>(null)
   const [projects, setProjects] = useState<Project[]>([])
+  const [defaultEnvs, setDefaultEnvs] = useState<DefaultEnvironmentSpec[]>([
+    { slug: 'development', name: 'Development' },
+    { slug: 'staging', name: 'Staging' },
+    { slug: 'production', name: 'Production' },
+  ])
   const [selectedProjectId, setSelectedProjectId] = useState('')
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
 
@@ -116,17 +127,26 @@ export default function App() {
   }
 
   const loadWorkspace = async () => {
-    const [me, ov, projs] = await Promise.all([api.me(), api.overview(), api.listProjects()])
+    const [me, ov, projs, globalCfg] = await Promise.all([
+      api.me(),
+      api.overview(),
+      api.listProjects(),
+      api.getGlobalSettings().catch(() => null),
+    ])
     setUserId(me.UserID || '')
     setUserName(me.Name || '')
     setUserEmail(me.Email || '')
     setUserRole(me.Role || 'member')
     setOverview(ov)
     setProjects(projs)
+    if (globalCfg?.default_environments?.length) {
+      setDefaultEnvs(globalCfg.default_environments)
+    }
 
     const meIsOrgAdmin = me.Role === 'owner' || me.Role === 'admin'
     const route = parseLocation(window.location.pathname)
-    const effectiveSection: Section = route.section === 'team' && !meIsOrgAdmin ? 'vault' : route.section
+    const effectiveSection: Section =
+      (route.section === 'team' || route.section === 'global-settings') && !meIsOrgAdmin ? 'vault' : route.section
     setSection(effectiveSection)
     if (effectiveSection === 'team' && route.teamTab) {
       setTeamTab(route.teamTab)
@@ -153,7 +173,8 @@ export default function App() {
     const onPopState = () => {
       if (!authed) return
       const route = parseLocation(window.location.pathname)
-      const effectiveSection: Section = route.section === 'team' && !isOrgAdmin ? 'vault' : route.section
+      const effectiveSection: Section =
+        (route.section === 'team' || route.section === 'global-settings') && !isOrgAdmin ? 'vault' : route.section
       setSection(effectiveSection)
       if (effectiveSection === 'team' && route.teamTab) {
         setTeamTab(route.teamTab)
@@ -177,7 +198,7 @@ export default function App() {
     }
     const label = SECTION_TITLES[section]
     document.title =
-      section === 'team' || section === 'profile' || !activeProject
+      section === 'team' || section === 'global-settings' || section === 'profile' || !activeProject
         ? `${label} · Baoan`
         : `${label} — ${activeProject.name} · Baoan`
   }, [authed, section, activeProject])
@@ -239,7 +260,8 @@ export default function App() {
   const handleSelectProject = (projectId: string) => {
     setSelectedProjectId(projectId)
     const nextProj = projects.find((p) => p.id === projectId)
-    const nextSection: Section = section === 'team' || section === 'profile' ? 'vault' : section
+    const nextSection: Section =
+      section === 'team' || section === 'global-settings' || section === 'profile' ? 'vault' : section
     setSection(nextSection)
     syncURL(nextSection, nextProj?.slug)
   }
@@ -338,34 +360,62 @@ export default function App() {
               )}
             </a>
 
-            <div className="nav-group-label" style={{ marginTop: 8 }}>Administration</div>
+            <div className="nav-group-label" style={{ marginTop: 8 }}>Project</div>
             <a
               data-testid="nav-access"
               href={buildPath('access', activeProject.slug)}
               className={`nav-btn ${section === 'access' ? 'active' : ''}`}
               onClick={(e) => navigate('access', e)}
             >
-              <span className="nav-btn-left"><SlidersHorizontal size={15} /> Access &amp; Audit</span>
+              <span className="nav-btn-left"><ShieldCheck size={15} /> Access</span>
             </a>
+            <a
+              data-testid="nav-audit"
+              href={buildPath('audit', activeProject.slug)}
+              className={`nav-btn ${section === 'audit' ? 'active' : ''}`}
+              onClick={(e) => navigate('audit', e)}
+            >
+              <span className="nav-btn-left"><ScrollText size={15} /> Audit</span>
+            </a>
+            <a
+              data-testid="nav-settings"
+              href={buildPath('settings', activeProject.slug)}
+              className={`nav-btn ${section === 'settings' ? 'active' : ''}`}
+              onClick={(e) => navigate('settings', e)}
+            >
+              <span className="nav-btn-left"><Settings size={15} /> Settings</span>
+            </a>
+
             {isOrgAdmin && (
-              <a
-                data-testid="nav-team"
-                href={buildPath('team')}
-                className={`nav-btn ${section === 'team' ? 'active' : ''}`}
-                onClick={(e) => {
-                  setTeamTab('users')
-                  navigate('team', e)
-                }}
-              >
-                <span className="nav-btn-left"><Users size={15} /> Team</span>
-              </a>
+              <>
+                <div className="nav-group-label" style={{ marginTop: 8 }}>Global</div>
+                <a
+                  data-testid="nav-team"
+                  href={buildPath('team')}
+                  className={`nav-btn ${section === 'team' ? 'active' : ''}`}
+                  onClick={(e) => {
+                    setTeamTab('users')
+                    navigate('team', e)
+                  }}
+                >
+                  <span className="nav-btn-left"><Users size={15} /> Team</span>
+                </a>
+                <a
+                  data-testid="nav-global-settings"
+                  href={buildPath('global-settings')}
+                  className={`nav-btn ${section === 'global-settings' ? 'active' : ''}`}
+                  onClick={(e) => navigate('global-settings', e)}
+                >
+                  <span className="nav-btn-left"><SlidersHorizontal size={15} /> Settings</span>
+                </a>
+              </>
             )}
           </nav>
         )}
 
         {!activeProject && isOrgAdmin && (
           <nav className="nav" aria-label="Organization navigation">
-            <div className="nav-group-label">Administration</div>
+            <div className="nav-group-label">Global</div>
             <a
               data-testid="nav-team"
               href={buildPath('team')}
@@ -376,6 +426,14 @@ export default function App() {
               }}
             >
               <span className="nav-btn-left"><Users size={15} /> Team</span>
+            </a>
+            <a
+              data-testid="nav-global-settings"
+              href={buildPath('global-settings')}
+              className={`nav-btn ${section === 'global-settings' ? 'active' : ''}`}
+              onClick={(e) => navigate('global-settings', e)}
+            >
+              <span className="nav-btn-left"><SlidersHorizontal size={15} /> Settings</span>
             </a>
           </nav>
         )}
@@ -438,6 +496,14 @@ export default function App() {
               initialTab={teamTab}
               onSMTPChanged={(enabled) => setSmtpEnabled(enabled)}
             />
+          ) : section === 'global-settings' && isOrgAdmin ? (
+            <GlobalSettingsView
+              onSettingsUpdated={(cfg) => {
+                if (cfg.default_environments?.length) {
+                  setDefaultEnvs(cfg.default_environments)
+                }
+              }}
+            />
           ) : !activeProject ? (
             <div className="card" style={{ marginTop: 32 }}>
               <div className="empty" style={{ padding: '72px 24px' }}>
@@ -458,7 +524,15 @@ export default function App() {
               {section === 'agent' && <AgentVaultView project={activeProject} proxyPort={overview?.agent_proxy_port || '8443'} />}
               {section === 'radar' && <RadarView project={activeProject} onRefreshOverview={loadWorkspace} />}
               {section === 'access' && (
-                <TokensAuditView
+                <ProjectAccessView
+                  project={activeProject}
+                  isOrgAdmin={isOrgAdmin}
+                  isOrgOwner={isOrgOwner}
+                />
+              )}
+              {section === 'audit' && <ProjectAuditView project={activeProject} />}
+              {section === 'settings' && (
+                <ProjectSettingsView
                   project={activeProject}
                   isOrgAdmin={isOrgAdmin}
                   isOrgOwner={isOrgOwner}
@@ -496,7 +570,7 @@ export default function App() {
                   <input data-testid="project-desc-input" className="input" placeholder="Backend services and workers" value={projDesc} onChange={(e) => setProjDesc(e.target.value)} />
                 </div>
                 <p className="hint">
-                  Includes Development, Staging, and Production environments by default.
+                  Includes {defaultEnvs.map((e) => e.name).join(', ')} environment{defaultEnvs.length === 1 ? '' : 's'} by default.
                 </p>
               </div>
               <div className="drawer-foot">

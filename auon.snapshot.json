@@ -1,0 +1,2459 @@
+{
+  "schema_version": 1,
+  "hash": "3f2ad1bd774f283b6c5466b390e6c76fae66b22756e57d64963a85f5d0a60d66",
+  "types": {
+    "AgentAuditEvent": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "protocol",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "method",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "target_host",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "target_path",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "mcp_tool",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "decision",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "status_code",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "injected_secrets",
+            "ty": "string[]",
+            "optional": false
+          },
+          {
+            "name": "redacted_response_count",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "latency_ms",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "AgentBundle": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "description",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "environment_slug",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "folder_path",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "default_action",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "rules",
+            "ty": "AgentInjectionRule[]",
+            "optional": false
+          },
+          {
+            "name": "mcp_policy",
+            "ty": "MCPPolicy",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "AgentInjectionRule": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "secret_key",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "allowed_hosts",
+            "ty": "string[]",
+            "optional": false
+          },
+          {
+            "name": "allowed_path_prefixes",
+            "ty": "string[]",
+            "optional": true
+          },
+          {
+            "name": "allowed_methods",
+            "ty": "string[]",
+            "optional": true
+          },
+          {
+            "name": "inject_as",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "header_name",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "header_prefix",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "query_param",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "basic_username",
+            "ty": "string",
+            "optional": true
+          }
+        ]
+      }
+    },
+    "AgentSession": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "bundle_id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "bundle_name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "label",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "token_prefix",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "expires_at",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "revoked_at",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "AuditLog": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "actor_type",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "actor_label",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "action",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "resource_type",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "resource_id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "metadata",
+            "ty": "Record<string, unknown>",
+            "optional": false
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "AuditLogPage": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "items",
+            "ty": "AuditLog[]",
+            "optional": false
+          },
+          {
+            "name": "total",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "page",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "limit",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "total_pages",
+            "ty": "number",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "CoolifyEnvTarget": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "label",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "resource_type",
+            "ty": "'application' | 'service'",
+            "optional": false
+          },
+          {
+            "name": "resource_uuid",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "is_preview",
+            "ty": "boolean",
+            "optional": true
+          }
+        ]
+      }
+    },
+    "DefaultEnvironmentSpec": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "slug",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "DraftRule": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "secret_key",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "allowed_hosts",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "allowed_path_prefixes",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "inject_as",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "header_name",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "Environment": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "project_id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "slug",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "position",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "coolify_targets",
+            "ty": "CoolifyEnvTarget[]",
+            "optional": true
+          }
+        ]
+      }
+    },
+    "GlobalSettings": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "default_environments",
+            "ty": "DefaultEnvironmentSpec[]",
+            "optional": false
+          },
+          {
+            "name": "updated_at",
+            "ty": "string",
+            "optional": true
+          }
+        ]
+      }
+    },
+    "MCPPolicy": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "enabled",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "allow_tools",
+            "ty": "string[]",
+            "optional": true
+          },
+          {
+            "name": "deny_tools",
+            "ty": "string[]",
+            "optional": true
+          }
+        ]
+      }
+    },
+    "OverviewStats": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "projects",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "secrets",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "syncs",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "agent_bundles",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "active_agent_sessions",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "open_findings",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "encryption_algo",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "agent_proxy_port",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "sync_limit",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "ParsedRoute": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "projectSlug",
+            "ty": "string | null",
+            "optional": false
+          },
+          {
+            "name": "section",
+            "ty": "Section",
+            "optional": false
+          },
+          {
+            "name": "inviteToken",
+            "ty": "string | null",
+            "optional": true
+          },
+          {
+            "name": "resetToken",
+            "ty": "string | null",
+            "optional": true
+          },
+          {
+            "name": "forgotPassword",
+            "ty": "boolean",
+            "optional": true
+          },
+          {
+            "name": "teamTab",
+            "ty": "TeamTab",
+            "optional": true
+          }
+        ]
+      }
+    },
+    "Project": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "slug",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "description",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "key_version",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "project_role",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "environments",
+            "ty": "Environment[]",
+            "optional": false
+          },
+          {
+            "name": "secret_count",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "sync_count",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "open_finding_count",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "ProjectMember": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "project_id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "user_id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "email",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "global_role",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "role",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "Props": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "providers",
+            "ty": "SSOProviderConfig[]",
+            "optional": false
+          },
+          {
+            "name": "onReload",
+            "ty": "() => Promise<void>",
+            "optional": false
+          },
+          {
+            "name": "onNotice",
+            "ty": "(msg: string) => void",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "PublicInviteInfo": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "email",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "role",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "expires_at",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "sso_providers",
+            "ty": "PublicSSOProvider[]",
+            "optional": true
+          },
+          {
+            "name": "local_registration_disabled",
+            "ty": "boolean",
+            "optional": true
+          }
+        ]
+      }
+    },
+    "PublicSSOProvider": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "RadarFinding": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "rule_id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "rule_name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "severity",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "file_path",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "line_number",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "commit_sha",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "author",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "match_preview_redacted",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "status",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "resolved_by",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "RadarRule": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "rule_id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "pattern",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "entropy_threshold",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "severity",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "enabled",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "builtin",
+            "ty": "boolean",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "RadarSource": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "provider",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "repo_url",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "branch",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "has_access_token",
+            "ty": "boolean",
+            "optional": true
+          },
+          {
+            "name": "enabled",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "last_scanned_at",
+            "ty": "string",
+            "optional": true
+          }
+        ]
+      }
+    },
+    "SMTPSettings": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "enabled",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "host",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "port",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "username",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "has_password",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "from_email",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "from_name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "tls_mode",
+            "ty": "'starttls' | 'tls' | 'none'",
+            "optional": false
+          },
+          {
+            "name": "skip_tls_verify",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "alert_radar_findings",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "alert_sync_failures",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "alert_extra_recipients",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "source",
+            "ty": "'env' | 'database' | 'unconfigured'",
+            "optional": false
+          },
+          {
+            "name": "updated_at",
+            "ty": "string",
+            "optional": true
+          }
+        ]
+      }
+    },
+    "SSOProviderConfig": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "provider",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "display_name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "enabled",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "issuer_url",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "client_id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "has_client_secret",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "source",
+            "ty": "'env' | 'database' | 'unconfigured'",
+            "optional": false
+          },
+          {
+            "name": "callback_url",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "updated_at",
+            "ty": "string",
+            "optional": true
+          }
+        ]
+      }
+    },
+    "SecretItem": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "project_id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "environment_id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "folder_path",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "key",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "value",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "value_hash",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "description",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "current_version",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "updated_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "SecretSync": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "environment_id",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "environment_slug",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "folder_path",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "connection_id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "connection_name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "connection_scope",
+            "ty": "'organization' | 'project'",
+            "optional": true
+          },
+          {
+            "name": "provider",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "target_config",
+            "ty": "Record<string, unknown>",
+            "optional": false
+          },
+          {
+            "name": "auto_sync",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "delete_removed",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "enabled",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "last_synced_at",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "last_status",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "last_error",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "SecretVersion": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "version",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "value",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "comment",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "created_by",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "Section": {
+      "kind": {
+        "tag": "string_union",
+        "values": [
+          "vault",
+          "syncs",
+          "agent",
+          "radar",
+          "access",
+          "audit",
+          "settings",
+          "team",
+          "global-settings",
+          "profile"
+        ]
+      }
+    },
+    "ServiceToken": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "token_prefix",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "scopes",
+            "ty": "string[]",
+            "optional": false
+          },
+          {
+            "name": "environment_slugs",
+            "ty": "string[]",
+            "optional": false
+          },
+          {
+            "name": "expires_at",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "revoked_at",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "last_used_at",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "SyncConnection": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "project_id",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "scope",
+            "ty": "'organization' | 'project'",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "provider",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "config_preview",
+            "ty": "Record<string, unknown>",
+            "optional": true
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "SyncFieldSpec": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "label",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "type",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "required",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "placeholder",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "secret",
+            "ty": "boolean",
+            "optional": true
+          },
+          {
+            "name": "default",
+            "ty": "string",
+            "optional": true
+          },
+          {
+            "name": "options",
+            "ty": "{ value: string; label: string }[]",
+            "optional": true
+          }
+        ]
+      }
+    },
+    "SyncProviderMeta": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "description",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "connection_fields",
+            "ty": "SyncFieldSpec[]",
+            "optional": false
+          },
+          {
+            "name": "target_fields",
+            "ty": "SyncFieldSpec[]",
+            "optional": false
+          },
+          {
+            "name": "supports_fetch",
+            "ty": "boolean",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "SyncRun": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "trigger",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "status",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "added_count",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "updated_count",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "deleted_count",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "error_message",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "started_at",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "finished_at",
+            "ty": "string",
+            "optional": true
+          }
+        ]
+      }
+    },
+    "TOTPSetupResponse": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "secret",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "otpauth_uri",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "qr_svg",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "TeamTab": {
+      "kind": {
+        "tag": "string_union",
+        "values": [
+          "users",
+          "connections",
+          "sso",
+          "email"
+        ]
+      }
+    },
+    "UserAccount": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "email",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "role",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "UserIdentity": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "user_id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "provider",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "provider_email",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "provider_username",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "UserInvite": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "email",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "role",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "expires_at",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "UserProfile": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "email",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "name",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "role",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "has_password",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "totp_enabled",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "recovery_codes_remaining",
+            "ty": "number",
+            "optional": false
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "identities",
+            "ty": "UserIdentity[]",
+            "optional": false
+          },
+          {
+            "name": "available_providers",
+            "ty": "PublicSSOProvider[]",
+            "optional": false
+          }
+        ]
+      }
+    },
+    "UserSession": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "id",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "ip_address",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "user_agent",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "current",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "created_at",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "last_seen_at",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "expires_at",
+            "ty": "string",
+            "optional": false
+          }
+        ]
+      }
+    }
+  },
+  "states": {
+    "PasswordResetLifecycle": {
+      "fields": {},
+      "invariants": [
+        "always: reset_completed == true => sessions_revoked == true",
+        "always: reset_completed == true => token_single_use == true"
+      ]
+    },
+    "RadarSandboxIsolation": {
+      "fields": {},
+      "invariants": [
+        "always: driver == \"kubernetes\" => automount_service_account == false",
+        "always: driver == \"kubernetes\" => docker_socket == false",
+        "always: driver == \"sidecar\" => docker_socket == false"
+      ]
+    },
+    "SecurityAlertRedaction": {
+      "fields": {},
+      "invariants": [
+        "always: channel == \"email\" => password_emailed == false",
+        "always: channel == \"email\" => raw_secret_included == false"
+      ]
+    }
+  },
+  "functions": {},
+  "ui_actions": {},
+  "http_contracts": {
+    "DELETE /api/v1/auth/identities/[provider]": {
+      "method": "DELETE",
+      "path": "/api/v1/auth/identities/[provider]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/auth/sessions/[sessionId]": {
+      "method": "DELETE",
+      "path": "/api/v1/auth/sessions/[sessionId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/invites/[inviteId]": {
+      "method": "DELETE",
+      "path": "/api/v1/invites/[inviteId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/projects/[projectId]/agent/bundles/[bundleId]": {
+      "method": "DELETE",
+      "path": "/api/v1/projects/[projectId]/agent/bundles/[bundleId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/projects/[projectId]/agent/sessions/[sessionId]": {
+      "method": "DELETE",
+      "path": "/api/v1/projects/[projectId]/agent/sessions/[sessionId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/projects/[projectId]/members/[userId]": {
+      "method": "DELETE",
+      "path": "/api/v1/projects/[projectId]/members/[userId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/projects/[projectId]/radar/rules/[ruleId]": {
+      "method": "DELETE",
+      "path": "/api/v1/projects/[projectId]/radar/rules/[ruleId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/projects/[projectId]/radar/sources/[sourceId]": {
+      "method": "DELETE",
+      "path": "/api/v1/projects/[projectId]/radar/sources/[sourceId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/projects/[projectId]/secrets/[secretId]": {
+      "method": "DELETE",
+      "path": "/api/v1/projects/[projectId]/secrets/[secretId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/projects/[projectId]/sync/connections/[connId]": {
+      "method": "DELETE",
+      "path": "/api/v1/projects/[projectId]/sync/connections/[connId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/projects/[projectId]/syncs/[syncId]": {
+      "method": "DELETE",
+      "path": "/api/v1/projects/[projectId]/syncs/[syncId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/projects/[projectId]/tokens/[tokenId]": {
+      "method": "DELETE",
+      "path": "/api/v1/projects/[projectId]/tokens/[tokenId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/sync/connections/[connId]": {
+      "method": "DELETE",
+      "path": "/api/v1/sync/connections/[connId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "DELETE /api/v1/users/[userId]": {
+      "method": "DELETE",
+      "path": "/api/v1/users/[userId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/agent/ca.crt": {
+      "method": "GET",
+      "path": "/api/v1/agent/ca.crt",
+      "within_ms": 2000,
+      "cases": {
+        "certificate": 200
+      }
+    },
+    "GET /api/v1/audit": {
+      "method": "GET",
+      "path": "/api/v1/audit",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/auth/invite/[token]": {
+      "method": "GET",
+      "path": "/api/v1/auth/invite/[token]",
+      "within_ms": 2000,
+      "cases": {
+        "unknown_token_not_found": 404
+      }
+    },
+    "GET /api/v1/auth/me": {
+      "method": "GET",
+      "path": "/api/v1/auth/me",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/auth/oidc/callback": {
+      "method": "GET",
+      "path": "/api/v1/auth/oidc/callback",
+      "within_ms": 2000,
+      "cases": {
+        "missing_state": 400
+      }
+    },
+    "GET /api/v1/auth/profile": {
+      "method": "GET",
+      "path": "/api/v1/auth/profile",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/auth/reset-password/[token]": {
+      "method": "GET",
+      "path": "/api/v1/auth/reset-password/[token]",
+      "within_ms": 2000,
+      "cases": {
+        "unknown_token": 404
+      }
+    },
+    "GET /api/v1/auth/sessions": {
+      "method": "GET",
+      "path": "/api/v1/auth/sessions",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/auth/sso/[provider]/callback": {
+      "method": "GET",
+      "path": "/api/v1/auth/sso/[provider]/callback",
+      "within_ms": 2000,
+      "cases": {
+        "unknown_provider": 404
+      }
+    },
+    "GET /api/v1/auth/sso/[provider]/link": {
+      "method": "GET",
+      "path": "/api/v1/auth/sso/[provider]/link",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/auth/sso/[provider]/login": {
+      "method": "GET",
+      "path": "/api/v1/auth/sso/[provider]/login",
+      "within_ms": 2000,
+      "cases": {
+        "unknown_provider": 404
+      }
+    },
+    "GET /api/v1/auth/status": {
+      "method": "GET",
+      "path": "/api/v1/auth/status",
+      "within_ms": 2000,
+      "cases": {
+        "status": 200
+      }
+    },
+    "GET /api/v1/health": {
+      "method": "GET",
+      "path": "/api/v1/health",
+      "within_ms": 2000,
+      "cases": {
+        "healthy": 200
+      }
+    },
+    "GET /api/v1/invites": {
+      "method": "GET",
+      "path": "/api/v1/invites",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/overview": {
+      "method": "GET",
+      "path": "/api/v1/overview",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects": {
+      "method": "GET",
+      "path": "/api/v1/projects",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/agent/bundles": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/agent/bundles",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/agent/events": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/agent/events",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/agent/sessions": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/agent/sessions",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/members": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/members",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/radar/findings": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/radar/findings",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/radar/rules": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/radar/rules",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/radar/sources": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/radar/sources",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/secrets": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/secrets",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/secrets/[secretId]/versions": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/secrets/[secretId]/versions",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/secrets/export": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/secrets/export",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/sync/connections": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/sync/connections",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/syncs": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/syncs",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/syncs/[syncId]/diff": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/syncs/[syncId]/diff",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/syncs/[syncId]/runs": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/syncs/[syncId]/runs",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/projects/[projectId]/tokens": {
+      "method": "GET",
+      "path": "/api/v1/projects/[projectId]/tokens",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/settings/global": {
+      "method": "GET",
+      "path": "/api/v1/settings/global",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/settings/smtp": {
+      "method": "GET",
+      "path": "/api/v1/settings/smtp",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/sso/providers": {
+      "method": "GET",
+      "path": "/api/v1/sso/providers",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/sync/connections": {
+      "method": "GET",
+      "path": "/api/v1/sync/connections",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/sync/providers": {
+      "method": "GET",
+      "path": "/api/v1/sync/providers",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "GET /api/v1/users": {
+      "method": "GET",
+      "path": "/api/v1/users",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "PATCH /api/v1/projects/[projectId]/environments/[envId]": {
+      "method": "PATCH",
+      "path": "/api/v1/projects/[projectId]/environments/[envId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "PATCH /api/v1/projects/[projectId]/radar/findings/[findingId]": {
+      "method": "PATCH",
+      "path": "/api/v1/projects/[projectId]/radar/findings/[findingId]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/auth/change-password": {
+      "method": "POST",
+      "path": "/api/v1/auth/change-password",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/auth/forgot-password": {
+      "method": "POST",
+      "path": "/api/v1/auth/forgot-password",
+      "within_ms": 2000,
+      "cases": {
+        "invalid_email": 400
+      }
+    },
+    "POST /api/v1/auth/invite/[token]/accept": {
+      "method": "POST",
+      "path": "/api/v1/auth/invite/[token]/accept",
+      "within_ms": 2000,
+      "cases": {
+        "short_password_rejected": 400
+      }
+    },
+    "POST /api/v1/auth/login": {
+      "method": "POST",
+      "path": "/api/v1/auth/login",
+      "within_ms": 2000,
+      "cases": {
+        "invalid_credentials": 401
+      }
+    },
+    "POST /api/v1/auth/login/totp": {
+      "method": "POST",
+      "path": "/api/v1/auth/login/totp",
+      "within_ms": 2000,
+      "cases": {
+        "invalid_challenge": 401
+      }
+    },
+    "POST /api/v1/auth/logout": {
+      "method": "POST",
+      "path": "/api/v1/auth/logout",
+      "within_ms": 2000,
+      "cases": {
+        "logout_ok": 200
+      }
+    },
+    "POST /api/v1/auth/totp/disable": {
+      "method": "POST",
+      "path": "/api/v1/auth/totp/disable",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/auth/totp/enable": {
+      "method": "POST",
+      "path": "/api/v1/auth/totp/enable",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/auth/totp/recovery-codes": {
+      "method": "POST",
+      "path": "/api/v1/auth/totp/recovery-codes",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/auth/totp/setup": {
+      "method": "POST",
+      "path": "/api/v1/auth/totp/setup",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/projects/[projectId]/agent/test": {
+      "method": "POST",
+      "path": "/api/v1/projects/[projectId]/agent/test",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/projects/[projectId]/environments": {
+      "method": "POST",
+      "path": "/api/v1/projects/[projectId]/environments",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/projects/[projectId]/radar/findings/report": {
+      "method": "POST",
+      "path": "/api/v1/projects/[projectId]/radar/findings/report",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/projects/[projectId]/radar/scan": {
+      "method": "POST",
+      "path": "/api/v1/projects/[projectId]/radar/scan",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/projects/[projectId]/radar/sources/[sourceId]/scan": {
+      "method": "POST",
+      "path": "/api/v1/projects/[projectId]/radar/sources/[sourceId]/scan",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/projects/[projectId]/secrets/[secretId]/rollback": {
+      "method": "POST",
+      "path": "/api/v1/projects/[projectId]/secrets/[secretId]/rollback",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/projects/[projectId]/secrets/copy": {
+      "method": "POST",
+      "path": "/api/v1/projects/[projectId]/secrets/copy",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/projects/[projectId]/secrets/import": {
+      "method": "POST",
+      "path": "/api/v1/projects/[projectId]/secrets/import",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/projects/[projectId]/syncs/[syncId]/run": {
+      "method": "POST",
+      "path": "/api/v1/projects/[projectId]/syncs/[syncId]/run",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "POST /api/v1/radar/webhooks/github/[sourceId]": {
+      "method": "POST",
+      "path": "/api/v1/radar/webhooks/github/[sourceId]",
+      "within_ms": 2000,
+      "cases": {
+        "unknown_source": 404
+      }
+    },
+    "POST /api/v1/radar/webhooks/gitlab/[sourceId]": {
+      "method": "POST",
+      "path": "/api/v1/radar/webhooks/gitlab/[sourceId]",
+      "within_ms": 2000,
+      "cases": {
+        "unknown_source": 404
+      }
+    },
+    "POST /api/v1/settings/smtp/test": {
+      "method": "POST",
+      "path": "/api/v1/settings/smtp/test",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
+    "PUT /api/v1/sso/providers/[provider]": {
+      "method": "PUT",
+      "path": "/api/v1/sso/providers/[provider]",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    }
+  },
+  "stories": {
+    "story_admin_bulk_imports_dotenv_secrets_into_a_project_environment": {
+      "title": "Admin bulk-imports dotenv secrets into a project environment",
+      "target_kind": "page",
+      "target": "/",
+      "env_overrides": {},
+      "step_count": 13,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Import {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"vault-import-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"vault-import-btn\"},{\"kind\":\"fill\",\"target\":\"vault-import-content\",\"value\":\"{\\\"APP_ENV\\\":\\\"staging\\\",\\\"SERVICE_PORT\\\":\\\"8080\\\"}\"},{\"kind\":\"click\",\"target\":\"vault-import-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/secrets/import\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"APP_ENV\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"SERVICE_PORT\",\"negated\":false}}]"
+    },
+    "story_admin_creates_a_scoped_service_token_under_access_and_navigates_project_audit_and_settings": {
+      "title": "Admin creates a scoped service token under Access and navigates Project Audit and Settings",
+      "target_kind": "page",
+      "target": "/",
+      "env_overrides": {},
+      "step_count": 23,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Access {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-access\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"access-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"access-tab-tokens\"},{\"kind\":\"click\",\"target\":\"access-new-token-btn\"},{\"kind\":\"fill\",\"target\":\"token-name-input\",\"value\":\"CI Token {{run_id}}\"},{\"kind\":\"click\",\"target\":\"token-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/tokens\",\"status\":201,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Service token created\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-audit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"nav-settings\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"settings-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"settings-add-env-btn\"},{\"kind\":\"fill\",\"target\":\"settings-new-env-name\",\"value\":\"QA\"},{\"kind\":\"click\",\"target\":\"settings-new-env-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/environments\",\"status\":201,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"QA\",\"negated\":false}}]"
+    },
+    "story_admin_creates_a_secret_using_the_built_in_generator_reveals_it_verifies_audit_trail_and_opens_cross_env_comparison": {
+      "title": "Admin creates a secret using the built-in generator, reveals it, verifies audit trail, and opens cross-env comparison",
+      "target_kind": "page",
+      "target": "/",
+      "env_overrides": {},
+      "step_count": 26,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Vault {{run_id}}\"},{\"kind\":\"fill\",\"target\":\"project-desc-input\",\"value\":\"Automated Vault E2E flow\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"vault-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"vault-add-secret-btn\"},{\"kind\":\"fill\",\"target\":\"secret-key-input\",\"value\":\"API_KEY_{{run_id}}\"},{\"kind\":\"click\",\"target\":\"secret-gen-hex-btn\"},{\"kind\":\"click\",\"target\":\"secret-save-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/secrets\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"API_KEY_{{run_id}}\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"secret-reveal-btn\"},{\"kind\":\"click\",\"target\":\"vault-compare-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Compare environments\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"vault-compare-close-btn\"},{\"kind\":\"click\",\"target\":\"nav-audit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-search-input\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-env-filter\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Secret revealed\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"API_KEY_{{run_id}}\",\"negated\":false}},{\"kind\":\"select\",\"target\":\"audit-action-filter\",\"value\":\"secret.read\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Secret revealed\",\"negated\":false}}]"
+    },
+    "story_admin_inspects_agent_vault_policies_sessions_activity_and_opens_the_new_policy_drawer": {
+      "title": "Admin inspects Agent Vault policies, sessions, activity, and opens the new policy drawer",
+      "target_kind": "page",
+      "target": "/",
+      "env_overrides": {},
+      "step_count": 13,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Agent {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-agent\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"agent-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"agent-tab-sessions\"},{\"kind\":\"click\",\"target\":\"agent-tab-activity\"},{\"kind\":\"click\",\"target\":\"agent-tab-policies\"},{\"kind\":\"click\",\"target\":\"agent-new-policy-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"New access policy\",\"negated\":false}}]"
+    },
+    "story_admin_manages_team_tabs_users_sso_providers_email_alerts_and_opens_profile": {
+      "title": "Admin manages Team tabs (Users, SSO Providers, Email & Alerts) and opens Profile",
+      "target_kind": "page",
+      "target": "/",
+      "env_overrides": {},
+      "step_count": 13,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/team\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-tab-users\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"team-tab-sso\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Google\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"team-tab-email\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"SMTP\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-global-settings\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"global-settings-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Default project environments\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-profile\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"profile-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Two-factor authentication\",\"negated\":false}}]"
+    },
+    "story_admin_opens_the_syncs_workflow_launches_the_destination_wizard_and_inspects_saved_connections": {
+      "title": "Admin opens the Syncs workflow, launches the destination wizard, and inspects saved connections",
+      "target_kind": "page",
+      "target": "/",
+      "env_overrides": {},
+      "step_count": 14,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Syncs {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-syncs\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"syncs-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"syncs-add-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"syncs-tab-connections\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Saved connections\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"syncs-add-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Destination\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"GitLab CI/CD\",\"negated\":false}}]"
+    },
+    "story_admin_scans_a_code_snippet_with_secret_scanning_and_verifies_finding_detection": {
+      "title": "Admin scans a code snippet with Secret Scanning and verifies finding detection",
+      "target_kind": "page",
+      "target": "/",
+      "env_overrides": {},
+      "step_count": 15,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Radar {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-radar\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"radar-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"radar-tab-scanner\"},{\"kind\":\"fill\",\"target\":\"radar-scan-content\",\"value\":\"AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\"},{\"kind\":\"click\",\"target\":\"radar-scan-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/radar/scan\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Scan complete\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"radar-tab-rules\"},{\"kind\":\"click\",\"target\":\"radar-tab-sources\"}]"
+    },
+    "story_guest_opens_forgot_password_flow_and_navigates_back_to_sign_in": {
+      "title": "Guest opens forgot-password flow and navigates back to sign in",
+      "target_kind": "page",
+      "target": "/",
+      "env_overrides": {},
+      "step_count": 6,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"forgot-password-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"forgot-password-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Reset your password\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"back-to-signin-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Sign in\",\"negated\":false}}]"
+    },
+    "story_guest_opens_forgot_password_permalink_directly_and_navigates_back_to_sign_in": {
+      "title": "Guest opens forgot-password permalink directly and navigates back to sign in",
+      "target_kind": "page",
+      "target": "/",
+      "env_overrides": {},
+      "step_count": 6,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/forgot-password\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"auth-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Reset your password\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"back-to-signin-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"back-to-signin-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Sign in\",\"negated\":false}}]"
+    },
+    "story_guest_sees_baoan_authentication_screen_without_exposing_workspace_data": {
+      "title": "Guest sees Baoan authentication screen without exposing workspace data",
+      "target_kind": "page",
+      "target": "/",
+      "env_overrides": {},
+      "step_count": 4,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"auth-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Baoan\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"nav-vault\",\"expected\":false}}]"
+    }
+  },
+  "logic_cases": {
+    "buildPath::build_global_settings": "([\"global-settings\"]) => \"/settings\"",
+    "buildPath::build_no_project": "([\"vault\", null]) => \"/\"",
+    "buildPath::build_profile": "([\"profile\"]) => \"/profile\"",
+    "buildPath::build_project_audit": "([\"audit\", \"core-api\"]) => \"/projects/core-api/audit\"",
+    "buildPath::build_project_radar": "([\"radar\", \"core-api\"]) => \"/projects/core-api/secret-scanning\"",
+    "buildPath::build_project_secrets": "([\"vault\", \"core-api\"]) => \"/projects/core-api/secrets\"",
+    "buildPath::build_project_settings": "([\"settings\", \"core-api\"]) => \"/projects/core-api/settings\"",
+    "buildPath::build_team": "([\"team\"]) => \"/team\"",
+    "extractAuditEnv::copy_envs": "([{\"source_env\":\"development\",\"target_env\":\"staging\"}]) => \"development → staging\"",
+    "extractAuditEnv::direct_env": "([{\"env\":\"production\"}]) => \"production\"",
+    "extractAuditEnv::no_env": "([{\"name\":\"CI Token\"}]) => \"\"",
+    "formatAuditAction::secret_api_read": "([\"secret.read\", {\"reason\":\"api\"}]) => \"Secret read\"",
+    "formatAuditAction::secret_copied": "([\"secret.read\", {\"reason\":\"copy\"}]) => \"Secret copied\"",
+    "formatAuditAction::secret_edit_opened": "([\"secret.read\", {\"reason\":\"edit\"}]) => \"Secret opened to edit\"",
+    "formatAuditAction::secret_revealed": "([\"secret.read\", {\"reason\":\"reveal\"}]) => \"Secret revealed\"",
+    "formatAuditAction::token_created": "([\"token.create\", {}]) => \"Service token created\"",
+    "formatAuditAction::unknown_action_fallback": "([\"custom.event_fired\", {}]) => \"Custom event fired\"",
+    "formatAuditDetails::fallback_resource": "([\"agent.session.revoke\", \"agent_session\", {}]) => \"agent_session\"",
+    "formatAuditDetails::secret_copy_count": "([\"secret.copy\", \"environment\", {\"source_env\":\"development\",\"target_env\":\"staging\",\"copied\":4}]) => \"4 copied\"",
+    "formatAuditDetails::secret_read_bulk": "([\"secret.read.bulk\", \"environment\", {\"env\":\"production\",\"count\":12}]) => \"12 secrets\"",
+    "formatAuditDetails::secret_read_key_only": "([\"secret.read\", \"secret\", {\"key\":\"DATABASE_URL\",\"env\":\"production\",\"reason\":\"reveal\"}]) => \"DATABASE_URL\"",
+    "formatAuditDetails::secret_upsert_v2": "([\"secret.upsert\", \"secret\", {\"key\":\"API_KEY\",\"env\":\"staging\",\"version\":2}]) => \"API_KEY · v2\"",
+    "formatAuditDetails::secret_versions_read": "([\"secret.versions.read\", \"secret\", {\"key\":\"API_KEY\",\"env\":\"staging\",\"count\":3}]) => \"API_KEY · 3 versions\"",
+    "formatRole::admin_label": "([\"admin\"]) => \"Admin\"",
+    "formatRole::empty_fallback": "([\"\"]) => \"Member\"",
+    "formatRole::owner_label": "([\"owner\"]) => \"Owner\"",
+    "getInitials::email_fallback": "([\"\", \"ops@example.com\"]) => \"OP\"",
+    "getInitials::single_word": "([\"Jordan\", \"jordan@example.com\"]) => \"JO\"",
+    "getInitials::two_words": "([\"Alex Morgan\", \"alex@example.com\"]) => \"AM\"",
+    "hasProjectRole::admin_satisfies_editor": "([\"admin\", \"editor\"]) => true",
+    "hasProjectRole::editor_cannot_admin": "([\"editor\", \"admin\"]) => false",
+    "hasProjectRole::missing_role_denied": "([\"\", \"viewer\"]) => false",
+    "hasProjectRole::owner_satisfies_admin": "([\"owner\", \"admin\"]) => true",
+    "hasProjectRole::viewer_cannot_edit": "([\"viewer\", \"editor\"]) => false",
+    "parseLocation::forgot_password_route": "([\"/forgot-password\"]) => {\"projectSlug\":null,\"section\":\"vault\",\"forgotPassword\":true}",
+    "parseLocation::global_settings_route": "([\"/settings\"]) => {\"projectSlug\":null,\"section\":\"global-settings\"}",
+    "parseLocation::invite_route": "([\"/invite/bn_inv_abc\"]) => {\"projectSlug\":null,\"section\":\"vault\",\"inviteToken\":\"bn_inv_abc\"}",
+    "parseLocation::profile_route": "([\"/profile\"]) => {\"projectSlug\":null,\"section\":\"profile\"}",
+    "parseLocation::project_access_route": "([\"/projects/core-api/access\"]) => {\"projectSlug\":\"core-api\",\"section\":\"access\"}",
+    "parseLocation::project_audit_route": "([\"/projects/core-api/audit\"]) => {\"projectSlug\":\"core-api\",\"section\":\"audit\"}",
+    "parseLocation::project_radar_route": "([\"/projects/core-api/secret-scanning\"]) => {\"projectSlug\":\"core-api\",\"section\":\"radar\"}",
+    "parseLocation::project_settings_route": "([\"/projects/core-api/settings\"]) => {\"projectSlug\":\"core-api\",\"section\":\"settings\"}",
+    "parseLocation::reset_password_route": "([\"/reset-password/bn_rst_xyz\"]) => {\"projectSlug\":null,\"section\":\"vault\",\"resetToken\":\"bn_rst_xyz\"}",
+    "parseLocation::root_route": "([\"/\"]) => {\"projectSlug\":null,\"section\":\"vault\"}",
+    "parseLocation::team_connections_route": "([\"/team/connections\"]) => {\"projectSlug\":null,\"section\":\"team\",\"teamTab\":\"connections\"}",
+    "parseLocation::team_email_route": "([\"/team/email\"]) => {\"projectSlug\":null,\"section\":\"team\",\"teamTab\":\"email\"}",
+    "parseLocation::team_sso_route": "([\"/team/sso\"]) => {\"projectSlug\":null,\"section\":\"team\",\"teamTab\":\"sso\"}",
+    "roleRank::admin_rank": "([\"admin\"]) => 3",
+    "roleRank::editor_rank": "([\"editor\"]) => 2",
+    "roleRank::owner_rank": "([\"owner\"]) => 4",
+    "roleRank::unknown_rank": "([\"guest\"]) => 0",
+    "roleRank::viewer_rank": "([\"viewer\"]) => 1",
+    "summarizeUserAgent::chrome_windows": "([\"Mozilla/5.0 (Windows NT 10.0) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36\"]) => \"Chrome · Windows\"",
+    "summarizeUserAgent::cli_client": "([\"curl/8.7.1\"]) => \"API / CLI client\"",
+    "summarizeUserAgent::empty_ua": "([\"\"]) => \"Browser session\"",
+    "summarizeUserAgent::firefox_linux": "([\"Mozilla/5.0 (X11; Linux x86_64; rv:124.0) Gecko/20100101 Firefox/124.0\"]) => \"Firefox · Linux\""
+  }
+}

@@ -1,15 +1,12 @@
-import React, { useEffect, useState } from 'react'
-import { Check, Copy, Key, Plus, RefreshCw, Settings, Trash2, UserPlus, Users, X } from 'lucide-react'
-import { api, AuditLog, Environment, Project, ProjectMember, ServiceToken, UserAccount } from '../api'
+﻿import React, { useEffect, useState } from 'react'
+import { Check, Copy, Key, Plus, Trash2, UserPlus, Users, X } from 'lucide-react'
+import { api, Project, ProjectMember, ServiceToken, UserAccount } from '../api'
 import { formatRole } from '../utils/format'
-import { EnvironmentSettingsDrawer } from '../components/EnvironmentSettingsDrawer'
 
 interface Props {
   project: Project
   isOrgAdmin: boolean
   isOrgOwner: boolean
-  onRefreshProjects: () => void
-  onProjectDeleted: () => void
 }
 
 const SCOPE_OPTIONS = [
@@ -21,27 +18,14 @@ const SCOPE_OPTIONS = [
   { id: 'audit:read', label: 'Read project audit logs' },
 ]
 
-export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProjects, onProjectDeleted }: Props) {
+export function ProjectAccessView({ project, isOrgAdmin, isOrgOwner }: Props) {
   const isOwner = isOrgOwner || project.project_role === 'owner'
   const isAdmin = isOwner || isOrgAdmin || project.project_role === 'admin'
-  const [tab, setTab] = useState<'members' | 'tokens' | 'audit' | 'settings'>('members')
+  const [tab, setTab] = useState<'members' | 'tokens'>('members')
   const [members, setMembers] = useState<ProjectMember[]>([])
   const [orgUsers, setOrgUsers] = useState<UserAccount[]>([])
   const [tokens, setTokens] = useState<ServiceToken[]>([])
-  const [logs, setLogs] = useState<AuditLog[]>([])
   const [error, setError] = useState('')
-  const [notice, setNotice] = useState('')
-
-  // Settings edit state
-  const [editProjName, setEditProjName] = useState(project.name)
-  const [editProjDesc, setEditProjDesc] = useState(project.description || '')
-  const [savingProj, setSavingProj] = useState(false)
-  const [editingEnv, setEditingEnv] = useState<Environment | null>(null)
-
-  useEffect(() => {
-    setEditProjName(project.name)
-    setEditProjDesc(project.description || '')
-  }, [project.id, project.name, project.description])
 
   // Add member drawer
   const [showAddMember, setShowAddMember] = useState(false)
@@ -61,11 +45,12 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
   const loadAll = async () => {
     setError('')
     try {
-      const [m, l] = await Promise.all([api.listProjectMembers(project.id), api.listAuditLogs(project.id)])
+      const m = await api.listProjectMembers(project.id)
       setMembers(m)
-      setLogs(l)
       if (isAdmin) {
         setTokens(await api.listServiceTokens(project.id))
+      } else {
+        setTokens([])
       }
       if (isOrgAdmin) {
         setOrgUsers(await api.listUsers())
@@ -125,11 +110,11 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
     <div>
       <div className="page-head">
         <div>
-          <h1 className="page-title" data-testid="access-heading">Access &amp; Audit</h1>
-          <p className="page-desc">Manage project members, service tokens, audit logs, and project settings.</p>
+          <h1 className="page-title" data-testid="access-heading">Access</h1>
+          <p className="page-desc">Manage project members, roles, and scoped service tokens for {project.name}.</p>
         </div>
         {isAdmin && tab === 'members' && (
-          <button className="btn btn-primary" onClick={() => { setMemberErr(''); setShowAddMember(true) }}>
+          <button data-testid="access-add-member-btn" className="btn btn-primary" onClick={() => { setMemberErr(''); setShowAddMember(true) }}>
             <UserPlus size={14} /> Add member
           </button>
         )}
@@ -141,12 +126,11 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
       </div>
 
       {error && <div className="alert err">{error}</div>}
-      {notice && <div className="alert ok">{notice}</div>}
 
       {createdToken && (
         <div className="alert ok">
           <div className="row-between">
-            <span style={{ fontWeight: 500 }}>Service token created — copy now, it cannot be viewed again.</span>
+            <span style={{ fontWeight: 500 }}>Service token created â€” copy now, it cannot be viewed again.</span>
             <div className="row">
               <button
                 className="btn btn-sm"
@@ -174,12 +158,6 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
             Service tokens <span className="tab-count">{tokens.length}</span>
           </button>
         )}
-        <button data-testid="access-tab-audit" className={`seg-tab ${tab === 'audit' ? 'active' : ''}`} onClick={() => setTab('audit')}>
-          Audit log
-        </button>
-        <button data-testid="access-tab-settings" className={`seg-tab ${tab === 'settings' ? 'active' : ''}`} onClick={() => setTab('settings')}>
-          Settings
-        </button>
       </div>
 
       {tab === 'members' && (
@@ -287,7 +265,7 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
                   {tokens.map((t) => (
                     <tr key={t.id}>
                       <td style={{ fontWeight: 500 }}>{t.name}</td>
-                      <td className="mono hint">{t.token_prefix}…</td>
+                      <td className="mono hint">{t.token_prefix}â€¦</td>
                       <td>
                         <div className="row" style={{ gap: 4 }}>
                           {(t.scopes || []).map((sc) => <span key={sc} className="tag mono">{sc}</span>)}
@@ -320,236 +298,6 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
         </div>
       )}
 
-      {tab === 'audit' && (
-        <div className="card">
-          <div className="card-header">
-            <span className="card-title">Recent events</span>
-            <button className="btn btn-sm" onClick={loadAll}><RefreshCw size={12} /> Refresh</button>
-          </div>
-          <div className="table-scroll">
-            {logs.length === 0 ? (
-              <div className="empty"><span className="hint">No activity recorded for this project yet.</span></div>
-            ) : (
-              <table>
-                <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Resource</th></tr></thead>
-                <tbody>
-                  {logs.map((l) => (
-                    <tr key={l.id}>
-                      <td className="hint" style={{ whiteSpace: 'nowrap' }}>{new Date(l.created_at).toLocaleString()}</td>
-                      <td className="mono" style={{ fontSize: 12.5 }}>{l.actor_label}</td>
-                      <td><span className="tag mono">{l.action}</span></td>
-                      <td className="mono hint">{l.resource_type}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
-      )}
-
-      {tab === 'settings' && (
-        <div className="form-stack">
-          <div className="card">
-            <div className="card-header">
-              <span className="card-title">Project details</span>
-              <span className="tag">{formatRole(project.project_role)}</span>
-            </div>
-            {isAdmin ? (
-              <form
-                className="card-body form-stack"
-                onSubmit={async (e) => {
-                  e.preventDefault()
-                  setError('')
-                  setNotice('')
-                  setSavingProj(true)
-                  try {
-                    await api.updateProject(project.id, { name: editProjName, description: editProjDesc })
-                    setNotice('Project details updated.')
-                    onRefreshProjects()
-                  } catch (err) {
-                    setError((err as Error).message)
-                  } finally {
-                    setSavingProj(false)
-                  }
-                }}
-              >
-                <div className="form-grid-2">
-                  <div className="field">
-                    <label className="label">Name</label>
-                    <input className="input" required value={editProjName} onChange={(e) => setEditProjName(e.target.value)} />
-                  </div>
-                  <div className="field">
-                    <label className="label">Slug</label>
-                    <input className="input mono" value={project.slug} disabled style={{ opacity: 0.7 }} />
-                  </div>
-                </div>
-                <div className="field">
-                  <label className="label">Description <span className="hint">(optional)</span></label>
-                  <input className="input" value={editProjDesc} onChange={(e) => setEditProjDesc(e.target.value)} placeholder="Service or team description" />
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                  <button
-                    type="submit"
-                    className="btn btn-primary"
-                    disabled={savingProj || (editProjName.trim() === project.name && editProjDesc.trim() === (project.description || ''))}
-                  >
-                    {savingProj ? 'Saving…' : 'Save changes'}
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <div className="card-body form-grid-2">
-                <div>
-                  <div className="label">Name</div>
-                  <div style={{ marginTop: 4 }}>{project.name}</div>
-                </div>
-                <div>
-                  <div className="label">Slug</div>
-                  <div className="mono" style={{ marginTop: 4 }}>{project.slug}</div>
-                </div>
-                {project.description && (
-                  <div style={{ gridColumn: '1 / -1' }}>
-                    <div className="label">Description</div>
-                    <div className="hint" style={{ marginTop: 4 }}>{project.description}</div>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {isAdmin && (
-            <div className="card">
-              <div className="card-header">
-                <div>
-                  <span className="card-title">Environments</span>
-                  <div className="hint" style={{ marginTop: 2 }}>
-                    Configure environment names and per-environment Coolify Application / Service UUIDs.
-                  </div>
-                </div>
-                <span className="tab-count">{(project.environments || []).length}</span>
-              </div>
-              <div className="table-scroll">
-                <table>
-                  <thead>
-                    <tr><th>Name</th><th>Slug</th><th>Coolify targets</th><th style={{ textAlign: 'right' }}>Actions</th></tr>
-                  </thead>
-                  <tbody>
-                    {(project.environments || []).map((env) => {
-                      const targets = env.coolify_targets || []
-                      return (
-                        <tr key={env.id}>
-                          <td style={{ fontWeight: 500 }}>{env.name}</td>
-                          <td className="mono hint">{env.slug}</td>
-                          <td>
-                            {targets.length === 0 ? (
-                              <span className="hint">Not configured</span>
-                            ) : (
-                              <div className="row" style={{ gap: 4, flexWrap: 'wrap' }}>
-                                {targets.map((t, i) => (
-                                  <span key={i} className="tag mono" title={`${t.resource_type}: ${t.resource_uuid}${t.is_preview ? ' (preview)' : ''}`}>
-                                    {t.label ? `${t.label}: ` : ''}{t.resource_uuid}
-                                    {t.resource_type === 'service' ? ' · svc' : ''}
-                                    {t.is_preview ? ' · preview' : ''}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                          </td>
-                          <td style={{ textAlign: 'right' }}>
-                            <div className="row" style={{ justifyContent: 'flex-end', gap: 4 }}>
-                              <button
-                                className="btn btn-sm"
-                                data-testid={`env-configure-btn-${env.slug}`}
-                                title="Configure environment & Coolify targets"
-                                onClick={() => setEditingEnv(env)}
-                              >
-                                <Settings size={12} /> Configure
-                              </button>
-                              {(project.environments || []).length > 1 && (
-                                <button
-                                  className="btn btn-ghost btn-icon-sm"
-                                  title="Delete environment"
-                                  onClick={async () => {
-                                    if (!confirm(`Delete environment "${env.name}" and all secrets inside it?`)) return
-                                    setError('')
-                                    setNotice('')
-                                    try {
-                                      await api.deleteEnvironment(project.id, env.id)
-                                      setNotice(`Environment "${env.name}" deleted.`)
-                                      onRefreshProjects()
-                                    } catch (err) {
-                                      setError((err as Error).message)
-                                    }
-                                  }}
-                                >
-                                  <Trash2 size={14} />
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          )}
-
-          {isOwner ? (
-            <div className="card">
-              <div className="card-header"><span className="card-title" style={{ color: 'var(--status-err)' }}>Danger zone</span></div>
-              <div className="card-body row-between">
-                <div>
-                  <div style={{ fontWeight: 500 }}>Delete project</div>
-                  <div className="hint">Permanently delete {project.name}, all environments, secrets, syncs, and policies.</div>
-                </div>
-                <button
-                  className="btn btn-danger"
-                  onClick={async () => {
-                    if (!confirm(`Permanently delete project "${project.name}" and all its secrets?`)) return
-                    setError('')
-                    try {
-                      await api.deleteProject(project.id)
-                      onProjectDeleted()
-                    } catch (err) {
-                      setError((err as Error).message)
-                    }
-                  }}
-                >
-                  <Trash2 size={14} /> Delete project
-                </button>
-              </div>
-            </div>
-          ) : isAdmin && (
-            <div className="card">
-              <div className="card-header"><span className="card-title">Danger zone</span></div>
-              <div className="card-body">
-                <div style={{ fontWeight: 500 }}>Delete project</div>
-                <div className="hint" style={{ marginTop: 2 }}>
-                  Only a project owner can permanently delete this project.
-                </div>
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {editingEnv && (
-        <EnvironmentSettingsDrawer
-          projectId={project.id}
-          environment={editingEnv}
-          canEdit={isAdmin}
-          onClose={() => setEditingEnv(null)}
-          onSaved={(updated) => {
-            setEditingEnv(null)
-            setNotice(`Environment "${updated.name}" updated.`)
-            onRefreshProjects()
-          }}
-        />
-      )}
-
       {/* Add Project Member Drawer */}
       {showAddMember && (
         <div className="overlay" onClick={() => setShowAddMember(false)}>
@@ -575,15 +323,15 @@ export function TokensAuditView({ project, isOrgAdmin, isOrgOwner, onRefreshProj
                   <datalist id="baoan-org-users">
                     {availableUsers.map((u) => <option key={u.id} value={u.email}>{u.name}</option>)}
                   </datalist>
-                  <span className="hint">Select an existing account from your organization’s Team directory.</span>
+                  <span className="hint">Select an existing account from your organizationâ€™s Team directory.</span>
                 </div>
                 <div className="field">
                   <label className="label">Role</label>
                   <select className="select-clean" value={memberRole} onChange={(e) => setMemberRole(e.target.value)}>
-                    <option value="viewer">Viewer — Read secrets and view activity</option>
-                    <option value="editor">Editor — Manage secrets, run syncs, triage findings</option>
-                    <option value="admin">Admin — Manage syncs, policies, tokens, and members</option>
-                    {isOwner && <option value="owner">Owner — Full control, ownership management, and project deletion</option>}
+                    <option value="viewer">Viewer â€” Read secrets and view activity</option>
+                    <option value="editor">Editor â€” Manage secrets, run syncs, triage findings</option>
+                    <option value="admin">Admin â€” Manage syncs, policies, tokens, and members</option>
+                    {isOwner && <option value="owner">Owner â€” Full control, ownership management, and project deletion</option>}
                   </select>
                 </div>
               </div>

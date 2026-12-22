@@ -2,11 +2,52 @@ package api
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/dev-creations/baoan.io/internal/auth"
 	"github.com/dev-creations/baoan.io/internal/store"
 	"github.com/dev-creations/baoan.io/internal/vault"
 )
+
+func (s *Server) handleGetGlobalSettings(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireUserSession(w, r, "user session required to view global settings"); !ok {
+		return
+	}
+	cfg, err := s.vault.GetGlobalSettings(r.Context())
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, cfg)
+}
+
+func (s *Server) handleUpdateGlobalSettings(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireOrgAdmin(w, r, "organization owner or admin role required to update global settings")
+	if !ok {
+		return
+	}
+	var req struct {
+		DefaultEnvironments []store.DefaultEnvironmentSpec `json:"default_environments"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	cfg, err := s.vault.UpdateGlobalSettings(r.Context(), req.DefaultEnvironments)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	slugs := make([]string, 0, len(cfg.DefaultEnvironments))
+	for _, e := range cfg.DefaultEnvironments {
+		slugs = append(slugs, e.Slug)
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "settings.global.update", "global_settings", "default", nil, map[string]any{
+		"default_environments": slugs,
+		"count":                len(slugs),
+	}, p.IPAddress)
+	writeJSON(w, http.StatusOK, cfg)
+}
 
 func (s *Server) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
@@ -234,6 +275,15 @@ func (s *Server) handleCopySecrets(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]int{"copied": copied, "skipped": skipped})
 }
 
+func normalizeSecretReadReason(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "reveal", "copy", "edit":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return "api"
+	}
+}
+
 func (s *Server) handleListSecrets(w http.ResponseWriter, r *http.Request) {
 	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read", "viewer")
 	if err != nil {
@@ -248,12 +298,45 @@ func (s *Server) handleListSecrets(w http.ResponseWriter, r *http.Request) {
 	if folder == "" {
 		folder = "*"
 	}
-	secrets, err := s.vault.ListSecrets(r.Context(), proj.ID, env.ID, folder)
+	includeValues := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("include_values"))) != "false"
+	secrets, err := s.vault.ListSecretsWithValues(r.Context(), proj.ID, env.ID, folder, includeValues)
 	if err != nil {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	if includeValues && len(secrets) > 0 {
+		s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.read.bulk", "environment", env.ID, &proj.ID, map[string]any{
+			"env":    env.Slug,
+			"folder": folder,
+			"count":  len(secrets),
+		}, p.IPAddress)
+	}
 	writeJSON(w, http.StatusOK, secrets)
+}
+
+func (s *Server) handleGetSecret(w http.ResponseWriter, r *http.Request) {
+	proj, p, code, err := s.resolveProjectAccess(r.Context(), r, "secrets:read", "viewer")
+	if err != nil {
+		writeErr(w, code, err.Error())
+		return
+	}
+	secID := r.PathValue("secretId")
+	if !s.resolveSecretEnvAccess(r.Context(), w, proj.ID, p, secID) {
+		return
+	}
+	sec, envSlug, err := s.vault.GetSecret(r.Context(), proj.ID, secID)
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	reason := normalizeSecretReadReason(r.URL.Query().Get("reason"))
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.read", "secret", sec.ID, &proj.ID, map[string]any{
+		"env":    envSlug,
+		"folder": sec.FolderPath,
+		"key":    sec.Key,
+		"reason": reason,
+	}, p.IPAddress)
+	writeJSON(w, http.StatusOK, sec)
 }
 
 func (s *Server) handleUpsertSecret(w http.ResponseWriter, r *http.Request) {
@@ -302,11 +385,19 @@ func (s *Server) handleDeleteSecret(w http.ResponseWriter, r *http.Request) {
 	if !s.resolveSecretEnvAccess(r.Context(), w, proj.ID, p, secID) {
 		return
 	}
+	key, envSlug, _ := s.vault.GetSecretMeta(r.Context(), proj.ID, secID)
 	if err := s.vault.DeleteSecret(r.Context(), proj.ID, secID); err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
-	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.delete", "secret", secID, &proj.ID, nil, p.IPAddress)
+	meta := map[string]any{}
+	if key != "" {
+		meta["key"] = key
+	}
+	if envSlug != "" {
+		meta["env"] = envSlug
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.delete", "secret", secID, &proj.ID, meta, p.IPAddress)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
@@ -320,11 +411,17 @@ func (s *Server) handleListSecretVersions(w http.ResponseWriter, r *http.Request
 	if !s.resolveSecretEnvAccess(r.Context(), w, proj.ID, p, secID) {
 		return
 	}
+	key, envSlug, _ := s.vault.GetSecretMeta(r.Context(), proj.ID, secID)
 	versions, err := s.vault.ListSecretVersions(r.Context(), proj.ID, secID)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return
 	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.versions.read", "secret", secID, &proj.ID, map[string]any{
+		"env":   envSlug,
+		"key":   key,
+		"count": len(versions),
+	}, p.IPAddress)
 	writeJSON(w, http.StatusOK, versions)
 }
 
@@ -345,12 +442,14 @@ func (s *Server) handleRollbackSecret(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "valid version is required")
 		return
 	}
+	_, envSlug, _ := s.vault.GetSecretMeta(r.Context(), proj.ID, secID)
 	sec, err := s.vault.RollbackSecret(r.Context(), proj.ID, secID, req.Version, p.ActorLabel())
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.rollback", "secret", sec.ID, &proj.ID, map[string]any{
+		"env":            envSlug,
 		"key":            sec.Key,
 		"target_version": req.Version,
 		"new_version":    sec.CurrentVersion,
@@ -420,7 +519,7 @@ func (s *Server) handleExportSecrets(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.export", "environment", env.ID, &proj.ID, map[string]any{"format": format, "count": len(secrets)}, p.IPAddress)
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "secret.export", "environment", env.ID, &proj.ID, map[string]any{"env": env.Slug, "format": format, "count": len(secrets)}, p.IPAddress)
 	w.Header().Set("Content-Type", contentType)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(out))

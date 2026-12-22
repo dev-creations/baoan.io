@@ -147,7 +147,9 @@ func (s *Store) CleanupMaintenance(ctx context.Context, jobRetention time.Durati
 }
 
 // WriteAudit appends an immutable audit log entry.
-func (s *Store) WriteAudit(ctx context.Context, actorType, actorID, actorLabel, action, resourceType, resourceID string, projectID *string, meta map[string]any, ip string) {
+// Client IP addresses are intentionally omitted for privacy; actor identity
+// (user email or obfuscated service token label) is recorded instead.
+func (s *Store) WriteAudit(ctx context.Context, actorType, actorID, actorLabel, action, resourceType, resourceID string, projectID *string, meta map[string]any, _ string) {
 	if meta == nil {
 		meta = map[string]any{}
 	}
@@ -155,7 +157,7 @@ func (s *Store) WriteAudit(ctx context.Context, actorType, actorID, actorLabel, 
 	_, err := s.Pool.Exec(ctx, `
 		INSERT INTO audit_logs(id, actor_type, actor_id, actor_label, action, resource_type, resource_id, project_id, metadata, ip_address)
 		VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
-	`, uuid.NewString(), actorType, actorID, actorLabel, action, resourceType, resourceID, projectID, b, ip)
+	`, uuid.NewString(), actorType, actorID, actorLabel, action, resourceType, resourceID, projectID, b, "")
 	if err != nil {
 		slog.Error("failed to write audit log", "action", action, "err", err)
 	}

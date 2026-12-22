@@ -327,6 +327,13 @@ func (s *Service) CreateSync(ctx context.Context, projectID, envID, folderPath, 
 	if err := validateSyncScope(provider, envID, targetCfg); err != nil {
 		return nil, err
 	}
+	if prov, ok := s.providers[provider]; ok {
+		if tv, ok := prov.(TargetValidator); ok {
+			if err := tv.ValidateTarget(targetCfg); err != nil {
+				return nil, err
+			}
+		}
+	}
 	if folderPath != "*" {
 		folderPath = vault.NormalizeFolder(folderPath)
 	}
@@ -412,6 +419,13 @@ func (s *Service) UpdateSync(ctx context.Context, projectID, syncID, envID, fold
 	}
 	if err := validateSyncScope(provider, envID, targetCfg); err != nil {
 		return nil, err
+	}
+	if prov, ok := s.providers[provider]; ok {
+		if tv, ok := prov.(TargetValidator); ok {
+			if err := tv.ValidateTarget(targetCfg); err != nil {
+				return nil, err
+			}
+		}
 	}
 	if folderPath != "*" {
 		folderPath = vault.NormalizeFolder(folderPath)

@@ -86,6 +86,12 @@ type Provider interface {
 	Push(ctx context.Context, connCfg, targetCfg map[string]any, source map[string]string, diff SecretDiff, deleteRemoved bool) error
 }
 
+// TargetValidator is optionally implemented by providers that validate target_config
+// eagerly when a sync is created or updated.
+type TargetValidator interface {
+	ValidateTarget(targetCfg map[string]any) error
+}
+
 func strVal(m map[string]any, k string) string {
 	if m == nil {
 		return ""

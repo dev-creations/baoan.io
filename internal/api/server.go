@@ -114,6 +114,8 @@ func (s *Server) routes() {
 	authed.HandleFunc("PUT /api/v1/settings/smtp", s.handleUpdateSMTPSettings)
 	authed.HandleFunc("DELETE /api/v1/settings/smtp", s.handleDeleteSMTPSettings)
 	authed.HandleFunc("POST /api/v1/settings/smtp/test", s.handleTestSMTPSettings)
+	authed.HandleFunc("GET /api/v1/settings/global", s.handleGetGlobalSettings)
+	authed.HandleFunc("PUT /api/v1/settings/global", s.handleUpdateGlobalSettings)
 	authed.HandleFunc("GET /api/v1/overview", s.handleOverview)
 	authed.HandleFunc("GET /api/v1/audit", s.handleListAuditLogs)
 
@@ -139,9 +141,10 @@ func (s *Server) routes() {
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/members", s.handleUpsertProjectMember)
 	authed.HandleFunc("DELETE /api/v1/projects/{projectId}/members/{userId}", s.handleRemoveProjectMember)
 
-	// Secrets (CRUD, Versions, Rollback, Bulk Import/Export, Cross-Env Copy)
+	// Secrets (CRUD, On-Demand Reveal, Versions, Rollback, Bulk Import/Export, Cross-Env Copy)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/secrets", s.handleListSecrets)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/secrets", s.handleUpsertSecret)
+	authed.HandleFunc("GET /api/v1/projects/{projectId}/secrets/{secretId}", s.handleGetSecret)
 	authed.HandleFunc("DELETE /api/v1/projects/{projectId}/secrets/{secretId}", s.handleDeleteSecret)
 	authed.HandleFunc("GET /api/v1/projects/{projectId}/secrets/{secretId}/versions", s.handleListSecretVersions)
 	authed.HandleFunc("POST /api/v1/projects/{projectId}/secrets/{secretId}/rollback", s.handleRollbackSecret)
@@ -449,15 +452,38 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, stats)
 }
 
+func escapeILIKE(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `%`, `\%`)
+	s = strings.ReplaceAll(s, `_`, `\_`)
+	return s
+}
+
 func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 	p := auth.FromContext(r.Context())
+	qParams := r.URL.Query()
+	paginated := strings.EqualFold(qParams.Get("paginated"), "true") || qParams.Get("paginated") == "1" || qParams.Get("page") != ""
+
 	limit := 100
-	if l := r.URL.Query().Get("limit"); l != "" {
-		if v, err := strconv.Atoi(l); err == nil && v > 0 && v <= 500 {
+	maxLimit := 500
+	if paginated {
+		limit = 25
+		maxLimit = 200
+	}
+	if l := strings.TrimSpace(qParams.Get("limit")); l != "" {
+		if v, err := strconv.Atoi(l); err == nil && v > 0 && v <= maxLimit {
 			limit = v
 		}
 	}
-	projectParam := strings.TrimSpace(r.URL.Query().Get("project_id"))
+	page := 1
+	if pg := strings.TrimSpace(qParams.Get("page")); pg != "" {
+		if v, err := strconv.Atoi(pg); err == nil && v > 0 {
+			page = v
+		}
+	}
+	offset := (page - 1) * limit
+
+	projectParam := strings.TrimSpace(qParams.Get("project_id"))
 	var resolvedProjectID string
 
 	if projectParam != "" {
@@ -487,18 +513,54 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	conds := []string{}
+	args := []any{}
+	addArg := func(v any) string {
+		args = append(args, v)
+		return fmt.Sprintf("$%d", len(args))
+	}
+
+	if resolvedProjectID != "" {
+		conds = append(conds, "project_id = "+addArg(resolvedProjectID))
+	}
+	if search := strings.TrimSpace(qParams.Get("q")); search != "" {
+		ph := addArg("%" + escapeILIKE(search) + "%")
+		conds = append(conds, fmt.Sprintf("(actor_label ILIKE %s ESCAPE '\\' OR action ILIKE %s ESCAPE '\\' OR resource_type ILIKE %s ESCAPE '\\' OR metadata::text ILIKE %s ESCAPE '\\')", ph, ph, ph, ph))
+	}
+	if action := strings.TrimSpace(qParams.Get("action")); action != "" {
+		if strings.HasSuffix(action, ".") {
+			ph := addArg(escapeILIKE(action) + "%")
+			conds = append(conds, fmt.Sprintf("action LIKE %s ESCAPE '\\'", ph))
+		} else {
+			conds = append(conds, "action = "+addArg(action))
+		}
+	}
+	if actorType := strings.TrimSpace(qParams.Get("actor_type")); actorType == "user" || actorType == "service_token" {
+		conds = append(conds, "actor_type = "+addArg(actorType))
+	}
+	if envSlug := strings.TrimSpace(qParams.Get("env")); envSlug != "" {
+		ph := addArg(envSlug)
+		conds = append(conds, fmt.Sprintf("(metadata->>'env' = %s OR metadata->>'source_env' = %s OR metadata->>'target_env' = %s)", ph, ph, ph))
+	}
+
+	whereClause := ""
+	if len(conds) > 0 {
+		whereClause = " WHERE " + strings.Join(conds, " AND ")
+	}
+
+	var total int
+	if err := s.store.Pool.QueryRow(r.Context(), "SELECT COUNT(*) FROM audit_logs"+whereClause, args...).Scan(&total); err != nil {
+		writeErr(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	limitPH := addArg(limit)
+	offsetPH := addArg(offset)
 	query := `
 		SELECT id, actor_type, actor_id, actor_label, action, resource_type, resource_id, project_id, metadata, ip_address, created_at
-		FROM audit_logs
-	`
-	args := []any{}
-	if resolvedProjectID != "" {
-		query += ` WHERE project_id = $1 ORDER BY created_at DESC LIMIT $2`
-		args = append(args, resolvedProjectID, limit)
-	} else {
-		query += ` ORDER BY created_at DESC LIMIT $1`
-		args = append(args, limit)
-	}
+		FROM audit_logs` + whereClause + `
+		ORDER BY created_at DESC, id DESC
+		LIMIT ` + limitPH + ` OFFSET ` + offsetPH
 
 	rows, err := s.store.Pool.Query(r.Context(), query, args...)
 	if err != nil {
@@ -517,6 +579,22 @@ func (s *Server) handleListAuditLogs(w http.ResponseWriter, r *http.Request) {
 		}
 		_ = json.Unmarshal(metaB, &a.Metadata)
 		out = append(out, a)
+	}
+
+	w.Header().Set("X-Total-Count", strconv.Itoa(total))
+	if paginated {
+		totalPages := (total + limit - 1) / limit
+		if totalPages < 1 {
+			totalPages = 1
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"items":       out,
+			"total":       total,
+			"page":        page,
+			"limit":       limit,
+			"total_pages": totalPages,
+		})
+		return
 	}
 	writeJSON(w, http.StatusOK, out)
 }
