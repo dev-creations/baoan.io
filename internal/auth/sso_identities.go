@@ -12,10 +12,21 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// CompleteSSOLogin authenticates an existing linked user or provisions/links via verified email.
+// CompleteSSOLogin authenticates an existing linked user or provisions/links via verified email,
+// enforcing organization SSO policies (allowed domains, JIT auto-provisioning, and role mappings).
 func (s *Service) CompleteSSOLogin(ctx context.Context, ident *ExternalIdentity) (*store.User, error) {
 	if ident == nil || !IsValidSSOProvider(ident.Provider) || strings.TrimSpace(ident.Subject) == "" {
 		return nil, errors.New("invalid external identity")
+	}
+
+	policy := s.EffectiveSSOPolicy(ctx)
+	mappedRole := ResolveMappedSSORole(policy.RoleMappings, ident.Roles, ident.Groups)
+
+	// Enforce allowed email domains when configured.
+	if len(policy.AllowedDomains) > 0 {
+		if ident.Email == "" || !EmailMatchesAllowedDomains(ident.Email, policy.AllowedDomains) {
+			return nil, errors.New("your email domain is not allowed to sign in to this organization")
+		}
 	}
 
 	// 1. Primary lookup strictly by immutable (provider, provider_subject)
@@ -33,6 +44,7 @@ func (s *Service) CompleteSSOLogin(ctx context.Context, ident *ExternalIdentity)
 			SET provider_email = $3, provider_username = $4, updated_at = NOW()
 			WHERE provider = $1 AND provider_subject = $2
 		`, ident.Provider, ident.Subject, ident.Email, ident.Username)
+		s.syncMappedSSORole(ctx, &u, mappedRole)
 		return &u, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -87,6 +99,7 @@ func (s *Service) CompleteSSOLogin(ctx context.Context, ident *ExternalIdentity)
 		if err := tx.Commit(ctx); err != nil {
 			return nil, err
 		}
+		s.syncMappedSSORole(ctx, &u, mappedRole)
 		return &u, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
@@ -111,6 +124,11 @@ func (s *Service) CompleteSSOLogin(ctx context.Context, ident *ExternalIdentity)
 		`, ident.Email).Scan(&invID, &invRole); invErr == nil {
 			role = invRole
 			consumedInviteID = invID
+		} else if !policy.AutoProvision {
+			return nil, errors.New("automatic account creation via SSO is disabled — ask an administrator for an invitation")
+		}
+		if mappedRole != "" && orgRoleRank(mappedRole) > orgRoleRank(role) {
+			role = mappedRole
 		}
 	}
 	name := deriveDisplayName(ident.Name, "", ident.Email)
@@ -149,10 +167,43 @@ func (s *Service) CompleteSSOLogin(ctx context.Context, ident *ExternalIdentity)
 	return &u, nil
 }
 
+// syncMappedSSORole updates an existing user's org role when an explicit SSO claim mapping matches,
+// while strictly preserving the last organization owner invariant.
+func (s *Service) syncMappedSSORole(ctx context.Context, u *store.User, mappedRole string) {
+	if u == nil || mappedRole == "" || mappedRole == u.Role {
+		return
+	}
+	tx, err := s.store.Pool.Begin(ctx)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback(ctx)
+
+	if u.Role == "owner" && mappedRole != "owner" {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, initialAdminLockKey); err != nil {
+			return
+		}
+		var ownerCount int
+		if err := tx.QueryRow(ctx, `SELECT COUNT(*) FROM users WHERE role = 'owner'`).Scan(&ownerCount); err != nil || ownerCount <= 1 {
+			return
+		}
+	}
+	if _, err := tx.Exec(ctx, `UPDATE users SET role = $2, updated_at = NOW() WHERE id = $1`, u.ID, mappedRole); err != nil {
+		return
+	}
+	if err := tx.Commit(ctx); err == nil {
+		u.Role = mappedRole
+	}
+}
+
 // LinkSSOIdentity connects an external SSO identity to an already-authenticated Baoan user.
 func (s *Service) LinkSSOIdentity(ctx context.Context, userID string, ident *ExternalIdentity) error {
 	if ident == nil || !IsValidSSOProvider(ident.Provider) || strings.TrimSpace(ident.Subject) == "" {
 		return &StatusError{Code: http.StatusBadRequest, Message: "invalid external identity"}
+	}
+	policy := s.EffectiveSSOPolicy(ctx)
+	if len(policy.AllowedDomains) > 0 && (ident.Email == "" || !EmailMatchesAllowedDomains(ident.Email, policy.AllowedDomains)) {
+		return &StatusError{Code: http.StatusForbidden, Message: "this external account's email domain is not allowed by organization SSO policy"}
 	}
 
 	tx, err := s.store.Pool.Begin(ctx)

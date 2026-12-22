@@ -453,6 +453,12 @@ func (s *Service) UpsertSSOProviderConfig(ctx context.Context, provider string, 
 		secretNonce = existingNonce
 	}
 
+	if !in.Enabled {
+		if err := s.ensureNotDisablingLastEnforcedSSO(ctx, provider); err != nil {
+			return nil, err
+		}
+	}
+
 	if in.Enabled {
 		if clientID == "" {
 			return nil, &StatusError{Code: http.StatusBadRequest, Message: "client_id is required to enable this SSO provider"}
@@ -507,8 +513,26 @@ func (s *Service) DeleteSSOProviderConfig(ctx context.Context, provider string) 
 	if s.envSSOProvider(provider) != nil {
 		return &StatusError{Code: http.StatusConflict, Message: "this provider is configured via environment variables and cannot be deleted here"}
 	}
+	if err := s.ensureNotDisablingLastEnforcedSSO(ctx, provider); err != nil {
+		return err
+	}
 	_, err := s.store.Pool.Exec(ctx, `DELETE FROM sso_providers WHERE provider = $1`, provider)
 	return err
+}
+
+func (s *Service) ensureNotDisablingLastEnforcedSSO(ctx context.Context, targetProvider string) error {
+	pol := s.EffectiveSSOPolicy(ctx)
+	if !pol.EnforceSSO {
+		return nil
+	}
+	enabled, err := s.ListEnabledSSOProviders(ctx)
+	if err != nil {
+		return err
+	}
+	if len(enabled) == 1 && enabled[0].ID == targetProvider {
+		return &StatusError{Code: http.StatusConflict, Message: "cannot disable or remove the only active SSO provider while Enforce SSO is enabled"}
+	}
+	return nil
 }
 
 func validateProviderBaseURL(raw string) error {

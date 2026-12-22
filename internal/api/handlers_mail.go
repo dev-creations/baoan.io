@@ -103,6 +103,11 @@ func (s *Server) handleTestSMTPSettings(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
+	policy := s.effectiveSSOPolicy(r.Context())
+	if policy.EnforceSSO && !policy.EnforceSSOAllowOwner {
+		writeErr(w, http.StatusForbidden, "password reset is disabled while SSO is enforced")
+		return
+	}
 	var req struct {
 		Email string `json:"email"`
 	}
@@ -126,7 +131,7 @@ func (s *Server) handleForgotPassword(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if u != nil && plainToken != "" {
+	if u != nil && plainToken != "" && (!policy.EnforceSSO || auth.IsOrgOwner(u.Role)) {
 		resetURL := fmt.Sprintf("%s/reset-password/%s", s.publicBaseURL(r), url.PathEscape(plainToken))
 		ip := s.auth.ClientIP(r)
 		s.store.WriteAudit(r.Context(), "user", u.ID, u.Email, "auth.password_reset.request", "user", u.ID, nil, nil, ip)
@@ -163,6 +168,11 @@ func (s *Server) handleGetPasswordResetPublic(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Server) handleCompletePasswordReset(w http.ResponseWriter, r *http.Request) {
+	policy := s.effectiveSSOPolicy(r.Context())
+	if policy.EnforceSSO && !policy.EnforceSSOAllowOwner {
+		writeErr(w, http.StatusForbidden, "password reset is disabled while SSO is enforced")
+		return
+	}
 	token := strings.TrimSpace(r.PathValue("token"))
 	var req struct {
 		Password string `json:"password"`
@@ -170,6 +180,18 @@ func (s *Server) handleCompletePasswordReset(w http.ResponseWriter, r *http.Requ
 	if err := decodeJSON(w, r, &req); err != nil {
 		writeErr(w, http.StatusBadRequest, "invalid request body")
 		return
+	}
+	if policy.EnforceSSO {
+		email, _, err := s.auth.GetPasswordResetByToken(r.Context(), token)
+		if err != nil {
+			writeErr(w, auth.HTTPStatusForError(err, http.StatusBadRequest), err.Error())
+			return
+		}
+		var role string
+		if qErr := s.store.Pool.QueryRow(r.Context(), `SELECT role FROM users WHERE email = $1 LIMIT 1`, email).Scan(&role); qErr != nil || !auth.IsOrgOwner(role) {
+			writeErr(w, http.StatusForbidden, "password reset is restricted to organization owners while SSO is enforced")
+			return
+		}
 	}
 	u, err := s.auth.CompletePasswordReset(r.Context(), token, req.Password)
 	if err != nil {

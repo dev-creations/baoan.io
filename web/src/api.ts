@@ -144,6 +144,27 @@ export interface DefaultEnvironmentSpec {
   name: string
 }
 
+export interface SSORoleMapping {
+  claim_value: string
+  role: 'owner' | 'admin' | 'member'
+}
+
+export interface SSOPolicyLocks {
+  disable_local_registration_env: boolean
+  enforce_sso_env: boolean
+}
+
+export interface SSOPolicy {
+  disable_local_registration: boolean
+  enforce_sso: boolean
+  enforce_sso_allow_owner: boolean
+  sso_auto_provision: boolean
+  sso_allowed_domains: string[]
+  sso_role_mappings: SSORoleMapping[]
+  locks: SSOPolicyLocks
+  updated_at?: string
+}
+
 export interface GlobalSettings {
   default_environments: DefaultEnvironmentSpec[]
   updated_at?: string
@@ -425,6 +446,8 @@ export const api = {
       sso_providers?: PublicSSOProvider[]
       smtp_enabled?: boolean
       local_registration_disabled?: boolean
+      sso_enforced?: boolean
+      sso_enforced_allow_owner?: boolean
     }>('/api/v1/auth/status'),
   setup: (body: { email: string; name: string; password: string }) =>
     req<{ user: { email: string; name: string } }>('/api/v1/auth/setup', { method: 'POST', body: JSON.stringify(body) }),
@@ -532,6 +555,15 @@ export const api = {
   getGlobalSettings: () => req<GlobalSettings>('/api/v1/settings/global'),
   updateGlobalSettings: (body: { default_environments: DefaultEnvironmentSpec[] }) =>
     req<GlobalSettings>('/api/v1/settings/global', { method: 'PUT', body: JSON.stringify(body) }),
+  getSSOPolicy: () => req<SSOPolicy>('/api/v1/settings/sso-policy'),
+  updateSSOPolicy: (body: {
+    disable_local_registration: boolean
+    enforce_sso: boolean
+    enforce_sso_allow_owner: boolean
+    sso_auto_provision: boolean
+    sso_allowed_domains: string[]
+    sso_role_mappings: SSORoleMapping[]
+  }) => req<SSOPolicy>('/api/v1/settings/sso-policy', { method: 'PUT', body: JSON.stringify(body) }),
   overview: () => req<OverviewStats>('/api/v1/overview'),
 
   listUsers: () => req<UserAccount[]>('/api/v1/users'),

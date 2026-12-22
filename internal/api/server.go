@@ -125,6 +125,8 @@ func (s *Server) routes() {
 	authed.HandleFunc("POST /api/v1/settings/smtp/test", s.handleTestSMTPSettings)
 	authed.HandleFunc("GET /api/v1/settings/global", s.handleGetGlobalSettings)
 	authed.HandleFunc("PUT /api/v1/settings/global", s.handleUpdateGlobalSettings)
+	authed.HandleFunc("GET /api/v1/settings/sso-policy", s.handleGetSSOPolicy)
+	authed.HandleFunc("PUT /api/v1/settings/sso-policy", s.handleUpdateSSOPolicy)
 	authed.HandleFunc("GET /api/v1/overview", s.handleOverview)
 	authed.HandleFunc("GET /api/v1/audit", s.handleListAuditLogs)
 
@@ -316,6 +318,26 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) effectiveSSOPolicy(ctx context.Context) store.SSOPolicy {
+	if s.auth != nil {
+		return s.auth.EffectiveSSOPolicy(ctx)
+	}
+	envDisableLocal := s.cfg != nil && s.cfg.DisableLocalRegistration
+	envEnforceSSO := s.cfg != nil && s.cfg.EnforceSSO
+	return store.SSOPolicy{
+		DisableLocalRegistration: envDisableLocal,
+		EnforceSSO:               envEnforceSSO,
+		EnforceSSOAllowOwner:     true,
+		AutoProvision:            true,
+		AllowedDomains:           []string{},
+		RoleMappings:             []store.SSORoleMapping{},
+		Locks: store.SSOPolicyLocks{
+			DisableLocalRegistrationEnv: envDisableLocal,
+			EnforceSSOEnv:               envEnforceSSO,
+		},
+	}
+}
+
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	needsSetup, err := s.auth.NeedsSetup(r.Context())
 	if err != nil {
@@ -328,18 +350,22 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	policy := s.effectiveSSOPolicy(r.Context())
 	writeJSON(w, http.StatusOK, map[string]any{
 		"needs_setup":                 needsSetup,
 		"authenticated":               authErr == nil,
 		"oidc_enabled":                len(providers) > 0,
 		"sso_providers":               providers,
 		"smtp_enabled":                s.mailer != nil && s.mailer.IsEnabled(r.Context()),
-		"local_registration_disabled": s.cfg != nil && s.cfg.DisableLocalRegistration,
+		"local_registration_disabled": policy.DisableLocalRegistration || policy.EnforceSSO,
+		"sso_enforced":                policy.EnforceSSO,
+		"sso_enforced_allow_owner":    policy.EnforceSSOAllowOwner,
 	})
 }
 
 func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
-	if s.cfg != nil && s.cfg.DisableLocalRegistration {
+	policy := s.effectiveSSOPolicy(r.Context())
+	if policy.DisableLocalRegistration || policy.EnforceSSO {
 		writeErr(w, http.StatusForbidden, "local registration without SSO is disabled — sign in with a configured SSO provider")
 		return
 	}
@@ -372,6 +398,11 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	policy := s.effectiveSSOPolicy(r.Context())
+	if policy.EnforceSSO && !policy.EnforceSSOAllowOwner {
+		writeErr(w, http.StatusForbidden, "password sign-in is disabled by organization SSO policy — sign in with a configured SSO provider")
+		return
+	}
 	var req struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
@@ -383,6 +414,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	u, err := s.auth.AuthenticatePassword(r.Context(), req.Email, req.Password)
 	if err != nil {
 		writeErr(w, http.StatusUnauthorized, err.Error())
+		return
+	}
+	if policy.EnforceSSO && !auth.IsOrgOwner(u.Role) {
+		writeErr(w, http.StatusForbidden, "password sign-in is disabled by organization SSO policy — sign in with SSO")
 		return
 	}
 	if u.TOTPEnabled {

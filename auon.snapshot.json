@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "hash": "f48f6b042ab94fc967f5dadd3a4ec312f8af9bb2abd97d348377cef721af13d4",
+  "hash": "31f99f290642630ff5895e5ecf6b18ce371664674682b99e921b1a8081878dc8",
   "types": {
     "ActionMenuGroup": {
       "kind": {
@@ -1328,6 +1328,70 @@
         ]
       }
     },
+    "SSOPolicy": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "disable_local_registration",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "enforce_sso",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "enforce_sso_allow_owner",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "sso_auto_provision",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "sso_allowed_domains",
+            "ty": "string[]",
+            "optional": false
+          },
+          {
+            "name": "sso_role_mappings",
+            "ty": "SSORoleMapping[]",
+            "optional": false
+          },
+          {
+            "name": "locks",
+            "ty": "SSOPolicyLocks",
+            "optional": false
+          },
+          {
+            "name": "updated_at",
+            "ty": "string",
+            "optional": true
+          }
+        ]
+      }
+    },
+    "SSOPolicyLocks": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "disable_local_registration_env",
+            "ty": "boolean",
+            "optional": false
+          },
+          {
+            "name": "enforce_sso_env",
+            "ty": "boolean",
+            "optional": false
+          }
+        ]
+      }
+    },
     "SSOProviderConfig": {
       "kind": {
         "tag": "interface",
@@ -1376,6 +1440,23 @@
             "name": "updated_at",
             "ty": "string",
             "optional": true
+          }
+        ]
+      }
+    },
+    "SSORoleMapping": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "claim_value",
+            "ty": "string",
+            "optional": false
+          },
+          {
+            "name": "role",
+            "ty": "'owner' | 'admin' | 'member'",
+            "optional": false
           }
         ]
       }
@@ -2593,6 +2674,14 @@
         "unauthenticated_blocked": 401
       }
     },
+    "GET /api/v1/settings/sso-policy": {
+      "method": "GET",
+      "path": "/api/v1/settings/sso-policy",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
     "GET /api/v1/sso/providers": {
       "method": "GET",
       "path": "/api/v1/sso/providers",
@@ -2833,6 +2922,14 @@
         "unauthenticated_blocked": 401
       }
     },
+    "PUT /api/v1/settings/sso-policy": {
+      "method": "PUT",
+      "path": "/api/v1/settings/sso-policy",
+      "within_ms": 2000,
+      "cases": {
+        "unauthenticated_blocked": 401
+      }
+    },
     "PUT /api/v1/sso/providers/[provider]": {
       "method": "PUT",
       "path": "/api/v1/sso/providers/[provider]",
@@ -2880,8 +2977,8 @@
       "target_kind": "page",
       "target": "/",
       "env_overrides": {},
-      "step_count": 22,
-      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/team\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-tab-users\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"team-tab-sso\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Google\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Microsoft Entra ID\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"team-tab-email\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"SMTP\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-global-settings\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"global-settings-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Default project environments\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-profile\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"profile-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Two-factor authentication\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"mcp-section-title\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"mcp-new-token-btn\"},{\"kind\":\"fill\",\"target\":\"mcp-token-name-input\",\"value\":\"Auon MCP {{run_id}}\"},{\"kind\":\"click\",\"target\":\"mcp-scope-secrets:write\"},{\"kind\":\"fill\",\"target\":\"mcp-allowed-hosts-input\",\"value\":\"api.github.com\"},{\"kind\":\"click\",\"target\":\"mcp-token-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/auth/mcp-tokens\",\"status\":201,\"save_var\":\"mcpTokenId\",\"save_path\":\"token_meta.id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"mcp-token-created-banner\",\"expected\":true}}]"
+      "step_count": 23,
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/team\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-tab-users\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"team-tab-sso\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Google\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Microsoft Entra ID\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"team-tab-email\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"SMTP\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-global-settings\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"global-settings-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Default project environments\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"sso-policy-card\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"nav-profile\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"profile-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Two-factor authentication\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"mcp-section-title\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"mcp-new-token-btn\"},{\"kind\":\"fill\",\"target\":\"mcp-token-name-input\",\"value\":\"Auon MCP {{run_id}}\"},{\"kind\":\"click\",\"target\":\"mcp-scope-secrets:write\"},{\"kind\":\"fill\",\"target\":\"mcp-allowed-hosts-input\",\"value\":\"api.github.com\"},{\"kind\":\"click\",\"target\":\"mcp-token-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/auth/mcp-tokens\",\"status\":201,\"save_var\":\"mcpTokenId\",\"save_path\":\"token_meta.id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"mcp-token-created-banner\",\"expected\":true}}]"
     },
     "story_admin_opens_the_syncs_workflow_launches_the_destination_wizard_and_inspects_saved_connections": {
       "title": "Admin opens the Syncs workflow, launches the destination wizard, and inspects saved connections",

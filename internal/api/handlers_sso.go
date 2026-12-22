@@ -309,3 +309,36 @@ func (s *Server) handleDeleteSSOProvider(w http.ResponseWriter, r *http.Request)
 	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "sso.provider.delete", "sso_provider", provider, nil, nil, p.IPAddress)
 	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
+
+func (s *Server) handleGetSSOPolicy(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.requireOrgAdmin(w, r, "organization owner or admin role required to view SSO policy"); !ok {
+		return
+	}
+	writeJSON(w, http.StatusOK, s.effectiveSSOPolicy(r.Context()))
+}
+
+func (s *Server) handleUpdateSSOPolicy(w http.ResponseWriter, r *http.Request) {
+	p, ok := s.requireOrgAdmin(w, r, "organization owner or admin role required to update SSO policy")
+	if !ok {
+		return
+	}
+	var req auth.UpdateSSOPolicyInput
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid request body")
+		return
+	}
+	pol, err := s.auth.UpdateSSOPolicy(r.Context(), p.Role, req)
+	if err != nil {
+		writeErr(w, auth.HTTPStatusForError(err, http.StatusBadRequest), err.Error())
+		return
+	}
+	s.store.WriteAudit(r.Context(), p.Type, p.ActorID(), p.ActorLabel(), "settings.sso_policy.update", "global_settings", "default", nil, map[string]any{
+		"disable_local_registration": pol.DisableLocalRegistration,
+		"enforce_sso":                pol.EnforceSSO,
+		"enforce_sso_allow_owner":    pol.EnforceSSOAllowOwner,
+		"sso_auto_provision":         pol.AutoProvision,
+		"allowed_domains_count":      len(pol.AllowedDomains),
+		"role_mappings_count":        len(pol.RoleMappings),
+	}, p.IPAddress)
+	writeJSON(w, http.StatusOK, pol)
+}
