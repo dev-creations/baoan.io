@@ -1,14 +1,16 @@
 # Baoan
 
-Self-hosted open-source secret management, secret syncing, AI agent credential proxying, and repository secret scanning — packaged as a single Go binary with PostgreSQL.
+Self-hosted open-source secret management, unlimited secret syncing, AI agent credential proxying, zero-secret-read MCP access, and repository secret scanning — packaged as a single Go binary with PostgreSQL.
+
+**[Website](https://baoan.io)** · **[Documentation](https://baoan.io/docs)** · **[Docker Hub](https://hub.docker.com/r/devcreations/baoan)** · **[Releases](https://github.com/dev-creations/baoan.io/releases)**
 
 ## Features
 
-- **Secret Management:** Projects, environments (create/rename/delete), folders, AES-256-GCM envelope encryption (with atomic master-key rotation), version history with rollback, secret generator, cross-environment compare & copy, and `.env` / JSON / YAML import and export.
-- **Secret Syncs:** Automatic and on-demand delivery with diff previews, inline editing, and run history to **Coolify**, GitHub Actions, Cloudflare Workers, Vercel, Kubernetes, HTTP webhooks (HMAC-SHA256), and local/volume files.
-- **Agent Vault:** HTTP/HTTPS and MCP credential proxy (`:8443`) that injects secrets onto pinned hosts and paths on the wire, filters MCP `tools/call` invocations, blocks SSRF targets, and redacts reflected secrets from responses.
-- **Secret Scanning:** Built-in and custom regex/entropy rules across signed GitHub/GitLab webhooks, public & private repository clones (encrypted access tokens), inline snippets, CI/local CLI scans, and automatic admin/owner email alerts on newly detected leaks.
-- **Access Control, Email & Audit:** Local accounts with TOTP 2FA & recovery codes, active session management, self-service password reset and invite emails over SMTP, user profiles, organization & project RBAC (`owner`, `admin`, `editor`, `viewer`), built-in Google / GitHub / GitLab / Custom OIDC SSO with account linking, scoped service tokens, and append-only audit logs.
+- **Secret Management:** Projects (with quick switcher & favorites), customizable default and per-project environments, folders, build/runtime secret scopes, AES-256-GCM envelope encryption (with atomic master-key rotation), version history with rollback, secret generator, cross-environment compare & copy, and `.env` / JSON / YAML import and export.
+- **Secret Syncs:** Automatic and on-demand delivery with diff previews, build/runtime scope filtering, inline editing, and run history to **Coolify** (including organization-wide team tokens & per-environment targets), **GitLab CI/CD**, GitHub Actions, Cloudflare Workers, Vercel, Kubernetes, HTTP webhooks (HMAC-SHA256), and local/volume files.
+- **Agent Vault & Zero-Secret-Read MCP Server:** HTTP/HTTPS and MCP credential proxy (`:8443`) that injects secrets onto pinned hosts and paths on the wire, filters MCP `tools/call` invocations, blocks SSRF targets, and redacts reflected secrets from responses — plus a built-in Streamable HTTP **MCP endpoint (`/mcp`)** with database-enforced zero-secret-read isolation and sliding-window sessions.
+- **Secret Scanning:** Built-in and custom regex/entropy rules across signed GitHub/GitLab webhooks, public & private repository clones (encrypted access tokens with isolated sidecar or Kubernetes Job sandboxes), inline snippets, CI/local CLI scans, and automatic admin/owner email alerts on newly detected leaks.
+- **Access Control, Enterprise SSO, RLS & Audit:** Local accounts with TOTP 2FA & recovery codes, active session management, self-service password reset and invite emails over SMTP, organization & project RBAC (`owner`, `admin`, `editor`, `viewer`) enforced down to **PostgreSQL Row-Level Security (RLS)**, built-in **Google / Microsoft Entra ID (Azure AD) / GitHub / GitLab / Custom OIDC SSO** with enterprise SSO policies (SSO enforcement, domain allowlists, JIT provisioning, claim role mapping), scoped service & MCP tokens, and append-only audit logs including secret-read auditing.
 
 ## Quick Start
 
@@ -16,14 +18,26 @@ Self-hosted open-source secret management, secret syncing, AI agent credential p
 docker compose up -d
 ```
 
-Open `http://localhost:8080` to create the initial owner account.
+Open `http://localhost:8080` to create the initial owner account. For production deployments (Coolify, Kubernetes, TLS, backups), see the [Quickstart Guide](https://baoan.io/docs/getting-started/quickstart).
 
 ## Documentation
+
+Full online documentation is available at **[baoan.io/docs](https://baoan.io/docs)**:
+
+- [Quickstart & Architecture](https://baoan.io/docs/getting-started/quickstart)
+- [Secrets & Environments](https://baoan.io/docs/secrets/secrets-and-environments)
+- [Secret Syncs Overview](https://baoan.io/docs/syncs/overview)
+- [Agent Vault Proxy](https://baoan.io/docs/agent-security/agent-vault) & [Zero-Secret-Read MCP Server](https://baoan.io/docs/agent-security/mcp-server)
+- [Secret Scanning](https://baoan.io/docs/scanning/secret-scanning)
+- [Self-Hosting](https://baoan.io/docs/operations/self-hosting) & [Security Architecture](https://baoan.io/docs/operations/security)
+
+In-repository guides and deployment recipes:
 
 - [Self-Hosting Guide (Docker, Backups, SSO, SMTP, Key Rotation)](docs/self-hosting.md)
 - [Coolify Deployment Recipe (Rolling Updates & Isolated Scanner)](docs/recipes/coolify.md)
 - [Kubernetes Deployment Recipe (Kustomize, NetworkPolicies & gVisor/Kata)](docs/recipes/kubernetes.md)
 - [Syncing Secrets to Coolify](docs/coolify-sync.md)
+- [Syncing Secrets to GitLab CI/CD](docs/gitlab-sync.md)
 - [Agent Vault Proxy & MCP Filtering](docs/agent-vault.md)
 - [Sandboxes (VPS / Docker / gVisor & Kubernetes)](docs/sandboxes.md)
 - [Secret Scanning & CI Integration](docs/secret-scanning.md)
@@ -56,6 +70,10 @@ baoan scan . --git --fail-on-findings --report --project api
 baoan agent exec --session bn_ag_... -- <command>
 baoan agent exec --session bn_ag_... --sandbox docker --image node:26-alpine -- node agent.mjs
 ```
+
+## Security
+
+Please report security vulnerabilities privately via [GitHub Private Vulnerability Reporting](https://github.com/dev-creations/baoan.io/security/advisories/new) — see [SECURITY.md](SECURITY.md).
 
 ## License
 
