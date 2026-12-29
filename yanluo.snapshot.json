@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "hash": "8423097c094019c7a4fd46880abd5841fdceabc98ad3089955f254122eb503b9",
+  "hash": "bd3adf8d4f92211d689efc8b2178f00e80fb43583431e3e344dc5002ece2b64d",
   "types": {
     "ActionMenuGroup": {
       "kind": {
@@ -411,6 +411,28 @@
             "name": "total_pages",
             "ty": "number",
             "optional": false
+          }
+        ]
+      }
+    },
+    "BaoanLogoProps": {
+      "kind": {
+        "tag": "interface",
+        "fields": [
+          {
+            "name": "size",
+            "ty": "number",
+            "optional": true
+          },
+          {
+            "name": "monochrome",
+            "ty": "boolean",
+            "optional": true
+          },
+          {
+            "name": "className",
+            "ty": "string",
+            "optional": true
           }
         ]
       }
@@ -2285,6 +2307,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/auth/mcp-tokens/[tokenId]": {
@@ -2293,6 +2323,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/auth/sessions/[sessionId]": {
@@ -2301,6 +2339,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/invites/[inviteId]": {
@@ -2309,6 +2355,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/projects/[projectId]/agent/bundles/[bundleId]": {
@@ -2317,6 +2371,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/projects/[projectId]/agent/sessions/[sessionId]": {
@@ -2325,6 +2387,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/projects/[projectId]/members/[userId]": {
@@ -2333,6 +2403,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/projects/[projectId]/radar/rules/[ruleId]": {
@@ -2341,6 +2419,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/projects/[projectId]/radar/sources/[sourceId]": {
@@ -2349,6 +2435,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/projects/[projectId]/secrets/[secretId]": {
@@ -2357,6 +2451,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/projects/[projectId]/sync/connections/[connId]": {
@@ -2365,6 +2467,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/projects/[projectId]/syncs/[syncId]": {
@@ -2373,6 +2483,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/projects/[projectId]/tokens/[tokenId]": {
@@ -2381,6 +2499,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/sync/connections/[connId]": {
@@ -2389,6 +2515,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "DELETE /api/v1/users/[userId]": {
@@ -2397,6 +2531,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/agent/ca.crt": {
@@ -2405,6 +2547,14 @@
       "within_ms": 2000,
       "cases": {
         "certificate": 200
+      },
+      "case_assertions": {
+        "certificate": {
+          "expected_status": 200,
+          "expected_body_contains": [
+            "BEGIN CERTIFICATE"
+          ]
+        }
       }
     },
     "GET /api/v1/audit": {
@@ -2413,6 +2563,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/auth/invite/[token]": {
@@ -2421,6 +2579,14 @@
       "within_ms": 2000,
       "cases": {
         "unknown_token_not_found": 404
+      },
+      "case_assertions": {
+        "unknown_token_not_found": {
+          "expected_status": 404,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/auth/mcp-tokens": {
@@ -2429,6 +2595,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/auth/me": {
@@ -2437,6 +2611,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/auth/oidc/callback": {
@@ -2445,6 +2627,14 @@
       "within_ms": 2000,
       "cases": {
         "missing_state": 400
+      },
+      "case_assertions": {
+        "missing_state": {
+          "expected_status": 400,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/auth/profile": {
@@ -2453,6 +2643,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/auth/reset-password/[token]": {
@@ -2461,6 +2659,14 @@
       "within_ms": 2000,
       "cases": {
         "unknown_token": 404
+      },
+      "case_assertions": {
+        "unknown_token": {
+          "expected_status": 404,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/auth/sessions": {
@@ -2469,6 +2675,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/auth/sso/[provider]/callback": {
@@ -2477,6 +2691,14 @@
       "within_ms": 2000,
       "cases": {
         "unknown_provider": 404
+      },
+      "case_assertions": {
+        "unknown_provider": {
+          "expected_status": 404,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/auth/sso/[provider]/link": {
@@ -2485,6 +2707,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/auth/sso/[provider]/login": {
@@ -2493,6 +2723,14 @@
       "within_ms": 2000,
       "cases": {
         "unknown_provider": 404
+      },
+      "case_assertions": {
+        "unknown_provider": {
+          "expected_status": 404,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/auth/status": {
@@ -2501,6 +2739,17 @@
       "within_ms": 2000,
       "cases": {
         "status": 200
+      },
+      "case_assertions": {
+        "status": {
+          "expected_status": 200,
+          "expected_json_fields": [
+            "authenticated",
+            "needs_setup",
+            "oidc_enabled",
+            "smtp_enabled"
+          ]
+        }
       }
     },
     "GET /api/v1/health": {
@@ -2509,6 +2758,20 @@
       "within_ms": 2000,
       "cases": {
         "healthy": 200
+      },
+      "case_assertions": {
+        "healthy": {
+          "expected_status": 200,
+          "expected_body_contains": [
+            "ok"
+          ],
+          "expected_json_fields": [
+            "agent_proxy_port",
+            "encryption",
+            "service",
+            "status"
+          ]
+        }
       }
     },
     "GET /api/v1/invites": {
@@ -2517,6 +2780,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/overview": {
@@ -2525,6 +2796,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects": {
@@ -2533,6 +2812,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]": {
@@ -2541,6 +2828,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/agent/bundles": {
@@ -2549,6 +2844,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/agent/events": {
@@ -2557,6 +2860,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/agent/sessions": {
@@ -2565,6 +2876,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/members": {
@@ -2573,6 +2892,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/radar/findings": {
@@ -2581,6 +2908,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/radar/rules": {
@@ -2589,6 +2924,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/radar/sources": {
@@ -2597,6 +2940,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/secrets": {
@@ -2605,6 +2956,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/secrets/[secretId]/versions": {
@@ -2613,6 +2972,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/secrets/export": {
@@ -2621,6 +2988,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/sync/connections": {
@@ -2629,6 +3004,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/syncs": {
@@ -2637,6 +3020,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/syncs/[syncId]/diff": {
@@ -2645,6 +3036,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/syncs/[syncId]/runs": {
@@ -2653,6 +3052,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/projects/[projectId]/tokens": {
@@ -2661,6 +3068,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/settings/global": {
@@ -2669,6 +3084,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/settings/smtp": {
@@ -2677,6 +3100,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/settings/sso-policy": {
@@ -2685,6 +3116,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/sso/providers": {
@@ -2693,6 +3132,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/sync/connections": {
@@ -2701,6 +3148,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/sync/providers": {
@@ -2709,6 +3164,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "GET /api/v1/users": {
@@ -2717,6 +3180,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "PATCH /api/v1/projects/[projectId]/environments/[envId]": {
@@ -2725,6 +3196,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"name\": \"qa\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "PATCH /api/v1/projects/[projectId]/radar/findings/[findingId]": {
@@ -2733,6 +3214,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"status\": \"resolved\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/auth/change-password": {
@@ -2741,6 +3232,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"current_password\": \"old\", \"new_password\": \"new-password-123\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/auth/forgot-password": {
@@ -2749,6 +3250,16 @@
       "within_ms": 2000,
       "cases": {
         "invalid_email": 400
+      },
+      "case_assertions": {
+        "invalid_email": {
+          "expected_status": 400,
+          "request_body": "{ \"email\": \"not-an-email\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/auth/invite/[token]/accept": {
@@ -2757,6 +3268,16 @@
       "within_ms": 2000,
       "cases": {
         "short_password_rejected": 400
+      },
+      "case_assertions": {
+        "short_password_rejected": {
+          "expected_status": 400,
+          "request_body": "{ \"name\": \"Test User\", \"password\": \"short\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/auth/login": {
@@ -2765,6 +3286,16 @@
       "within_ms": 2000,
       "cases": {
         "invalid_credentials": 401
+      },
+      "case_assertions": {
+        "invalid_credentials": {
+          "expected_status": 401,
+          "request_body": "{ \"email\": \"nobody@example.com\", \"password\": \"wrong-password-123\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/auth/login/totp": {
@@ -2773,6 +3304,16 @@
       "within_ms": 2000,
       "cases": {
         "invalid_challenge": 401
+      },
+      "case_assertions": {
+        "invalid_challenge": {
+          "expected_status": 401,
+          "request_body": "{ \"challenge_token\": \"invalid\", \"code\": \"000000\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/auth/logout": {
@@ -2781,6 +3322,14 @@
       "within_ms": 2000,
       "cases": {
         "logout_ok": 200
+      },
+      "case_assertions": {
+        "logout_ok": {
+          "expected_status": 200,
+          "expected_json_fields": [
+            "ok"
+          ]
+        }
       }
     },
     "POST /api/v1/auth/totp/disable": {
@@ -2789,6 +3338,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"password\": \"x\", \"code\": \"000000\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/auth/totp/enable": {
@@ -2797,6 +3356,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"code\": \"000000\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/auth/totp/recovery-codes": {
@@ -2805,6 +3374,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"code\": \"000000\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/auth/totp/setup": {
@@ -2813,6 +3392,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/projects/[projectId]/agent/test": {
@@ -2821,6 +3408,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"session_token\": \"x\", \"target_url\": \"https://example.com\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/projects/[projectId]/environments": {
@@ -2829,6 +3426,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"name\": \"qa\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/projects/[projectId]/radar/findings/report": {
@@ -2837,6 +3444,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"matches\": [] }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/projects/[projectId]/radar/scan": {
@@ -2845,6 +3462,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"content\": \"x\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/projects/[projectId]/radar/sources/[sourceId]/scan": {
@@ -2853,6 +3480,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/projects/[projectId]/secrets/[secretId]/rollback": {
@@ -2861,6 +3496,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"version\": 1 }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/projects/[projectId]/secrets/copy": {
@@ -2869,6 +3514,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"source_env\": \"development\", \"target_env\": \"staging\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/projects/[projectId]/secrets/import": {
@@ -2877,6 +3532,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"env\": \"development\", \"content\": \"A=1\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/projects/[projectId]/syncs/[syncId]/run": {
@@ -2885,6 +3550,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/radar/webhooks/github/[sourceId]": {
@@ -2893,6 +3566,16 @@
       "within_ms": 2000,
       "cases": {
         "unknown_source": 404
+      },
+      "case_assertions": {
+        "unknown_source": {
+          "expected_status": 404,
+          "request_body": "{ \"commits\": [] }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/radar/webhooks/gitlab/[sourceId]": {
@@ -2901,6 +3584,16 @@
       "within_ms": 2000,
       "cases": {
         "unknown_source": 404
+      },
+      "case_assertions": {
+        "unknown_source": {
+          "expected_status": 404,
+          "request_body": "{}",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /api/v1/settings/smtp/test": {
@@ -2909,6 +3602,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"to\": \"admin@example.com\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "POST /mcp": {
@@ -2917,6 +3620,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"jsonrpc\": \"2.0\", \"id\": 1, \"method\": \"initialize\" }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "PUT /api/v1/projects/[projectId]/favorite": {
@@ -2925,6 +3638,14 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "PUT /api/v1/settings/sso-policy": {
@@ -2933,6 +3654,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"enforce_sso\": false }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     },
     "PUT /api/v1/sso/providers/[provider]": {
@@ -2941,6 +3672,16 @@
       "within_ms": 2000,
       "cases": {
         "unauthenticated_blocked": 401
+      },
+      "case_assertions": {
+        "unauthenticated_blocked": {
+          "expected_status": 401,
+          "request_body": "{ \"enabled\": false }",
+          "request_content_type": "json",
+          "expected_json_fields": [
+            "error"
+          ]
+        }
       }
     }
   },
@@ -2949,70 +3690,95 @@
       "title": "Admin bulk-imports dotenv secrets into a project environment",
       "target_kind": "page",
       "target": "/",
+      "role": "admin",
       "env_overrides": {},
       "step_count": 13,
-      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Import {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"vault-import-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"vault-import-btn\"},{\"kind\":\"fill\",\"target\":\"vault-import-content\",\"value\":\"{\\\"APP_ENV\\\":\\\"staging\\\",\\\"SERVICE_PORT\\\":\\\"8080\\\"}\"},{\"kind\":\"click\",\"target\":\"vault-import-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/secrets/import\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"APP_ENV\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"SERVICE_PORT\",\"negated\":false}}]"
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Yanluo Import {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"vault-import-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"vault-import-btn\"},{\"kind\":\"fill\",\"target\":\"vault-import-content\",\"value\":\"{\\\"APP_ENV\\\":\\\"staging\\\",\\\"SERVICE_PORT\\\":\\\"8080\\\"}\"},{\"kind\":\"click\",\"target\":\"vault-import-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/secrets/import\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"APP_ENV\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"SERVICE_PORT\",\"negated\":false}}]",
+      "cleanup_count": 1,
+      "cleanup_json": "[{\"kind\":\"api\",\"method\":\"DELETE\",\"path\":\"/api/v1/projects/{{projectId}}\",\"body_json\":null,\"expected_status\":200}]"
     },
     "story_admin_creates_a_scoped_service_token_under_access_and_navigates_project_audit_and_settings": {
       "title": "Admin creates a scoped service token under Access and navigates Project Audit and Settings",
       "target_kind": "page",
       "target": "/",
+      "role": "admin",
       "env_overrides": {},
       "step_count": 23,
-      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Access {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-access\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"access-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"access-tab-tokens\"},{\"kind\":\"click\",\"target\":\"access-new-token-btn\"},{\"kind\":\"fill\",\"target\":\"token-name-input\",\"value\":\"CI Token {{run_id}}\"},{\"kind\":\"click\",\"target\":\"token-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/tokens\",\"status\":201,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Service token created\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-audit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"nav-settings\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"settings-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"settings-add-env-btn\"},{\"kind\":\"fill\",\"target\":\"settings-new-env-name\",\"value\":\"QA\"},{\"kind\":\"click\",\"target\":\"settings-new-env-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/environments\",\"status\":201,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"QA\",\"negated\":false}}]"
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Yanluo Access {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-access\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"access-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"access-tab-tokens\"},{\"kind\":\"click\",\"target\":\"access-new-token-btn\"},{\"kind\":\"fill\",\"target\":\"token-name-input\",\"value\":\"CI Token {{run_id}}\"},{\"kind\":\"click\",\"target\":\"token-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/tokens\",\"status\":201,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Service token created\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-audit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"nav-settings\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"settings-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"settings-add-env-btn\"},{\"kind\":\"fill\",\"target\":\"settings-new-env-name\",\"value\":\"QA\"},{\"kind\":\"click\",\"target\":\"settings-new-env-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/environments\",\"status\":201,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"QA\",\"negated\":false}}]",
+      "cleanup_count": 1,
+      "cleanup_json": "[{\"kind\":\"api\",\"method\":\"DELETE\",\"path\":\"/api/v1/projects/{{projectId}}\",\"body_json\":null,\"expected_status\":200}]"
     },
     "story_admin_creates_a_secret_using_the_built_in_generator_reveals_it_verifies_audit_trail_and_opens_cross_env_comparison": {
       "title": "Admin creates a secret using the built-in generator, reveals it, verifies audit trail, and opens cross-env comparison",
       "target_kind": "page",
       "target": "/",
+      "role": "admin",
       "env_overrides": {},
       "step_count": 35,
-      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Vault {{run_id}}\"},{\"kind\":\"fill\",\"target\":\"project-desc-input\",\"value\":\"Automated Vault E2E flow\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"vault-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"vault-add-secret-btn\"},{\"kind\":\"fill\",\"target\":\"secret-key-input\",\"value\":\"API_KEY_{{run_id}}\"},{\"kind\":\"click\",\"target\":\"secret-gen-hex-btn\"},{\"kind\":\"select\",\"target\":\"secret-usage-scope-select\",\"value\":\"build\"},{\"kind\":\"click\",\"target\":\"drawer-backdrop\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Discard unsaved changes?\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"unsaved-keep-editing-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"secret-save-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"secret-save-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/secrets\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"vault-scope-filter\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"API_KEY_{{run_id}}\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Build\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"secret-reveal-btn\"},{\"kind\":\"click\",\"target\":\"vault-compare-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Compare environments\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"vault-compare-close-btn\"},{\"kind\":\"click\",\"target\":\"nav-audit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-search-input\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-env-filter\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Secret revealed\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"API_KEY_{{run_id}}\",\"negated\":false}},{\"kind\":\"select\",\"target\":\"audit-action-filter\",\"value\":\"secret.read\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Secret revealed\",\"negated\":false}}]"
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Yanluo Vault {{run_id}}\"},{\"kind\":\"fill\",\"target\":\"project-desc-input\",\"value\":\"Automated Vault E2E flow\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"vault-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"vault-add-secret-btn\"},{\"kind\":\"fill\",\"target\":\"secret-key-input\",\"value\":\"API_KEY_{{run_id}}\"},{\"kind\":\"click\",\"target\":\"secret-gen-hex-btn\"},{\"kind\":\"select\",\"target\":\"secret-usage-scope-select\",\"value\":\"build\"},{\"kind\":\"click\",\"target\":\"drawer-backdrop\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Discard unsaved changes?\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"unsaved-keep-editing-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"secret-save-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"secret-save-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/secrets\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"vault-scope-filter\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"API_KEY_{{run_id}}\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Build\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"secret-reveal-btn\"},{\"kind\":\"click\",\"target\":\"vault-compare-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Compare environments\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"vault-compare-close-btn\"},{\"kind\":\"click\",\"target\":\"nav-audit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-search-input\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"audit-env-filter\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Secret revealed\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"API_KEY_{{run_id}}\",\"negated\":false}},{\"kind\":\"select\",\"target\":\"audit-action-filter\",\"value\":\"secret.read\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Secret revealed\",\"negated\":false}}]",
+      "cleanup_count": 1,
+      "cleanup_json": "[{\"kind\":\"api\",\"method\":\"DELETE\",\"path\":\"/api/v1/projects/{{projectId}}\",\"body_json\":null,\"expected_status\":200}]"
     },
     "story_admin_inspects_agent_vault_policies_sessions_activity_and_opens_the_new_policy_drawer": {
       "title": "Admin inspects Agent Vault policies, sessions, activity, and opens the new policy drawer",
       "target_kind": "page",
       "target": "/",
+      "role": "admin",
       "env_overrides": {},
       "step_count": 13,
-      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Agent {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-agent\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"agent-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"agent-tab-sessions\"},{\"kind\":\"click\",\"target\":\"agent-tab-activity\"},{\"kind\":\"click\",\"target\":\"agent-tab-policies\"},{\"kind\":\"click\",\"target\":\"agent-new-policy-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"New access policy\",\"negated\":false}}]"
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Yanluo Agent {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-agent\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"agent-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"agent-tab-sessions\"},{\"kind\":\"click\",\"target\":\"agent-tab-activity\"},{\"kind\":\"click\",\"target\":\"agent-tab-policies\"},{\"kind\":\"click\",\"target\":\"agent-new-policy-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"New access policy\",\"negated\":false}}]",
+      "cleanup_count": 1,
+      "cleanup_json": "[{\"kind\":\"api\",\"method\":\"DELETE\",\"path\":\"/api/v1/projects/{{projectId}}\",\"body_json\":null,\"expected_status\":200}]"
     },
     "story_admin_manages_team_tabs_users_sso_providers_email_alerts_and_opens_profile": {
       "title": "Admin manages Team tabs (Users, SSO Providers, Email & Alerts) and opens Profile",
       "target_kind": "page",
       "target": "/",
+      "role": "admin",
       "env_overrides": {},
       "step_count": 23,
-      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/team\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-tab-users\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"team-tab-sso\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Google\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Microsoft Entra ID\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"team-tab-email\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"SMTP\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-global-settings\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"global-settings-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Default project environments\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"sso-policy-card\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"nav-profile\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"profile-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Two-factor authentication\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"mcp-section-title\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"mcp-new-token-btn\"},{\"kind\":\"fill\",\"target\":\"mcp-token-name-input\",\"value\":\"Auon MCP {{run_id}}\"},{\"kind\":\"click\",\"target\":\"mcp-scope-secrets:write\"},{\"kind\":\"fill\",\"target\":\"mcp-allowed-hosts-input\",\"value\":\"api.github.com\"},{\"kind\":\"click\",\"target\":\"mcp-token-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/auth/mcp-tokens\",\"status\":201,\"save_var\":\"mcpTokenId\",\"save_path\":\"token_meta.id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"mcp-token-created-banner\",\"expected\":true}}]"
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/team\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"team-tab-users\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"team-tab-sso\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Google\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Microsoft Entra ID\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"team-tab-email\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"SMTP\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"nav-global-settings\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"global-settings-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Default project environments\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"sso-policy-card\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"nav-profile\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"profile-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Two-factor authentication\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"mcp-section-title\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"mcp-new-token-btn\"},{\"kind\":\"fill\",\"target\":\"mcp-token-name-input\",\"value\":\"Yanluo MCP {{run_id}}\"},{\"kind\":\"click\",\"target\":\"mcp-scope-secrets:write\"},{\"kind\":\"fill\",\"target\":\"mcp-allowed-hosts-input\",\"value\":\"api.github.com\"},{\"kind\":\"click\",\"target\":\"mcp-token-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/auth/mcp-tokens\",\"status\":201,\"save_var\":\"mcpTokenId\",\"save_path\":\"token_meta.id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"mcp-token-created-banner\",\"expected\":true}}]",
+      "cleanup_count": 1,
+      "cleanup_json": "[{\"kind\":\"api\",\"method\":\"DELETE\",\"path\":\"/api/v1/auth/mcp-tokens/{{mcpTokenId}}\",\"body_json\":null,\"expected_status\":200}]"
     },
     "story_admin_opens_the_syncs_workflow_launches_the_destination_wizard_and_inspects_saved_connections": {
       "title": "Admin opens the Syncs workflow, launches the destination wizard, and inspects saved connections",
       "target_kind": "page",
       "target": "/",
+      "role": "admin",
       "env_overrides": {},
       "step_count": 27,
-      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Syncs {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-syncs\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"syncs-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"syncs-add-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"syncs-tab-connections\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Saved connections\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"syncs-add-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Destination\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"GitLab CI/CD\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"sync-provider-gitlab_ci\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"sync-secret-scope-select\",\"expected\":true}},{\"kind\":\"select\",\"target\":\"sync-secret-scope-select\",\"value\":\"build\"},{\"kind\":\"click\",\"target\":\"drawer-backdrop\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Discard unsaved changes?\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"unsaved-keep-editing-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"sync-secret-scope-select\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"drawer-backdrop\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"unsaved-discard-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"sync-secret-scope-select\",\"expected\":false}}]"
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Yanluo Syncs {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-syncs\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"syncs-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"syncs-add-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"syncs-tab-connections\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Saved connections\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"syncs-add-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Destination\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"GitLab CI/CD\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"sync-provider-gitlab_ci\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"sync-secret-scope-select\",\"expected\":true}},{\"kind\":\"select\",\"target\":\"sync-secret-scope-select\",\"value\":\"build\"},{\"kind\":\"click\",\"target\":\"drawer-backdrop\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Discard unsaved changes?\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"unsaved-keep-editing-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"sync-secret-scope-select\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"drawer-backdrop\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"unsaved-confirm-dialog\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"unsaved-discard-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"sync-secret-scope-select\",\"expected\":false}}]",
+      "cleanup_count": 1,
+      "cleanup_json": "[{\"kind\":\"api\",\"method\":\"DELETE\",\"path\":\"/api/v1/projects/{{projectId}}\",\"body_json\":null,\"expected_status\":200}]"
     },
     "story_admin_scans_a_code_snippet_with_secret_scanning_and_verifies_finding_detection": {
       "title": "Admin scans a code snippet with Secret Scanning and verifies finding detection",
       "target_kind": "page",
       "target": "/",
+      "role": "admin",
       "env_overrides": {},
       "step_count": 15,
-      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Radar {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-radar\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"radar-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"radar-tab-scanner\"},{\"kind\":\"fill\",\"target\":\"radar-scan-content\",\"value\":\"AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\"},{\"kind\":\"click\",\"target\":\"radar-scan-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/radar/scan\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Scan complete\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"radar-tab-rules\"},{\"kind\":\"click\",\"target\":\"radar-tab-sources\"}]"
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Yanluo Radar {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"click\",\"target\":\"nav-radar\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"radar-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"radar-tab-scanner\"},{\"kind\":\"fill\",\"target\":\"radar-scan-content\",\"value\":\"AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE\"},{\"kind\":\"click\",\"target\":\"radar-scan-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects/{{projectId}}/radar/scan\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Scan complete\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"radar-tab-rules\"},{\"kind\":\"click\",\"target\":\"radar-tab-sources\"}]",
+      "cleanup_count": 1,
+      "cleanup_json": "[{\"kind\":\"api\",\"method\":\"DELETE\",\"path\":\"/api/v1/projects/{{projectId}}\",\"body_json\":null,\"expected_status\":200}]"
     },
     "story_admin_searches_projects_in_the_topbar_switcher_pins_a_favorite_server_side_and_verifies_it_persists_on_the_projects_overview": {
       "title": "Admin searches projects in the topbar switcher, pins a favorite server-side, and verifies it persists on the Projects overview",
       "target_kind": "page",
       "target": "/",
+      "role": "admin",
       "env_overrides": {},
       "step_count": 21,
-      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Auon Nav {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"project-switcher-trigger\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"project-switcher-trigger\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"project-switcher-panel\",\"expected\":true}},{\"kind\":\"fill\",\"target\":\"project-switcher-search\",\"value\":\"Auon Nav {{run_id}}\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Auon Nav {{run_id}}\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"switcher-fav-auon-nav-{{run_id}}\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"PUT\",\"path\":\"/api/v1/projects/{{projectId}}/favorite\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"click\",\"target\":\"switcher-all-projects-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"projects-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"projects-tab-favorites\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Auon Nav {{run_id}}\",\"negated\":false}},{\"kind\":\"navigate\",\"route\":\"/projects\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"projects-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"projects-tab-favorites\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Auon Nav {{run_id}}\",\"negated\":false}}]"
+      "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"new-project-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"new-project-btn\"},{\"kind\":\"fill\",\"target\":\"project-name-input\",\"value\":\"Yanluo Nav {{run_id}}\"},{\"kind\":\"click\",\"target\":\"project-create-submit\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"POST\",\"path\":\"/api/v1/projects\",\"status\":201,\"save_var\":\"projectId\",\"save_path\":\"id\"}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"project-switcher-trigger\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"project-switcher-trigger\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"project-switcher-panel\",\"expected\":true}},{\"kind\":\"fill\",\"target\":\"project-switcher-search\",\"value\":\"Yanluo Nav {{run_id}}\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Yanluo Nav {{run_id}}\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"switcher-fav-yanluo-nav-{{run_id}}\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"api\",\"method\":\"PUT\",\"path\":\"/api/v1/projects/{{projectId}}/favorite\",\"status\":200,\"save_var\":null,\"save_path\":null}},{\"kind\":\"click\",\"target\":\"switcher-all-projects-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"projects-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"projects-tab-favorites\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Yanluo Nav {{run_id}}\",\"negated\":false}},{\"kind\":\"navigate\",\"route\":\"/projects\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"projects-heading\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"projects-tab-favorites\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Yanluo Nav {{run_id}}\",\"negated\":false}}]",
+      "cleanup_count": 1,
+      "cleanup_json": "[{\"kind\":\"api\",\"method\":\"DELETE\",\"path\":\"/api/v1/projects/{{projectId}}\",\"body_json\":null,\"expected_status\":200}]"
     },
     "story_guest_opens_forgot_password_flow_and_navigates_back_to_sign_in": {
       "title": "Guest opens forgot-password flow and navigates back to sign in",
       "target_kind": "page",
       "target": "/",
+      "role": "guest",
       "env_overrides": {},
       "step_count": 6,
       "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"forgot-password-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"forgot-password-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Reset your password\",\"negated\":false}},{\"kind\":\"click\",\"target\":\"back-to-signin-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Sign in\",\"negated\":false}}]"
@@ -3021,6 +3787,7 @@
       "title": "Guest opens forgot-password permalink directly and navigates back to sign in",
       "target_kind": "page",
       "target": "/",
+      "role": "guest",
       "env_overrides": {},
       "step_count": 6,
       "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/forgot-password\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"auth-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Reset your password\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"back-to-signin-btn\",\"expected\":true}},{\"kind\":\"click\",\"target\":\"back-to-signin-btn\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Sign in\",\"negated\":false}}]"
@@ -3029,6 +3796,7 @@
       "title": "Guest sees Baoan authentication screen without exposing workspace data",
       "target_kind": "page",
       "target": "/",
+      "role": "guest",
       "env_overrides": {},
       "step_count": 4,
       "steps_json": "[{\"kind\":\"navigate\",\"route\":\"/\"},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"auth-heading\",\"expected\":true}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"text\",\"text\":\"Baoan\",\"negated\":false}},{\"kind\":\"expect\",\"assertion\":{\"check\":\"visible\",\"target\":\"nav-vault\",\"expected\":false}}]"
