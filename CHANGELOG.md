@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/dev-creations/baoan.io/compare/v0.16.0...v0.17.0) (2026-12-29)
+
+
+### Features
+
+* **cli:** add Homebrew, Scoop, and npm release publishing ([6571320](https://github.com/dev-creations/baoan.io/commit/65713204e712f633f0313338373c656c19d31512))
+
 ## [0.16.0](https://github.com/dev-creations/baoan.io/compare/v0.15.0...v0.16.0) (2026-12-22)
 
 
