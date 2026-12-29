@@ -13,6 +13,7 @@ data/
 synced/
 docs/
 deploy/
+packaging/
 README.md
 CHANGELOG.md
 SECURITY.md

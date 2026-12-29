@@ -4,8 +4,8 @@
 *.dll
 *.so
 *.dylib
-baoan-server
-baoan
+/baoan-server
+/baoan
 
 # Test & coverage
 *.test

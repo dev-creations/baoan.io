@@ -72,6 +72,9 @@ jobs:
           npm audit --omit=dev --audit-level=high
           npm run build
 
+      - name: Test CLI packaging scripts (Homebrew, Scoop & npm)
+        run: node --test packaging/packaging.test.mjs
+
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -304,11 +307,24 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
     steps:
+      - name: Resolve CLI release tag and version
+        id: meta
+        env:
+          RAW_TAG: ${{ needs.release-please.outputs.tag_name || github.ref_name }}
+        run: |
+          set -euo pipefail
+          VERSION="${RAW_TAG#v}"
+          echo "tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
       - name: Checkout release tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.release-please.outputs.tag_name || github.ref_name }}
+          ref: ${{ steps.meta.outputs.tag }}
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -318,11 +334,11 @@ jobs:
 
       - name: Build cross-platform baoan CLI release archives
         env:
-          TAG: ${{ needs.release-please.outputs.tag_name || github.ref_name }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
         run: |
           set -euo pipefail
-          VERSION="${TAG#v}"
-          mkdir -p dist
+          mkdir -p dist/bin
 
           targets=(
             "linux amd64"
@@ -330,19 +346,23 @@ jobs:
             "darwin amd64"
             "darwin arm64"
             "windows amd64"
+            "windows arm64"
           )
 
           for target in "${targets[@]}"; do
             read -r goos goarch <<< "$target"
             bin="baoan"
+            ext=""
             if [ "$goos" = "windows" ]; then
               bin="baoan.exe"
+              ext=".exe"
             fi
             stage="dist/stage-${goos}-${goarch}"
             mkdir -p "$stage"
             CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
               go build -trimpath -ldflags="-s -w -X main.version=${TAG}" \
               -o "${stage}/${bin}" ./cmd/cli
+            cp "${stage}/${bin}" "dist/bin/baoan_${goos}_${goarch}${ext}"
             cp LICENSE README.md "$stage/"
 
             archive_base="baoan_${VERSION}_${goos}_${goarch}"
@@ -355,15 +375,295 @@ jobs:
           done
 
           (cd dist && sha256sum baoan_* > SHA256SUMS.txt)
-          ls -lh dist/
+          ls -lh dist/ dist/bin/
 
       - name: Upload CLI archives & checksums to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ needs.release-please.outputs.tag_name || github.ref_name }}
+          TAG: ${{ steps.meta.outputs.tag }}
         run: |
           set -euo pipefail
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --generate-notes
           fi
           gh release upload "$TAG" dist/baoan_* dist/SHA256SUMS.txt --clobber
+
+      - name: Upload CLI binaries & checksums artifact for package managers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: baoan-cli-dist
+          path: |
+            dist/SHA256SUMS.txt
+            dist/bin/
+          retention-days: 1
+          if-no-files-found: error
+
+  publish-homebrew:
+    name: Publish Homebrew Formula
+    needs: [test, release-please, cli-release]
+    if: "!cancelled() && needs.cli-release.result == 'success' && !contains(needs.cli-release.outputs.version, '-')"
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Verify TAP_GITHUB_TOKEN is configured
+        env:
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          if [ -z "$TAP_GITHUB_TOKEN" ]; then
+            echo "::error::TAP_GITHUB_TOKEN secret must be set (Fine-Grained PAT with Contents: Read & Write on dev-creations/homebrew-baoan and dev-creations/scoop-baoan)."
+            exit 1
+          fi
+
+      - name: Checkout baoan.io at release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.cli-release.outputs.tag }}
+          path: baoan-src
+
+      - name: Download CLI checksums artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: baoan-cli-dist
+          path: dist-cli
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Render and push Homebrew Formula
+        env:
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          TAP_REPO: ${{ vars.HOMEBREW_TAP_REPOSITORY || 'dev-creations/homebrew-baoan' }}
+          VERSION: ${{ needs.cli-release.outputs.version }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ASKPASS_SCRIPT="$(mktemp)"
+          trap 'rm -f "$ASKPASS_SCRIPT"' EXIT
+          chmod 700 "$ASKPASS_SCRIPT"
+          cat <<'EOF' > "$ASKPASS_SCRIPT"
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "x-access-token" ;;
+            *Password*) printf '%s\n' "$TAP_GITHUB_TOKEN" ;;
+          esac
+          EOF
+          export GIT_ASKPASS="$ASKPASS_SCRIPT"
+          export GIT_TERMINAL_PROMPT=0
+
+          git clone "https://github.com/${TAP_REPO}.git" homebrew-tap
+
+          node baoan-src/packaging/homebrew/render.mjs \
+            --version "$VERSION" \
+            --checksums dist-cli/SHA256SUMS.txt \
+            --repo "$SOURCE_REPO" \
+            --out homebrew-tap/Formula/baoan.rb
+
+          if [ ! -f homebrew-tap/README.md ]; then
+            cat <<'EOF' > homebrew-tap/README.md
+          # Homebrew Tap for Baoan
+
+          Official Homebrew tap for the [Baoan](https://baoan.io) CLI.
+
+          ## Install
+
+          ```bash
+          brew install dev-creations/baoan/baoan
+          ```
+
+          ## Upgrade
+
+          ```bash
+          brew upgrade dev-creations/baoan/baoan
+          ```
+          EOF
+          fi
+
+          cd homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+            git checkout -B main
+          fi
+          git add Formula/baoan.rb README.md
+          if git diff --cached --quiet; then
+            echo "Homebrew formula already up to date for v${VERSION}."
+            exit 0
+          fi
+          git commit -m "chore(formula): update baoan to v${VERSION}"
+          git push -u origin HEAD:main
+
+  publish-scoop:
+    name: Publish Scoop Manifest
+    needs: [test, release-please, cli-release]
+    if: "!cancelled() && needs.cli-release.result == 'success' && !contains(needs.cli-release.outputs.version, '-')"
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+    steps:
+      - name: Verify TAP_GITHUB_TOKEN is configured
+        env:
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          if [ -z "$TAP_GITHUB_TOKEN" ]; then
+            echo "::error::TAP_GITHUB_TOKEN secret must be set (Fine-Grained PAT with Contents: Read & Write on dev-creations/homebrew-baoan and dev-creations/scoop-baoan)."
+            exit 1
+          fi
+
+      - name: Checkout baoan.io at release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.cli-release.outputs.tag }}
+          path: baoan-src
+
+      - name: Download CLI checksums artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: baoan-cli-dist
+          path: dist-cli
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Render and push Scoop manifest
+        env:
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+          BUCKET_REPO: ${{ vars.SCOOP_BUCKET_REPOSITORY || 'dev-creations/scoop-baoan' }}
+          VERSION: ${{ needs.cli-release.outputs.version }}
+          SOURCE_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ASKPASS_SCRIPT="$(mktemp)"
+          trap 'rm -f "$ASKPASS_SCRIPT"' EXIT
+          chmod 700 "$ASKPASS_SCRIPT"
+          cat <<'EOF' > "$ASKPASS_SCRIPT"
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' "x-access-token" ;;
+            *Password*) printf '%s\n' "$TAP_GITHUB_TOKEN" ;;
+          esac
+          EOF
+          export GIT_ASKPASS="$ASKPASS_SCRIPT"
+          export GIT_TERMINAL_PROMPT=0
+
+          git clone "https://github.com/${BUCKET_REPO}.git" scoop-bucket
+
+          node baoan-src/packaging/scoop/render.mjs \
+            --version "$VERSION" \
+            --checksums dist-cli/SHA256SUMS.txt \
+            --repo "$SOURCE_REPO" \
+            --out scoop-bucket/bucket/baoan.json
+
+          if [ ! -f scoop-bucket/README.md ]; then
+            cat <<'EOF' > scoop-bucket/README.md
+          # Scoop Bucket for Baoan
+
+          Official Scoop bucket for the [Baoan](https://baoan.io) CLI on Windows.
+
+          ## Install
+
+          ```powershell
+          scoop bucket add baoan https://github.com/dev-creations/scoop-baoan
+          scoop install baoan/baoan
+          ```
+
+          ## Update
+
+          ```powershell
+          scoop update baoan
+          ```
+          EOF
+          fi
+
+          cd scoop-bucket
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git rev-parse --verify HEAD >/dev/null 2>&1; then
+            git checkout -B main
+          fi
+          git add bucket/baoan.json README.md
+          if git diff --cached --quiet; then
+            echo "Scoop manifest already up to date for v${VERSION}."
+            exit 0
+          fi
+          git commit -m "chore(bucket): update baoan to v${VERSION}"
+          git push -u origin HEAD:main
+
+  publish-npm:
+    name: Publish npm Packages (@dev-creations/baoan)
+    needs: [test, release-please, cli-release]
+    if: "!cancelled() && needs.cli-release.result == 'success'"
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout baoan.io at release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.cli-release.outputs.tag }}
+
+      - name: Download CLI binaries artifact
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: baoan-cli-dist
+          path: dist-cli
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Stage platform and wrapper npm packages
+        env:
+          VERSION: ${{ needs.cli-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          node packaging/npm/stage.mjs \
+            --version "$VERSION" \
+            --dist dist-cli \
+            --out dist-npm
+
+      - name: Publish packages to npm with provenance
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ needs.cli-release.outputs.version }}
+        run: |
+          set -euo pipefail
+          TMP_NPMRC="$(mktemp)"
+          trap 'rm -f "$TMP_NPMRC"' EXIT
+          chmod 600 "$TMP_NPMRC"
+
+          # Supports BOTH initial publish via NPM_TOKEN and zero-secret npm OIDC Trusted Publishing
+          # (leaving NPM_TOKEN unset avoids overriding native npm OIDC auth).
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            printf 'registry=https://registry.npmjs.org/\n//registry.npmjs.org/:_authToken=%s\n' "$NPM_TOKEN" > "$TMP_NPMRC"
+            export NPM_CONFIG_USERCONFIG="$TMP_NPMRC"
+          fi
+
+          DIST_TAG="latest"
+          if [[ "$VERSION" == *-* ]]; then
+            DIST_TAG="next"
+          fi
+
+          while IFS=$'\t' read -r pkg_name pkg_version pkg_dir; do
+            if npm view "${pkg_name}@${pkg_version}" version </dev/null >/dev/null 2>&1; then
+              echo "Skipping ${pkg_name}@${pkg_version} (already published on npm)."
+              continue
+            fi
+            echo "Publishing ${pkg_name}@${pkg_version} (tag=${DIST_TAG})..."
+            (cd "dist-npm/${pkg_dir}" && npm publish --provenance --access public --tag "$DIST_TAG" </dev/null)
+          done < <(node -e '
+            const fs = require("node:fs");
+            const order = JSON.parse(fs.readFileSync("dist-npm/publish-order.json", "utf8"));
+            for (const item of order) {
+              console.log(`${item.name}\t${item.version}\t${item.dir}`);
+            }
+          ')

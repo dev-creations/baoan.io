@@ -46,9 +46,20 @@ In-repository guides and deployment recipes:
 
 ## CLI
 
-Download pre-built binaries for Linux, macOS, and Windows (plus `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/dev-creations/baoan.io/releases), or build from source:
+Install via **Homebrew** (macOS & Linux), **Scoop** (Windows), **npm**, or download pre-built binaries (plus `SHA256SUMS.txt`) from [GitHub Releases](https://github.com/dev-creations/baoan.io/releases):
 
 ```bash
+# Homebrew (macOS & Linux)
+brew install dev-creations/baoan/baoan
+
+# Scoop (Windows)
+scoop bucket add baoan https://github.com/dev-creations/scoop-baoan
+scoop install baoan/baoan
+
+# npm (macOS, Linux & Windows — prebuilt platform binaries)
+npm install -g @dev-creations/baoan
+
+# Or build from source
 go build -o bin/baoan ./cmd/cli
 ```
 

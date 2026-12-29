@@ -21,6 +21,41 @@
           "type": "json",
           "path": "web/package-lock.json",
           "jsonpath": "$.packages[''].version"
+        },
+        {
+          "type": "json",
+          "path": "packaging/npm/baoan/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "packaging/npm/baoan/package.json",
+          "jsonpath": "$.optionalDependencies['@dev-creations/baoan-linux-x64']"
+        },
+        {
+          "type": "json",
+          "path": "packaging/npm/baoan/package.json",
+          "jsonpath": "$.optionalDependencies['@dev-creations/baoan-linux-arm64']"
+        },
+        {
+          "type": "json",
+          "path": "packaging/npm/baoan/package.json",
+          "jsonpath": "$.optionalDependencies['@dev-creations/baoan-darwin-x64']"
+        },
+        {
+          "type": "json",
+          "path": "packaging/npm/baoan/package.json",
+          "jsonpath": "$.optionalDependencies['@dev-creations/baoan-darwin-arm64']"
+        },
+        {
+          "type": "json",
+          "path": "packaging/npm/baoan/package.json",
+          "jsonpath": "$.optionalDependencies['@dev-creations/baoan-win32-x64']"
+        },
+        {
+          "type": "json",
+          "path": "packaging/npm/baoan/package.json",
+          "jsonpath": "$.optionalDependencies['@dev-creations/baoan-win32-arm64']"
         }
       ]
     }

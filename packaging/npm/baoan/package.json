@@ -1,0 +1,49 @@
+{
+  "name": "@dev-creations/baoan",
+  "version": "0.16.0",
+  "description": "CLI for Baoan (baoan.io) — self-hosted open-source secret management, unlimited syncs, Agent Vault proxy, and secret scanning",
+  "license": "MIT",
+  "homepage": "https://baoan.io",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/dev-creations/baoan.io.git"
+  },
+  "bugs": {
+    "url": "https://github.com/dev-creations/baoan.io/issues"
+  },
+  "keywords": [
+    "baoan",
+    "secrets",
+    "secret-manager",
+    "env",
+    "dotenv",
+    "cli",
+    "agent-vault",
+    "mcp",
+    "secret-scanning",
+    "security"
+  ],
+  "bin": {
+    "baoan": "bin/baoan.js"
+  },
+  "files": [
+    "bin/baoan.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "@dev-creations/baoan-linux-x64": "0.16.0",
+    "@dev-creations/baoan-linux-arm64": "0.16.0",
+    "@dev-creations/baoan-darwin-x64": "0.16.0",
+    "@dev-creations/baoan-darwin-arm64": "0.16.0",
+    "@dev-creations/baoan-win32-x64": "0.16.0",
+    "@dev-creations/baoan-win32-arm64": "0.16.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}
